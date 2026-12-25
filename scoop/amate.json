@@ -1,0 +1,34 @@
+{
+    "version": "0.1.0",
+    "description": "Amate — headless amated daemon, amate CLI and MyGo client for driving coding agents",
+    "homepage": "https://github.com/Mintpix/Amate",
+    "license": "MIT",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/Mintpix/Amate/releases/download/v0.1.0/amate-setup-0.1.0-amd64.exe",
+            "hash": "f56e4d89a8b2e7d157517adad44525cd66535adb40cbbe93a0bd84afb2b45fa7"
+        }
+    },
+    "installer": {
+        "script": [
+            "Expand-7zipArchive \"$dir\\amate-setup-$version-amd64.exe\" \"$dir\" -Removal",
+            "Remove-Item \"$dir\\`$PLUGINSDIR\", \"$dir\\`$TEMP\" -Recurse -Force -ErrorAction SilentlyContinue"
+        ]
+    },
+    "bin": "Amate.exe",
+    "checkver": "github",
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/Mintpix/Amate/releases/download/v$version/amate-setup-$version-amd64.exe"
+            }
+        },
+        "hash": {
+            "url": "$baseurl/amate-setup-$version-amd64.exe.sha256"
+        }
+    },
+    "notes": [
+        "Amate.exe needs ghostty-vt.dll beside it (both are extracted together).",
+        "Unsigned installer: SmartScreen may warn on first run."
+    ]
+}

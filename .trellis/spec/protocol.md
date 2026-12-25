@@ -1,0 +1,446 @@
+# Amated 协议规范
+
+> 状态：M1–M4-B 契约。实现位于 `internal/protocol`（共享、无构建标签、
+> 仅标准库）和 `internal/daemon` / `cmd/amated`
+> （`//go:build !android && !ios`，仅宿主）。被 `main.go` 导入的
+> 客户端包绝不能依赖 `internal/daemon`。
+
+## 传输
+
+局域网直连 HTTP/1.1 JSON API + 服务器发送事件（SSE）。设置
+`--token` 时，**每个**端点都要求可选 Bearer 令牌认证，包括
+`/healthz`（M0 契约：仅 GET，无令牌 401，其他方法 405）。`?token=`
+仅在 SSE 流路由上被接受——`/api/v1/sessions/{id}/stream`、
+`/api/v1/sessions/{id}/pty/stream` 和
+`/api/v1/terminals/{id}/stream`——且仅限 GET 请求，要求严格的非空
+单段 ID，不能是 `.` 或 `..`（编码斜杠、空/多余段、尾斜杠和点路径
+永不匹配）。所有其他路由以 401 拒绝 `?token=`。
+
+当 `--token` 为空时，认证完全禁用：任何能访问守护进程端口的客户端
+都可以生成宿主 shell PTY、执行 Git 写操作（暂存/提交/丢弃）并读取
+工作区文件。空令牌守护进程只应部署在回环或可信局域网；任何不可信
+网络都应设置 `--token`。所有 JSON 字段为 `snake_case`。服务器设置
+`ReadHeaderTimeout: 3s`（已接受但静默的连接会在 5s 关闭宽限期内被
+回收；`Close()` 作为回退强制关闭）和 `IdleTimeout: 30s`。`--addr`
+先绑定，`DaemonURL`（向代理环境通告）由绑定的 `ln.Addr()` 构建——
+`:0` 和通配绑定映射为 `127.0.0.1:<port>`。
+
+## 统一事件模型
+
+每个会话都有持久的仅追加事件流，以 JSONL 持久化在
+`<dataDir>/sessions/<id>/events.jsonl`（模式 `0600`，与 `meta.json`
+和简报相同——代理状态包含秘密，绝不能全局可读）。`Event.seq` 是
+Store 在追加时分配的每会话单调序列——仅在该行落盘后提交，因此失败
+的写入绝不消耗 seq——Store 在重启后从文件本身恢复它。
+
+| 事件 `type` | 使用的负载字段 | 含义 |
+| --- | --- | --- |
+| `session.created` | — | 会话已注册 |
+| `status.changed` | `status`、`detail` | 状态值（见下） |
+| `user.message` | `text` | 用户提示进入会话 |
+| `text.delta`/`text.done` | `delta` / `text` | 助手文本流式 / 权威块 |
+| `thinking.delta`/`thinking.done` | `delta` / `thinking` | 推理流式 / 权威块 |
+| `tool.start`/`tool.update`/`tool.end` | 工具调用字段 | 工具生命周期 |
+| `approval.requested` | `approval`（`ApprovalRequest`） | 代理阻塞在人类决定上 |
+| `approval.resolved` | `decision`（`ApprovalDecision`） | 决定已回传给代理 |
+| `pty.snapshot` | `text` | 最近原始终端文本（PTY 会话） |
+| `turn.done`/`turn.error` | `detail` | 代理轮次完成 / 失败 |
+
+`status` 取值：`idle`、`running`、`needs_you`、`done`、`error`、
+`stopped`。`tool.*` 字段：`tool_call_id`、`tool_name`、`tool_args`、
+`tool_result`、`is_error`。
+
+`SessionStatus` 落定集合：`done`、`needs_you`、`error`、`stopped`。
+当 `turn.done`/`turn.error` 被持久化时，管理器也会把会话标记为
+`done`/`error`（在适配器自己的 `status.changed` 之前），因此
+`POST /wait` 在终端轮次事件后绝不会观察到 `running`。
+`status.changed` 事件在其他情况下按原样记录——第二次代理轮次合法地
+再次从 `done → running` 转换。过期恢复保护是结构性的：适配器只在
+新轮次发出 `running`（pi `prompt`、agy `Stop continue`）；
+`approval.resolved` 上的 `needs_you → running` 恢复由管理器拥有
+（仅当 `needs_you` 会话的最后一个待审批清除时触发），适配器在解决
+时绝不重新发出。为已 `stopped`/已删除会话到达的 `status.changed`
+仍被拒绝——记录已不存在。
+
+交付模型：每个会话的持久化→记账→保存流水线串行化（`evMu`），
+Store 串行化 seq 分配 + 文件追加，因此 `events.jsonl` 顺序始终严格
+单调。订阅者不接收负载——每个获得合并唤醒并排空
+`ReadEventsSince(lastSeq)`，因此无论消费者速度如何，事件都不会丢失
+或重复。`DELETE` 和关闭在唤醒等待者/流之前持久化 `stopped`。
+
+## HTTP API（`/api/v1`）
+
+错误返回 `{"error": "<message>"}` 和适当状态码。
+
+### 核心会话路由
+
+- `GET /healthz`——存活。M0 契约：设置 `--token` 时需要 Bearer；
+  仅 GET（否则 405）。
+- `GET /api/v1/sessions`——列出会话。
+- `POST /api/v1/sessions`——创建会话（`agent`、`cwd`、
+  `approval_mode`、`worktree_branch`、`brief_id`、
+  `parent_session_id`）。
+- `GET /api/v1/sessions/{id}`——会话元数据。
+- `DELETE /api/v1/sessions/{id}`——停止运行时，保留历史
+  （`status: stopped`）。
+- `POST /api/v1/sessions/{id}/prompt`——用户消息（pi 上 `steer`
+  用于运行中排队）。
+- `POST /api/v1/sessions/{id}/abort`——中断当前运行。
+- `POST /api/v1/sessions/{id}/keys`——向 PTY 会话发送原始/命名按键。
+- `GET /api/v1/sessions/{id}/snapshot`——PTY 文本快照。
+- `POST /api/v1/sessions/{id}/wait`——阻塞直到落定或 `timeout_ms`。
+- `POST /api/v1/approvals/{request_id}`——解决待处理
+  `ApprovalRequest`。
+- `GET /api/v1/needs-you`——聚合待审批。
+- `POST /api/v1/hooks/agy`——`amate hook` 转发器入口。
+- `GET/POST /api/v1/briefs`、`GET /api/v1/briefs/{id}`——简报 CRUD，
+  位于 `<dataDir>/briefs/<id>.json`。
+- `GET /api/v1/sessions/{id}/events?after_seq=N`——重放持久化事件。
+- `GET /api/v1/sessions/{id}/stream?after_seq=N`——SSE 重放
+  `seq>N`，然后实时 `id:`/`event:`/`data:` 帧加 `: ping` 保活。
+  对已结束会话，它返回尊重 `after_seq` 的一次性重放（没有新内容时
+  空正文）；仅对从未存在的会话返回 404。
+
+### Git 路由（M4）
+
+- `GET /api/v1/sessions/{id}/git/status`——结构化 `GitStatus`：
+  分支、ahead/behind、暂存/未暂存/未跟踪/冲突桶。
+- `GET /api/v1/sessions/{id}/git/log?limit=N`——提交日志
+  （`GitLogResponse`，默认 30，上限 500）。
+- `POST /api/v1/sessions/{id}/git/stage`——暂存路径
+  （`GitPathsRequest`：`paths` 或 `all`）。
+- `POST /api/v1/sessions/{id}/git/unstage`——取消暂存路径或全部。
+- `POST /api/v1/sessions/{id}/git/discard`——从索引恢复已跟踪路径 /
+  删除显式列出的未跟踪文件；仅显式 `paths`，拒绝 `all`。
+- `POST /api/v1/sessions/{id}/git/commit`——提交暂存索引
+  （`GitCommitRequest`：非空 `message`）→ `GitCommitResult`。
+- `GET /api/v1/sessions/{id}/diff`——无查询参数：旧版组合差异。
+  存在 `staged`（true/false）或 `path=<rel>` 时选择工作区或单个路径
+  的作用域暂存/未暂存差异。
+
+### 工作区文件路由（M4）
+
+- `GET /api/v1/sessions/{id}/files/tree?path=<rel>`——工作区目录的
+  直接子项。`.git` 和 `.amate-worktrees` 被隐藏，包括通过符号链接
+  别名；悬空和逃逸的符号链接被跳过。
+- `GET /api/v1/sessions/{id}/files/read?path=<rel>`——只读文件内容
+  （`FileReadResponse`：二进制标志、默认 512 KiB 上限、截断标志、
+  行数）。
+
+### 终端路由（M4）
+
+- `GET /api/v1/terminals`——列出独立交互终端。
+- `POST /api/v1/terminals`——生成 shell PTY
+  （`CreateTerminalRequest`；可选 `session_id` 关联会把 cwd 默认到
+  会话的 cwd）。
+- `DELETE /api/v1/terminals/{id}`——终止并移除终端。
+- `GET /api/v1/terminals/{id}/stream?after_seq=N`——SSE 终端块
+  （`event: chunk`、`data: <TerminalChunk JSON>`），先重放 `seq>N`
+  再实时。
+- `POST /api/v1/terminals/{id}/input`——写输入
+  （`TerminalInputRequest`：base64 `data` 或 UTF-8 `text`）。
+- `POST /api/v1/terminals/{id}/resize`——调整 PTY 尺寸
+  （`TerminalResizeRequest`：`cols`、`rows`）。
+- `GET /api/v1/sessions/{id}/pty/stream?after_seq=N`——PTY 会话
+  （`agy`）的 SSE 实时 PTY 流；非 PTY 代理返回 400。
+- `POST /api/v1/sessions/{id}/pty/input`——向会话实时 PTY 写原始
+  输入。
+- `POST /api/v1/sessions/{id}/pty/resize`——调整会话实时 PTY 尺寸。
+
+## M4-A：Git、工作区文件与交互终端
+
+DTO 位于 `internal/protocol/types.go`（纯标准库，无构建标签）。所有
+执行位于 `internal/daemon`：`git.go`、`files.go`、`terminal.go`、
+`server_m4.go`。本节定义宿主后端/协议契约；桌面/平板/手机的
+聊天/终端切换和交互面板契约在 `.trellis/spec/ui.md`。
+
+### Git
+
+会话作用域端点解析会话的 `cwd`（创建了受管 worktree 时使用它），
+会话停止后回退到持久化元数据。路径是工作区相对路径：当 `cwd` 是
+仓库子目录时，只报告 `cwd` 下的变更，并修剪仓库根前缀。`GitStatus`
+解析 `git status --porcelain=v1 -z -b --untracked-files=all -- .`，
+用 `git diff --relative --cached/--numstat` 计数。桶**不是**互斥的：
+有暂存内容又有进一步工作树编辑的路径会同时出现在 `Staged` 和
+`Unstaged`。重命名从 porcelain `-z` 的 `new\0orig` 来（新路径在前，
+原路径在后），填充 `Path`/`OrigPath`。分支解析对未出生 HEAD 回退到
+`git symbolic-ref --short HEAD`；行计数在未出生 HEAD 上也工作
+（无法计算暂存差异时为空）。Ahead/behind 来自 porcelain 分支头。
+未跟踪行计数仅对工作区内常规非符号链接文件通过 `os.Root` 加
+`O_NOFOLLOW` 计算；未跟踪符号链接和特殊文件被跳过且绝不打开，因此
+外部目标或 FIFO 不能泄漏数据或阻塞请求。
+
+`ReadWorkspaceDiffScoped` 在仓库外返回 `IsRepo: false`（nil 错误），
+否则从 `git diff --relative [--cached] -- . [path]` 发出一致的
+name-status、numstat 和补丁数据，作用域相同且可选到单个路径。特殊
+（带引号）文件名对 `Patch` 回退到直接逐文件 diff。
+
+每个用户提供的 Git 路径在任何变更或 git 调用之前校验：
+
+- `validRelPath`：非空、仅相对（无绝对或卷路径）、无 NUL，且每个
+  路径组件在任何深度拒绝 `.`/`..` 和 `.git`。
+- `checkGitPaths` 还用 `EvalSymlinks` 解析最深的现有祖先，以拒绝
+  逃逸工作区或解析进受保护目录的符号链接祖先。
+- 所有用户路径参数使用 `git --literal-pathspecs`，因此 `*`、`?`、
+  `[` 和 pathspec magic 按字面匹配，绝不扩大范围。
+
+`git discard` 用 `git checkout -- <path>` 恢复已跟踪路径，这会从
+索引恢复工作树并**保留**暂存内容（包括暂存的新文件）。未跟踪删除
+仅允许对 `git ls-files --others --exclude-standard -z -- <path>`
+返回的精确路径，并由 `os.Root.Lstat` 确认是常规文件或符号链接
+（不是目录）。忽略文件、目录、非仓库路径、非常规文件、外部符号
+链接以及任何经过符号链接祖先的路径都被拒绝。磁盘条目是目录的已
+跟踪路径（文件被目录替换，或子模块/gitlink 目录）也被拒绝，以免
+checkout 扰乱未跟踪目录内容。预检用 `git ls-files --stage -z`
+检查索引，还拒绝未合并条目（stage 1-3）、gitlink（模式 160000）、
+已跟踪路径上的特殊文件，以及现有祖先组件不是目录的已跟踪子路径。
+每个路径在任何变更前分类，因此混合有效/无效批次中的预检拒绝不会
+改变任何东西。这是预检保证，不是事务：执行已验证批次时发生的 Git
+命令或文件系统错误可能使较早路径已变更。删除使用
+`os.OpenRoot` + `Root.Remove`（绝不递归 `RemoveAll`），因此缺失的
+子项绝不能删除其父项。`git stage`/`unstage` 使用
+`--literal-pathspecs`；`all` 针对工作区子树（`-- .`）。空提交消息
+被拒绝；`git log` 返回带父提交、作者、RFC3339 日期、主题和引用的
+`GitLogEntry`。
+
+当没有 `staged` 或 `path` 查询参数时，diff 路由保持旧版组合差异。
+当 `staged` 存在（包括 `staged=false`）或设置了 `path` 时，它调用
+`ReadWorkspaceDiffScoped`。客户端 `DiffScoped` 始终显式发送
+`staged`（`true`/`false`）。
+
+### 工作区文件
+
+`ResolveSafePath`/`resolveSafePath` 拒绝绝对路径、遍历和 NUL；用
+`EvalSymlinks` 解析最深的现有祖先（按词法追加不存在的尾部组件）；
+验证包含在符号链接解析后的根中；并在词法层和解析后的目标路径中
+拒绝 `.git` 或 `.amate-worktrees`（捕获符号链接别名）。实际列出和
+打开由 `os.OpenRoot`/`os.Root` 限制，因此符号链接竞态不能逃逸
+工作区。`ListFiles` 返回直接子项，目录优先然后按不区分大小写名称
+排序，跳过受保护目录、悬空或逃逸的符号链接以及指向受保护目录的
+符号链接别名。内部绝对符号链接通过 `os.Root` 打开已验证的符号
+链接解析后 `realRel` 来支持，同时向用户返回原始词法路径。
+`ReadFile` 是只读；通过 `os.Root.OpenFile` 以 `O_NONBLOCK` 打开，
+并用 `fstat` 验证打开的描述符，因此目录和非常规文件（FIFO、设备、
+套接字）被拒绝且不阻塞，检查/打开竞态不能替换为不同类型。
+`ListFiles` 以相同非阻塞方式打开目录并验证描述符是目录。`ReadFile`
+最多读取 `maxBytes`（默认 512 KiB，硬上限 8 MiB）；更大时标记
+`Truncated`；只修剪由上限导致的不完整尾部 UTF-8 序列；然后进行
+二进制检测（NUL、无效 UTF-8 或非文本内容类型），`Content` 为空。
+`Content` 始终是修剪后的数据（文本为有效 UTF-8，绝不超过上限），
+`posixRel` 原样保留文件名（不修剪空白）。
+
+### 交互终端
+
+`TerminalHub` 拥有通过 `Shell` 提供的独立 shell PTY（测试覆盖；
+默认 `$SHELL`，否则 `/bin/sh`），argv 绝不经过 shell。输出流经
+`ptyStream`：带序列的 base64 `TerminalChunk`、单调 `Seq`、256 KiB
+重放缓冲，按整块淘汰最旧块。关闭追加一个最终 `closed: true` 空
+数据块，且幂等。
+
+启动时 PTY master 通过 `File.SyscallConn().Control` 和
+`unix.SetNonblock` 进入非阻塞模式，避免 `File.Fd()`（它会把 Go
+文件切回阻塞模式）。启动随后调用 `SetReadDeadline(time.Time{})` 和
+`SetWriteDeadline(time.Time{})` 验证 Go 运行时轮询器截止时间支持并
+清除任何初始截止时间，失败时清理/回收子进程。之后绝不清除
+`O_NONBLOCK`。
+
+终端读循环（`drain`）是流终止的唯一所有者：它追加每次读取，把零
+字节成功读取视为 EOF，然后调用 `stream.Close()`，再关闭 PTY
+描述符。读取直接使用可轮询的 `os.File`。读或写截止时间只在取消
+期间过期：`cancelRead()` 调用 `SetReadDeadline(time.Now())`，即使
+后代仍持有 PTY 从端且没有数据到达，也会唤醒阻塞的 `Read`。
+`wait()` 回收子进程并等待 drain 完成；2s 宽限期后它使读截止时间
+过期并等待 drain 完成，因此 drain 未完成时绝不关闭 `done`。因此
+自然退出和终止都会在单个 Closed 块之前严格发出所有输出并释放
+PTY 描述符。`terminate` 对已启动进程不自行关闭流（drain 拥有它）；
+重复终止等待同一完成，而不是超时。终端关闭或不再存活后，输入和
+尺寸被拒绝。
+
+PTY 写由 `writeMu` 与生命周期互斥锁分开串行化，因此阻塞在满 PTY
+输入缓冲上的写绝不会阻塞 `Delete`/`CloseAll`；终止和子进程退出会
+使写截止时间过期（`SetWriteDeadline(time.Now())`），因此阻塞的写
+有界返回，不等待描述符关闭。终止向子进程发信号（SIGTERM），最多
+等待 3s（受上下文截止时间限制），然后 SIGKILL。生产尺寸调整在
+`unix.IoctlSetWinsize` 周围持有 `fdMu`，通过
+`SyscallConn().Control` 调用（绝不 `File.Fd()`），因此尺寸调整不能
+与描述符关闭/复用竞态，同时在调整前后保留 `O_NONBLOCK`。尺寸探测
+直接通过 `SyscallConn().Control` 使用 `unix.IoctlGetWinsize`
+（不使用生产尺寸互斥锁，也绝不 `File.Fd()`），同样保留
+`O_NONBLOCK`。尺寸范围是 20–500 列 × 5–300 行。重复终止安全。
+`Delete` 在从 hub 映射移除终端之前终止它，因此并发的 `CloseAll`
+仍能看到它并等待回收。`TerminalHub.Create` 和 `CloseAll` 通过 hub
+状态协调（`closed` 加在途创建计数和条件变量）：生成前检查 closed，
+`CloseAll` 等待在途创建注册或中止并回收，因此已关闭的 hub 绝不
+启动子进程，`CloseAll` 返回时绝不留下存活或未回收的子进程。关闭后
+创建失败且不生成。
+
+代理 PTY 挂接：`agy` 会话通过同一 `ptyStream`（`PTYStream`、
+`WriteRawPTY`、`ResizePTY`）路由其**现有**实时 PTY，因此
+`GET/POST /api/v1/sessions/{id}/pty/{stream,input,resize}` 直接
+挂接到真实 agy TUI。`agy` PTY 写也与其生命周期锁分开串行化，原因
+相同（非阻塞关闭），尺寸调整通过共享 fd 互斥锁与 PTY 描述符关闭
+同步，该锁覆盖截止时间更新、生产尺寸调整和关闭路径。其 master
+使用与独立终端相同的启动 `O_NONBLOCK` 建立、截止时间验证、可轮询
+`Read`/零字节 EOF 处理、通过 `SyscallConn().Control` 调整尺寸以及
+写截止时间取消阻塞写；测试尺寸探测直接使用
+`SyscallConn().Control` 而不使用 `File.Fd()`。对已启动的 agy 进程，
+只有 drain 循环追加最终 Closed 块并关闭 master；`Close` 终止/回收
+子进程，等待 drain 完成（若读取器停滞则使读截止时间过期），只有
+从未启动的进程才直接关闭流，因此缓冲输出绝不会因流关闭竞态而丢失。
+`pi` 会话没有 PTY：客户端通过 `POST /api/v1/terminals` 并设置
+`session_id` 生成独立 shell 终端，这会把终端 `cwd` 默认到会话的
+cwd。会话 PTY 端点对非 PTY 代理返回 `ErrUnsupported`（400）。
+
+会话 PTY 端点和终端流共享 `servePTYStream`：SSE 帧是
+`id: <seq>`、`event: chunk`、`data: <TerminalChunk JSON>`，以空行
+分隔，先重放 `seq > after_seq`，然后实时块加 `: ping` 保活。处理器
+使用 `http.NewResponseController(w).Flush()`，对数据帧和 ping 检查
+返回错误（Write 成功但 `FlushError()` 失败会结束处理器），并检查
+写错误。如果 Close 在 `ReadSince` 和 closed 检查之间追加最终块，
+处理器再排空一次，因此绝不漏掉 Closed 块；它在 closed 块或客户端
+断开后结束。管理器 `Close` 终止 hub 以及会话运行时。
+
+`internal/client` 为每个 Git、文件和终端端点暴露纯 Go 类型化方法
+（`m4.go`），包括带游标去重、畸形记录中止和截断尾部不交付的
+`StreamTerminal` 和 `StreamSessionPTY`。
+
+## 代理映射
+
+### `pi`——`pi --mode rpc`
+
+长期子进程；stdin/stdout 上严格的 LF 分隔 JSONL，命令按唯一 `id`
+关联，`ReadBytes('\n')`（无 64KB 上限），持续排空 stdout 以避免
+背压停滞。
+
+| 守护进程侧 | Pi 侧 |
+| --- | --- |
+| `SendPrompt(msg, steer)` | `{"type":"prompt"\|"steer","message":...}` |
+| `Abort` | `{"type":"abort"}` |
+| `agent_start` | `status.changed` → `running` |
+| `message_update.assistantMessageEvent` | `assistantMessageEvent` 映射（见下） |
+| `tool_execution_start/update/end` | `tool.start`/`tool.update`/`tool.end` |
+| `extension_ui_request` 对话框方法 | `approval.requested`（见下） |
+| `extension_ui_request` 即发即忘方法 | 信息事件（见下） |
+| `agent_end` | 轮次记录，不表示会话落定 |
+| `agent_settled` | `turn.done` + `status.changed` → `done`（唯一落定标记） |
+| `agent_settled`（`aborted`） | `turn.error`，状态仍为 `done` |
+| `Close` | 关闭 stdin → SIGTERM → 等待 → SIGKILL |
+
+`assistantMessageEvent` 映射：`text_delta`→`text.delta`、
+`text_end`→`text.done`、`thinking_delta`→`thinking.delta`、
+`thinking_end`→`thinking.done`、`toolcall_end`→`tool.start`
+（携带 `id`/`name`/`args`）。
+
+对话框方法只有 `select`/`confirm`/`input`/`editor`：适配器先注册
+待决请求，再发出 `approval.requested`，pi 阻塞等待携带匹配 `id`
+的 `extension_ui_response`；其余 `extension_ui_request` 方法
+（`notify`/`setStatus`/…）是即发即忘，只转成信息性
+`status.changed` 事件，不回复也不阻塞。`ResolveApproval` 写
+`extension_ui_response`：`confirm` 用 `confirmed`，
+`select`/`input`/`editor` 用 `value`（可为空），取消用 `cancelled`；先交付
+给代理，成功后才发出 `approval.resolved`——写失败恢复待决项供
+重试，绝不发出虚假 resolved。恢复 `running` 由管理器独占：
+`needs_you` 会话的最后一个待审批清除时管理器自己恢复，适配器
+绝不自行发出 `running`。
+
+RPC 模式没有会话头部记录；会话 id / 文件来自 `get_state`。运行中
+再次 `SendPrompt` 必须使用 `steer`（或显式 `follow_up`）——普通
+`prompt` 在流式进行中会被 pi 拒绝。`Abort` 发送 `abort` 并等待
+会话回到空闲（以 `agent_settled` 为准，而非仅 `agent_end`）。
+
+`prompt` 响应 `data.disposition == "handled"` 表示没有启动运行——
+适配器发出 `turn.done`（"prompt handled, no run started"），因此
+调用者绝不会等待不会到来的 `agent_settled`。
+
+### `agy`——PTY + hook + transcript
+
+未修改的 `agy` 二进制在真实 PTY（`creack/pty`）中，子环境携带
+`AMATE_DAEMON_URL`、`AMATE_SESSION_ID`、`AMATE_TOKEN`。一个小的
+`amate hook` 转发器（见下文“Hook 接线”）注册到会话的 hook 配置，
+把每个 hook 负载 POST 到 `POST /api/v1/hooks/agy`，并按 agy 的
+hook 结果 schema 把守护进程的 JSON 答案打印到 stdout。
+
+| agy hook（`hookEventName`） | 守护进程行为 |
+| --- | --- |
+| `SessionStart` | 绑定 `transcriptPath`，启动跟踪器，`status.changed` → `idle` |
+| `PreInvocation` | `status.changed` → `running` |
+| `PreToolUse` | `tool.start`；manual 阻塞等审批；始终显式决定（见下） |
+| `PostToolUse` | `tool.end`；`error` 置 `is_error`/`tool_result`；轮询 transcript |
+| `Stop` | 轮询；`error` → `turn.error`/`error`，否则 `turn.done`/`done`；`stop` |
+
+Hook 语义细化：`PreToolUse` 在 auto 模式返回
+`{"decision":"allow"}`，manual 模式发出 `approval.requested` 并
+阻塞等待 `ResolveApproval`；请求取消、会话关闭或其他失败一律
+显式 `deny`（带 `reason`），并向赢家发出取消的
+`approval.resolved`，绝不让 agy 得到省略结果而默认放行。
+`PostToolUse` 把 `error` 记入 `tool.end`（`is_error` 且写入
+`tool_result`），然后立即轮询 transcript。`Stop` 先做同步的最终
+轮询——保证 transcript 片段绝不排在 `turn.done` 之后——`error`
+非空时发出 `turn.error` + `status.changed` → `error`，否则
+`turn.done` + `status.changed` → `done`；统一返回 `stop`。
+
+实时跟踪器在 `SessionStart` 及之后携带 `transcriptPath` 的
+hook 上 `bind`：优先解析为同目录的 `transcript_full.jsonl`
+（不存在时退回报告路径），按字节偏移增量读取、不完整尾行
+保留到下次轮询，按 `step_index` 去重，并映射：
+`USER_INPUT`→`user.message`、`PLANNER_RESPONSE.thinking`→
+`thinking.done`、`tool_calls[]`→`tool.start`（调用 ID 形如
+`step-<step_index>-<序号>`）、`PLANNER_RESPONSE.content`→
+`text.done`、`error`/状态 `ERROR`→`turn.error`。`GENERIC` 结果行
+按 FIFO 与 transcript 自身的待决调用配对，发出独立的
+`tool.end` 事件（携带 `tool_result`，`status: ERROR` 置
+`is_error`，调用 ID 同为 `step-<step_index>-<序号>`）；没有
+待决调用时忽略。hook 发出的 `tool.start`/`tool.end` 携带 agy 的
+`toolCall.id`，与 transcript 生成的 ID 不互通，两条来源各自独立
+关联到自己的调用项。
+
+输入经过 PTY：`SendPrompt` 写 `prompt + "\r"`；`SendKeys` 映射
+命名键（`Enter`、`Esc`、`Ctrl-C`、`y`、`n`、`1`、`2`，否则字面
+文本）；`Abort` 写 `\x03`。`Snapshot()` 返回最近终端文本的有界
+（64 KiB）环形缓冲——transcript 数据不可用时的回退 UI。
+
+### Hook 接线（agy）
+
+`agy` 运行 hook 命令，每个事件在 stdin/stdout 上交换一个 JSON 文档
+（输入携带 `hookEventName`、`conversationId`、`transcriptPath`、
+`toolCall`、`error`、`cwd`、...；输出是事件的结果 schema）。转发器
+入口是 `amate hook`（stdin JSON → 带
+`Authorization: Bearer $AMATE_TOKEN` 的 `POST /api/v1/hooks/agy`
+→ stdout JSON）。
+
+注册：会话 `Start` 时，适配器把单个 `"amate"` 条目合并进
+`<workspace>/.agents/hooks.json`（按 agy 的 `agy-customizations`
+技能文档，这是工作区定制根）。注册是**硬性要求**——没有它 `Start`
+失败，因为没有 hook 的 agy 是没有审批门的代理。转发器命令解析顺序：
+`cfg.HookCommand`（测试）、守护进程可执行文件旁的 `bin/amate`、
+PATH 上的 `amate`——没有静默回退。
+
+注册由**一个**覆盖整个注册表操作的全局锁协调——查找、引用计数、
+文件 IO 和释放——因此同一工作区的并发会话绝不能拆分注册或交错
+写入/恢复。凭据（`hookReg`）快照原始文件字节+模式，拒绝符号链接/
+非常规 `.agents` 或文件、不可解析 JSON、JSON `null` 文档、它未写入
+的既有 `"amate"` 键，以及另一个会话存活时不同的转发器命令。最后
+一个 `Close` 精确恢复原始字节/模式——但**仅当**文件仍持有 amate
+写入的内容：如果期间被编辑（另一个工具、用户），释放只剥离我们的
+条目并保留外来编辑，或如果无法再解析则保持文件不动。当 amate
+同时创建了 `.agents` 和 `hooks.json` 时，它删除文件和目录——同样
+仅当它们只持有 amate 写入的内容。`SessionStart`/`PreInvocation`/
+`PostInvocation`/`Stop` 是扁平处理器列表；
+`PreToolUse`/`PostToolUse` 是 `matcher: "*"` 分组处理器。
+`PreToolUse` 设置 `timeout: 600`，因为手动审批会阻塞在人类上，远超
+agy 默认 30s。
+
+转发器退出契约（agy 文档）：非零退出或不可解析 stdout 会**失败
+开放**，因此 `amate hook` 始终以 0 退出。对 `PreToolUse`，守护进程
+不可达 / 非 200 / 无效或缺失 `decision` 都打印显式
+`{"decision":"deny",...}`；其他事件降级为 `{}`。守护进程结果仅在
+可解析为有效 hook 结果时回显（PreToolUse 的 `decision` ∈
+allow|deny|ask|force_ask）。转发器 HTTP 超时是 120s。
+
+## 隔离
+
+- `internal/protocol`：无构建标签，仅标准库——所有目标安全。
+- `internal/daemon`、`cmd/amated`、`cmd/amate`：仅宿主
+  （`//go:build !android && !ios`）。
+- 此协议的客户端消费者位于 `internal/client`（M1 后），只使用
+  `internal/protocol` 类型。

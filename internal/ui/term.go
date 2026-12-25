@@ -1,0 +1,736 @@
+package ui
+
+import (
+	"context"
+	"encoding/base64"
+	"io"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"amate/internal/protocol"
+	"amate/internal/termemu"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+// TerminalViewState is one attached terminal: an agy session's live PTY
+// or a standalone shell terminal linked to a session.
+type TerminalViewState struct {
+	Key        string
+	TerminalID string
+	SessionID  string
+	SessionPTY bool
+
+	Emu *termemu.Emulator
+
+	InputLine *ui.Signal[string]
+	Err       *ui.Signal[string]
+	Alive     *ui.Signal[bool]
+	Rev       *ui.Signal[int]
+
+	Cols int
+	Rows int
+
+	afterSeq atomic.Int64
+	closed   atomic.Bool
+
+	streamMu   sync.Mutex
+	streamGen  atomic.Int64
+	streamSeqA atomic.Int64
+	inputMu    sync.Mutex
+	resizeMu   sync.Mutex
+
+	workersOnce  sync.Once
+	workerCtx    context.Context
+	workerCancel context.CancelFunc
+	inputCh      chan []byte
+	resizeCh     chan termSize
+
+	streamCancel  context.CancelFunc
+	streamSeq     int
+	streaming     bool
+	desktopFailed bool
+	desktop       any
+	desktopConn   io.Closer
+}
+
+func (t *TerminalViewState) LastSeq() int64 { return t.afterSeq.Load() }
+
+type termSize struct {
+	cols, rows int
+}
+
+// TerminalWorkspace keeps one session's Chat/Terminal mode and tabs.
+type TerminalWorkspace struct {
+	Mode     *ui.Signal[int]
+	Tabs     *ui.Signal[[]*TerminalViewState]
+	Active   *ui.Signal[string]
+	Creating *ui.Signal[bool]
+	Err      *ui.Signal[string]
+}
+
+func newTerminalWorkspace() *TerminalWorkspace {
+	return &TerminalWorkspace{
+		Mode:     ui.NewSignal(0),
+		Tabs:     ui.NewSignalFunc([]*TerminalViewState(nil), nil),
+		Active:   ui.NewSignal(""),
+		Creating: ui.NewSignal(false),
+		Err:      ui.NewSignal(""),
+	}
+}
+
+func termKeySession(sid string) string { return "session:" + sid }
+func termKeyTerminal(id string) string { return "terminal:" + id }
+
+func (a *App) terminalWorkspace(sid string) *TerminalWorkspace {
+	ws := a.termWS[sid]
+	if ws == nil {
+		ws = newTerminalWorkspace()
+		a.termWS[sid] = ws
+	}
+	return ws
+}
+
+func (ws *TerminalWorkspace) find(key string) *TerminalViewState {
+	for _, ts := range ws.Tabs.Peek() {
+		if ts.Key == key {
+			return ts
+		}
+	}
+	return nil
+}
+
+func (ws *TerminalWorkspace) active() *TerminalViewState {
+	if ts := ws.find(ws.Active.Peek()); ts != nil {
+		return ts
+	}
+	tabs := ws.Tabs.Peek()
+	if len(tabs) > 0 {
+		return tabs[0]
+	}
+	return nil
+}
+
+func (a *App) SetTerminalMode(sid string, mode int) {
+	if mode != 0 {
+		mode = 1
+	}
+	ws := a.terminalWorkspace(sid)
+	ws.Mode.Set(mode)
+	if mode == 1 {
+		a.ensureTerminalForSession(sid)
+	}
+}
+
+func (a *App) ensureTerminalForSession(sid string) {
+	th := a.threads[sid]
+	if th == nil || a.backend == nil {
+		return
+	}
+	ws := a.terminalWorkspace(sid)
+	if len(ws.Tabs.Peek()) > 0 {
+		return
+	}
+	if th.Info.Agent == protocol.AgentAgy {
+		ts := &TerminalViewState{
+			Key:        termKeySession(sid),
+			SessionID:  sid,
+			SessionPTY: true,
+			Emu:        termemu.New(120, 40),
+			InputLine:  ui.NewSignal(""),
+			Err:        ui.NewSignal(""),
+			Alive:      ui.NewSignal(true),
+			Rev:        ui.NewSignal(0),
+			Cols:       120,
+			Rows:       40,
+		}
+		ws.Tabs.Set([]*TerminalViewState{ts})
+		ws.Active.Set(ts.Key)
+		return
+	}
+	if ws.Creating.Peek() {
+		return
+	}
+	ws.Creating.Set(true)
+	ws.Err.Set("")
+	gen := a.connGen
+	b := a.backend
+	ctx := a.workCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	a.run(func() {
+		var info protocol.TerminalInfo
+		var err error
+		list, lerr := b.ListTerminals(ctx)
+		if lerr == nil {
+			for _, t := range list {
+				if t.SessionID == sid && t.Alive {
+					info = t
+					break
+				}
+			}
+		}
+		if info.ID == "" {
+			info, err = b.CreateTerminal(ctx, protocol.CreateTerminalRequest{SessionID: sid, Cols: 120, Rows: 40})
+		}
+		a.post(func() {
+			if !a.live(gen) || a.termWS[sid] != ws {
+				return
+			}
+			ws.Creating.Set(false)
+			if err != nil {
+				ws.Err.Set(err.Error())
+				return
+			}
+			a.addTerminalTab(ws, sid, info)
+		})
+	})
+}
+
+func (a *App) addShellTerminal(sid string) {
+	th := a.threads[sid]
+	if th == nil || a.backend == nil {
+		return
+	}
+	ws := a.terminalWorkspace(sid)
+	ws.Mode.Set(1)
+	gen := a.connGen
+	b := a.backend
+	ctx := a.workCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	a.run(func() {
+		info, err := b.CreateTerminal(ctx, protocol.CreateTerminalRequest{SessionID: sid, Cols: 120, Rows: 40})
+		a.post(func() {
+			if !a.live(gen) || a.termWS[sid] != ws {
+				return
+			}
+			if err != nil {
+				ws.Err.Set(err.Error())
+				return
+			}
+			a.addTerminalTab(ws, sid, info)
+		})
+	})
+}
+
+func (a *App) addTerminalTab(ws *TerminalWorkspace, sid string, info protocol.TerminalInfo) {
+	if ws.find(termKeyTerminal(info.ID)) != nil {
+		ws.Active.Set(termKeyTerminal(info.ID))
+		return
+	}
+	cols, rows := info.Cols, info.Rows
+	if cols <= 0 {
+		cols = 120
+	}
+	if rows <= 0 {
+		rows = 40
+	}
+	ts := &TerminalViewState{
+		Key:        termKeyTerminal(info.ID),
+		TerminalID: info.ID,
+		SessionID:  sid,
+		Emu:        termemu.New(cols, rows),
+		InputLine:  ui.NewSignal(""),
+		Err:        ui.NewSignal(""),
+		Alive:      ui.NewSignal(info.Alive),
+		Rev:        ui.NewSignal(0),
+		Cols:       cols,
+		Rows:       rows,
+	}
+	tabs := append([]*TerminalViewState(nil), ws.Tabs.Peek()...)
+	tabs = append(tabs, ts)
+	ws.Tabs.Set(tabs)
+	ws.Active.Set(ts.Key)
+}
+
+func (a *App) closeTerminalTab(sid, key string) {
+	ws := a.terminalWorkspace(sid)
+	tabs := ws.Tabs.Peek()
+	for i, ts := range tabs {
+		if ts.Key != key {
+			continue
+		}
+		out := append([]*TerminalViewState(nil), tabs[:i]...)
+		out = append(out, tabs[i+1:]...)
+		ws.Tabs.Set(out)
+		if ws.Active.Peek() == key {
+			if len(out) > 0 {
+				ws.Active.Set(out[0].Key)
+			} else {
+				ws.Active.Set("")
+			}
+		}
+		a.cancelTerminal(ts)
+		if !ts.SessionPTY && ts.TerminalID != "" && a.backend != nil {
+			b := a.backend
+			ctx := a.workCtx
+			if ctx == nil {
+				ctx = context.Background()
+			}
+			id := ts.TerminalID
+			a.run(func() { _ = b.DeleteTerminal(ctx, id) })
+		}
+		return
+	}
+}
+
+func (a *App) cancelTerminal(ts *TerminalViewState) {
+	if ts == nil {
+		return
+	}
+	ts.streamMu.Lock()
+	ts.closed.Store(true)
+	ts.streamGen.Store(0)
+	ts.streamSeqA.Store(0)
+	// Invalidate queued callbacks from the stream being torn down.
+	ts.streamSeq++
+	if ts.streamCancel != nil {
+		ts.streamCancel()
+		ts.streamCancel = nil
+	}
+	ts.streaming = false
+	ts.streamMu.Unlock()
+	if ts.workerCancel != nil {
+		ts.workerCancel()
+		ts.workerCancel = nil
+	}
+	if ts.desktopConn != nil {
+		_ = ts.desktopConn.Close()
+		ts.desktopConn = nil
+	}
+	if c, ok := ts.desktop.(interface{ Close() error }); ok {
+		_ = c.Close()
+	}
+	ts.desktop = nil
+}
+
+func (a *App) closeAllTerminals() {
+	for _, ws := range a.termWS {
+		for _, ts := range ws.Tabs.Peek() {
+			a.cancelTerminal(ts)
+		}
+	}
+	a.termWS = map[string]*TerminalWorkspace{}
+}
+
+func (a *App) closeSessionTerminals(sid string) {
+	ws := a.termWS[sid]
+	if ws == nil {
+		return
+	}
+	for _, ts := range ws.Tabs.Peek() {
+		a.cancelTerminal(ts)
+		if !ts.SessionPTY && ts.TerminalID != "" && a.backend != nil {
+			b := a.backend
+			ctx := a.workCtx
+			if ctx == nil {
+				ctx = context.Background()
+			}
+			id := ts.TerminalID
+			a.run(func() { _ = b.DeleteTerminal(ctx, id) })
+		}
+	}
+	delete(a.termWS, sid)
+}
+
+func (a *App) startTerminalWorkers(ts *TerminalViewState, b Backend, gen int) {
+	ts.workersOnce.Do(func() {
+		parent := a.workCtx
+		if parent == nil {
+			parent = context.Background()
+		}
+		ctx, cancel := context.WithCancel(parent)
+		ts.workerCtx, ts.workerCancel = ctx, cancel
+		ts.inputCh = make(chan []byte, 64)
+		ts.resizeCh = make(chan termSize, 1)
+		sessionPTY, sid, tid := ts.SessionPTY, ts.SessionID, ts.TerminalID
+		go func() {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case data := <-ts.inputCh:
+					if ctx.Err() != nil || ts.closed.Load() {
+						return
+					}
+					req := protocol.TerminalInputRequest{Data: base64.StdEncoding.EncodeToString(data)}
+					var err error
+					if sessionPTY {
+						err = b.SessionPTYInput(ctx, sid, req)
+					} else {
+						err = b.TerminalInput(ctx, tid, req)
+					}
+					if err != nil {
+						a.post(func() {
+							if a.live(gen) && !ts.closed.Load() {
+								ts.Err.Set(err.Error())
+							}
+						})
+					}
+				}
+			}
+		}()
+		go func() {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case sz := <-ts.resizeCh:
+					if ctx.Err() != nil || ts.closed.Load() {
+						return
+					}
+					var err error
+					if sessionPTY {
+						err = b.SessionPTYResize(ctx, sid, sz.cols, sz.rows)
+					} else {
+						err = b.TerminalResize(ctx, tid, sz.cols, sz.rows)
+					}
+					if err != nil {
+						a.post(func() {
+							if a.live(gen) && !ts.closed.Load() {
+								ts.Err.Set(err.Error())
+							}
+						})
+					}
+				}
+			}
+		}()
+	})
+}
+
+func (a *App) sendTerminalInput(ts *TerminalViewState, data []byte) {
+	if ts == nil || len(data) == 0 || a.backend == nil || ts.closed.Load() {
+		return
+	}
+	b := a.backend
+	gen := a.connGen
+	ctx := a.workCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if !a.async {
+		req := protocol.TerminalInputRequest{Data: base64.StdEncoding.EncodeToString(data)}
+		sessionPTY, sid, tid := ts.SessionPTY, ts.SessionID, ts.TerminalID
+		ts.inputMu.Lock()
+		defer ts.inputMu.Unlock()
+		var err error
+		if sessionPTY {
+			err = b.SessionPTYInput(ctx, sid, req)
+		} else {
+			err = b.TerminalInput(ctx, tid, req)
+		}
+		if err != nil {
+			ts.Err.Set(err.Error())
+		} else {
+			ts.Err.Set("")
+		}
+		return
+	}
+	a.startTerminalWorkers(ts, b, gen)
+	select {
+	case <-ts.workerCtx.Done():
+		return
+	case ts.inputCh <- append([]byte(nil), data...):
+	default:
+		ts.Err.Set("terminal input queue is full")
+	}
+}
+
+func (a *App) sendTerminalText(ts *TerminalViewState) {
+	if ts == nil || strings.TrimSpace(ts.InputLine.Peek()) == "" {
+		return
+	}
+	text := ts.InputLine.Peek()
+	ts.InputLine.Set("")
+	a.sendTerminalInput(ts, []byte(text+"\r"))
+}
+
+func (a *App) sendTerminalKey(ts *TerminalViewState, key string) {
+	var data string
+	switch key {
+	case "Esc":
+		data = "\x1b"
+	case "Tab":
+		data = "\t"
+	case "Ctrl-C":
+		data = "\x03"
+	case "↑":
+		data = "\x1b[A"
+	case "↓":
+		data = "\x1b[B"
+	case "←":
+		data = "\x1b[D"
+	case "→":
+		data = "\x1b[C"
+	case "Enter":
+		data = "\r"
+	case "Clear":
+		data = "\x0c"
+	default:
+		data = key
+	}
+	a.sendTerminalInput(ts, []byte(data))
+}
+
+func (a *App) resizeTerminal(ts *TerminalViewState, cols, rows int) {
+	if ts == nil || cols <= 0 || rows <= 0 || (ts.Cols == cols && ts.Rows == rows) || ts.closed.Load() {
+		return
+	}
+	ts.Cols, ts.Rows = cols, rows
+	ts.Emu.Resize(cols, rows)
+	ts.Rev.Set(ts.Rev.Peek() + 1)
+	if a.backend == nil {
+		return
+	}
+	b := a.backend
+	gen := a.connGen
+	ctx := a.workCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if !a.async {
+		sessionPTY, sid, tid := ts.SessionPTY, ts.SessionID, ts.TerminalID
+		ts.resizeMu.Lock()
+		defer ts.resizeMu.Unlock()
+		var err error
+		if sessionPTY {
+			err = b.SessionPTYResize(ctx, sid, cols, rows)
+		} else {
+			err = b.TerminalResize(ctx, tid, cols, rows)
+		}
+		if err != nil {
+			ts.Err.Set(err.Error())
+		}
+		return
+	}
+	a.startTerminalWorkers(ts, b, gen)
+	sz := termSize{cols: cols, rows: rows}
+	select {
+	case <-ts.workerCtx.Done():
+		return
+	default:
+	}
+	// Keep only the newest size; a slow daemon must not see a queue of
+	// obsolete resizes.
+	select {
+	case ts.resizeCh <- sz:
+		return
+	default:
+	}
+	select {
+	case <-ts.resizeCh:
+	default:
+	}
+	select {
+	case ts.resizeCh <- sz:
+	default:
+	}
+}
+
+func (a *App) startPureTerminalStream(ts *TerminalViewState) {
+	if ts == nil || a.backend == nil || !a.async || ts.streaming || ts.closed.Load() {
+		return
+	}
+	parent := a.workCtx
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithCancel(parent)
+	ts.streamCancel = cancel
+	ts.streamSeq++
+	sseq := ts.streamSeq
+	ts.streamGen.Store(int64(a.connGen))
+	ts.streamSeqA.Store(int64(sseq))
+	ts.streaming = true
+	gen := a.connGen
+	b := a.backend
+	sid, tid, sessionPTY := ts.SessionID, ts.TerminalID, ts.SessionPTY
+	a.run(func() {
+		backoff := 200 * time.Millisecond
+		for {
+			after := ts.afterSeq.Load()
+			var err error
+			if sessionPTY {
+				_, err = b.StreamSessionPTY(ctx, sid, after, func(ch protocol.TerminalChunk) {
+					a.applyTerminalChunk(gen, ts, sseq, ch)
+				})
+			} else {
+				_, err = b.StreamTerminal(ctx, tid, after, func(ch protocol.TerminalChunk) {
+					a.applyTerminalChunk(gen, ts, sseq, ch)
+				})
+			}
+			if ctx.Err() != nil || ts.closed.Load() {
+				return
+			}
+			a.post(func() {
+				if a.live(gen) && !ts.closed.Load() && ts.streamSeq == sseq && err != nil {
+					ts.Err.Set(err.Error())
+				}
+			})
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(backoff):
+				if backoff *= 2; backoff > 3*time.Second {
+					backoff = 3 * time.Second
+				}
+			}
+		}
+	})
+}
+
+func (a *App) applyTerminalChunk(gen int, ts *TerminalViewState, sseq int, ch protocol.TerminalChunk) {
+	if ts == nil {
+		return
+	}
+	// Ownership check and mutation share streamMu, so closeTerminalTab
+	// cannot win between the check and the emulator write.
+	ts.streamMu.Lock()
+	if sseq <= 0 || ts.closed.Load() || ts.streamGen.Load() != int64(gen) || ts.streamSeqA.Load() != int64(sseq) {
+		ts.streamMu.Unlock()
+		return
+	}
+	if ch.Seq > 0 && ch.Seq <= ts.afterSeq.Load() {
+		ts.streamMu.Unlock()
+		return
+	}
+	if ch.Seq > 0 {
+		ts.afterSeq.Store(ch.Seq)
+	}
+	if ch.Data != "" {
+		if data, err := base64.StdEncoding.DecodeString(ch.Data); err == nil {
+			_, _ = ts.Emu.Write(data)
+		}
+	}
+	var cancel context.CancelFunc
+	if ch.Closed {
+		ts.closed.Store(true)
+		ts.streamSeqA.Store(0)
+		cancel = ts.streamCancel
+		ts.streamCancel = nil
+	}
+	ts.streamMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	a.post(func() {
+		if !a.live(gen) || ts.streamSeq != sseq {
+			return
+		}
+		if ts.closed.Load() && !ch.Closed {
+			return
+		}
+		if ch.Closed {
+			if ts.workerCancel != nil {
+				ts.workerCancel()
+				ts.workerCancel = nil
+			}
+			ts.Alive.Set(false)
+			ts.streaming = false
+		}
+		ts.Rev.Set(ts.Rev.Peek() + 1)
+	})
+}
+
+// renderPureTerminal is the Android/iOS terminal and the desktop fallback.
+func (a *App) renderPureTerminal(ts *TerminalViewState) {
+	if ts == nil {
+		return
+	}
+	a.startPureTerminalStream(ts)
+	root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		ui.Show(func() bool { return ts.Err.Get() != "" }, func() {
+			ui.Text(ts.Err).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+		})
+		ui.Show(func() bool { return !ts.Alive.Get() }, func() {
+			ui.Text("Terminal closed").Style(smallMuted)
+		})
+		ui.ScrollView().Style(s.Grow(1), s.Padding(6)).Children(func() {
+			ui.Text(func() string {
+				ts.Rev.Get()
+				screen := ts.Emu.ScreenText()
+				if screen == "" {
+					return "Starting terminal…"
+				}
+				return screen
+			}).Selectable().Style(s.Font("monospace"), s.FontSize(12))
+		})
+		ui.Row().Style(s.Gap(4), s.Overflow(s.ScrollX)).Children(func() {
+			for _, key := range []string{"Esc", "Tab", "Ctrl-C", "↑", "↓", "←", "→", "Enter", "Clear"} {
+				k := key
+				ui.Button(k).OnClick(func() { a.sendTerminalKey(ts, k) })
+			}
+		})
+		ui.Row().Style(s.Gap(6)).Children(func() {
+			in := ui.TextInput(ts.InputLine).Placeholder("Type a command, Enter to send")
+			in.OnSubmit(func() { a.sendTerminalText(ts) })
+			in.Style(s.Grow(1))
+			ui.PrimaryButton("Send").OnClick(func() { a.sendTerminalText(ts) })
+		})
+	})
+	ui.Watch(func() ui.Size { return root.Size().Get() }, func(sz, _ ui.Size) {
+		cols := int((sz.Width - 24) / 8)
+		rows := int((sz.Height - 110) / 16)
+		if cols < 20 {
+			cols = 20
+		}
+		if rows < 5 {
+			rows = 5
+		}
+		ui.AfterFrame(func() { a.resizeTerminal(ts, cols, rows) })
+	})
+}
+
+func (a *App) terminalBody() {
+	id := a.activeID.Peek()
+	if id == "" {
+		return
+	}
+	ws := a.terminalWorkspace(id)
+	ui.Column().Style(fillStyle).Children(func() {
+		ui.Row().Style(s.Gap(4), s.Overflow(s.ScrollX), s.Padding(6)).Children(func() {
+			ui.For(ws.Tabs, func(ts *TerminalViewState) string { return ts.Key }, func(ts *TerminalViewState) {
+				active := ui.NewMemo(func() bool { return ws.Active.Get() == ts.Key })
+				ui.Row().Style(s.Dynamic(func() s.Attr {
+					base := s.Of(s.Gap(2), s.Padding(2, 6), s.Radius(6))
+					if active.Get() {
+						return s.Of(base, s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText))
+					}
+					return base
+				})).Children(func() {
+					ui.Button(func() string {
+						if ts.SessionPTY {
+							return "agy PTY"
+						}
+						return "Shell"
+					}).OnClick(func() { ws.Active.Set(ts.Key) })
+					ui.Button("×").OnClick(func() { a.closeTerminalTab(id, ts.Key) })
+				})
+			})
+			ui.Button("+ Shell").OnClick(func() { a.addShellTerminal(id) })
+		})
+		ui.Show(func() bool { return ws.Err.Get() != "" }, func() {
+			ui.Text(ws.Err).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+		})
+		ui.Show(func() bool { return ws.Creating.Get() }, func() {
+			ui.Text("Starting terminal…").Style(muted)
+		})
+		ui.DynamicOn(ws.Active.Get, func(key string) {
+			ts := ws.find(key)
+			if ts == nil {
+				ts = ws.active()
+			}
+			if ts == nil {
+				ui.Text("No terminal yet — open + Shell.").Style(muted)
+				return
+			}
+			a.renderTerminalPlatform(ts)
+		})
+	})
+}

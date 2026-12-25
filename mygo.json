@@ -1,0 +1,15 @@
+{
+  "name": "Amate",
+  "identifier": "dev.amate.app",
+  "version": "0.1.0",
+  "out": "build",
+  "updates": {
+    "publicKey": "ZuLgVP7J12mNIe5os45OORTapuDMW3P21OwZ/gLFuAQ=",
+    "github": "Mintpix/Amate"
+  },
+  "ios": { "minimumSystemVersion": "17.0" },
+  "android": {
+    "minSdk": 26,
+    "cleartextLocalhost": true
+  }
+}
