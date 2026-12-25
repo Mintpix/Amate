@@ -1,0 +1,229 @@
+# Release pipeline, after mygo-music's canonical flow.
+#
+# Push a v* tag — or dispatch manually — and the draft release of the
+# version in mygo.json gets every platform's artifacts: `mygo build
+# -upload` handles the DMG, the Windows installer and their signed
+# update files plus merged checksums; the Android row builds the
+# upload-signed APK+AAB and a debug-signed APK and uploads them by hand
+# (mygo's -upload only ships installers, not mobile packages).
+#
+# Manual dispatch without a matching tag creates the tag on the
+# dispatched commit first (same as mygo-music). Publishing stays a
+# human step: review the draft, mark prerelease there if wanted.
+#
+# Secrets:
+#   MYGO_UPDATER_PRIVATE_KEY — signs update files (mygo keygen output)
+#   ANDROID_KEYSTORE_B64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS
+#     (optional ANDROID_KEY_PASSWORD) — the upload keystore for Play
+# macOS ships ad hoc signed and unnotarized until a Developer ID is
+# configured; Windows ships its NSIS installer unsigned.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: "Platform subset to build and upload"
+        required: true
+        type: choice
+        default: all
+        options:
+          - all
+          - windows
+          - macos
+          - android
+
+# One release per tag at a time.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PLATFORM: ${{ inputs.platform || 'all' }}
+
+permissions: {}
+
+jobs:
+  draft-release:
+    name: Draft release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # push the tag on dispatch, create the draft
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Find the tag for mygo.json's version
+        id: tag
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          version=$(jq -r .version mygo.json)
+          tag="v$version"
+          if [ "$EVENT" = push ]; then
+            [ "$REF_NAME" = "$tag" ] || {
+              echo "::error::pushed $REF_NAME but mygo.json is $tag"
+              exit 1
+            }
+          elif ! git ls-remote --exit-code --tags origin \
+               "refs/tags/$tag" >/dev/null 2>&1; then
+            git tag "$tag"
+            git push origin "refs/tags/$tag"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" \
+               >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --draft --verify-tag --title "Amate $TAG" --generate-notes
+          fi
+
+      - name: Platform matrix
+        id: matrix
+        env:
+          PLATFORM: ${{ inputs.platform || 'all' }}
+        run: |
+          case "$PLATFORM" in
+            all)     p="windows macos android" ;;
+            windows) p="windows" ;;
+            macos)   p="macos" ;;
+            android) p="android" ;;
+            *) echo "::error::unknown platform '$PLATFORM'"; exit 1 ;;
+          esac
+          items=$(for x in $p; do printf '{"p":"%s"},' "$x"; done)
+          echo "matrix={\"include\":[${items%,}]}" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build (${{ matrix.p }})
+    needs: draft-release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          ${{ fromJSON(needs.draft-release.outputs.matrix).include }}
+    runs-on: ${{
+        matrix.p == 'macos'   && 'macos-latest'   ||
+        matrix.p == 'windows' && 'windows-latest' ||
+        'ubuntu-latest' }}
+    permissions:
+      contents: write # -upload ships files to the draft release
+    env:
+      TAG: ${{ needs.draft-release.outputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+      MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: refs/tags/${{ needs.draft-release.outputs.tag }}
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # ---- Windows: NSIS installer, uploaded by -upload itself ----
+      - name: Build and upload (windows/amd64)
+        if: matrix.p == 'windows'
+        run: go tool mygo build -platform windows/amd64 -upload
+
+      # ---- macOS: .app + DMG, uploaded by -upload itself ----
+      - name: Build and upload (darwin/universal)
+        if: matrix.p == 'macos'
+        run: go tool mygo build -platform darwin/universal -upload
+
+      # ---- Android: upload-signed APK+AAB, debug-signed APK ----
+      - name: Install matching SDK platform and NDK
+        if: matrix.p == 'android'
+        run: |
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          [ -n "$sdk" ] || {
+            echo "::error::no ANDROID_SDK_ROOT on runner"; exit 1; }
+          sdkmanager=$(
+            ls -d "$sdk"/cmdline-tools/*/bin/sdkmanager 2>/dev/null \
+              | sort -V | tail -1)
+          [ -x "$sdkmanager" ] || {
+            echo "::error::sdkmanager not under $sdk/cmdline-tools"
+            exit 1; }
+          yes | "$sdkmanager" --licenses >/dev/null
+          "$sdkmanager" \
+            "platforms;android-36" \
+            "build-tools;35.0.0" \
+            "ndk;26.3.11579264"
+
+      - uses: actions/setup-java@v5
+        if: matrix.p == 'android'
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Build upload-signed APK + AAB
+        if: matrix.p == 'android'
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          MYGO_ANDROID_KEYSTORE_PASSWORD:
+            ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          MYGO_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          umask 077
+          # Keystore lives in RUNNER_TEMP for this step only; the
+          # trap restores mygo.json and wipes it even on failure.
+          trap 'mv -f mygo.json.bak mygo.json 2>/dev/null;
+                rm -f "$RUNNER_TEMP/upload.keystore"' EXIT
+          echo "$ANDROID_KEYSTORE_B64" | base64 -d \
+            > "$RUNNER_TEMP/upload.keystore"
+          cp mygo.json mygo.json.bak
+          jq --arg ks "$RUNNER_TEMP/upload.keystore" \
+             --arg alias "$ANDROID_KEY_ALIAS" \
+             '.android.keystore = $ks | .android.keyAlias = $alias' \
+             mygo.json.bak > mygo.json
+          export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/26.3.11579264"
+          go tool mygo build -platform android
+          mkdir -p dist
+          mv "build/android/amate-"*.apk "dist/"
+          mv "build/android/amate-"*.aab "dist/"
+          # Restore the unsigned config so the next build uses the
+          # debug key.
+          mv -f mygo.json.bak mygo.json
+          rm -f "$RUNNER_TEMP/upload.keystore"
+          trap - EXIT
+
+      - name: Build debug-signed APK (no keystore)
+        if: matrix.p == 'android'
+        run: |
+          export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/26.3.11579264"
+          go tool mygo build -platform android
+
+      - name: Verify signatures and upload to the draft
+        if: matrix.p == 'android'
+        run: |
+          apksigner=$(
+            ls -d "$ANDROID_SDK_ROOT"/build-tools/35.*/apksigner \
+              2>/dev/null | sort -V | tail -1)
+          [ -x "$apksigner" ] || {
+            echo "::error::no apksigner under build-tools/35.*"; exit 1; }
+          version=$(jq -r .version mygo.json)
+          mv "build/android/amate-${version}.apk" \
+             "dist/amate-${version}-debug-signed.apk"
+          rm -f "build/android/amate-${version}.aab"
+          "$apksigner" verify --print-certs \
+            "dist/amate-${version}.apk"
+          "$apksigner" verify --print-certs \
+            "dist/amate-${version}-debug-signed.apk"
+          cd dist
+          for f in *; do sha256sum "$f" > "$f.sha256"; done
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --clobber *

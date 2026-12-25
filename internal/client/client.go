@@ -1,0 +1,397 @@
+// Package client implements the pure-Go HTTP and SSE client for amated.
+// It depends only on the standard library and internal/protocol so it
+// compiles cleanly on macOS, Windows, Linux, Android, and iOS.
+package client
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"amate/internal/protocol"
+)
+
+// Client talks to an amated daemon over LAN HTTP + SSE.
+type Client struct {
+	BaseURL string
+	Token   string
+	HTTP    *http.Client
+}
+
+// New constructs a Client targeting baseURL (e.g. "http://192.168.1.10:7777").
+// A bare "host:port" is normalized to "http://host:port".
+func New(baseURL, token string) *Client {
+	return &Client{
+		BaseURL: normalizeURL(baseURL),
+		Token:   strings.TrimSpace(token),
+		HTTP:    &http.Client{Timeout: 30 * time.Second},
+	}
+}
+
+func normalizeURL(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "http://127.0.0.1:7777"
+	}
+	if !strings.Contains(s, "://") {
+		s = "http://" + s
+	}
+	return strings.TrimRight(s, "/")
+}
+
+func (c *Client) httpClient() *http.Client {
+	if c.HTTP != nil {
+		return c.HTTP
+	}
+	return http.DefaultClient
+}
+
+func (c *Client) streamClient() *http.Client {
+	// Streams must not inherit a short request timeout.
+	base := c.httpClient()
+	cp := *base
+	cp.Timeout = 0
+	return &cp
+}
+
+func (c *Client) endpoint(path string) string {
+	return normalizeURL(c.BaseURL) + path
+}
+
+func (c *Client) doJSON(ctx context.Context, method, path string, reqBody, out any) error {
+	var bodyReader io.Reader
+	if reqBody != nil {
+		data, err := json.Marshal(reqBody)
+		if err != nil {
+			return fmt.Errorf("marshal request: %w", err)
+		}
+		bodyReader = bytes.NewReader(data)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.endpoint(path), bodyReader)
+	if err != nil {
+		return err
+	}
+	if reqBody != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if c.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Token)
+	}
+	resp, err := c.httpClient().Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 400 {
+		var er protocol.ErrorResponse
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
+		if json.Unmarshal(raw, &er) == nil && er.Error != "" {
+			return fmt.Errorf("%s %s: %d: %s", method, path, resp.StatusCode, er.Error)
+		}
+		return fmt.Errorf("%s %s: %d: %s", method, path, resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	if out == nil || resp.StatusCode == http.StatusNoContent {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		return nil
+	}
+	return json.NewDecoder(resp.Body).Decode(out)
+}
+
+// Health checks GET /healthz.
+func (c *Client) Health(ctx context.Context) (map[string]any, error) {
+	out := map[string]any{}
+	if err := c.doJSON(ctx, http.MethodGet, "/healthz", nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ListSessions fetches all active sessions.
+func (c *Client) ListSessions(ctx context.Context) ([]protocol.SessionInfo, error) {
+	var res protocol.SessionsResponse
+	if err := c.doJSON(ctx, http.MethodGet, "/api/v1/sessions", nil, &res); err != nil {
+		return nil, err
+	}
+	return res.Sessions, nil
+}
+
+// CreateSession spawns a new pi or agy session on amated.
+func (c *Client) CreateSession(ctx context.Context, req protocol.CreateSessionRequest) (protocol.SessionInfo, error) {
+	var info protocol.SessionInfo
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/sessions", req, &info); err != nil {
+		return protocol.SessionInfo{}, err
+	}
+	return info, nil
+}
+
+// GetSession returns one session's metadata.
+func (c *Client) GetSession(ctx context.Context, id string) (protocol.SessionInfo, error) {
+	var info protocol.SessionInfo
+	if err := c.doJSON(ctx, http.MethodGet, "/api/v1/sessions/"+url.PathEscape(id), nil, &info); err != nil {
+		return protocol.SessionInfo{}, err
+	}
+	return info, nil
+}
+
+// DeleteSession stops a live session.
+func (c *Client) DeleteSession(ctx context.Context, id string) error {
+	return c.doJSON(ctx, http.MethodDelete, "/api/v1/sessions/"+url.PathEscape(id), nil, nil)
+}
+
+// Events fetches persisted events with seq > afterSeq.
+func (c *Client) Events(ctx context.Context, id string, afterSeq int64) (protocol.EventsResponse, error) {
+	var res protocol.EventsResponse
+	path := fmt.Sprintf("/api/v1/sessions/%s/events?after_seq=%d", url.PathEscape(id), afterSeq)
+	if err := c.doJSON(ctx, http.MethodGet, path, nil, &res); err != nil {
+		return protocol.EventsResponse{}, err
+	}
+	return res, nil
+}
+
+// SendPrompt sends a user message to a session.
+func (c *Client) SendPrompt(ctx context.Context, id, message string, steer bool) error {
+	return c.doJSON(ctx, http.MethodPost, "/api/v1/sessions/"+url.PathEscape(id)+"/prompt",
+		protocol.SendPromptRequest{Message: message, Steer: steer}, nil)
+}
+
+// Abort interrupts an active session turn.
+func (c *Client) Abort(ctx context.Context, id string) error {
+	return c.doJSON(ctx, http.MethodPost, "/api/v1/sessions/"+url.PathEscape(id)+"/abort", nil, nil)
+}
+
+// SendKeys forwards named keys or literal bytes to a PTY-backed session.
+func (c *Client) SendKeys(ctx context.Context, id, keys string) error {
+	return c.doJSON(ctx, http.MethodPost, "/api/v1/sessions/"+url.PathEscape(id)+"/keys",
+		protocol.SendKeysRequest{Keys: keys}, nil)
+}
+
+// Snapshot fetches the recent raw PTY output for a session.
+func (c *Client) Snapshot(ctx context.Context, id string) (string, error) {
+	var res protocol.SnapshotResponse
+	if err := c.doJSON(ctx, http.MethodGet, "/api/v1/sessions/"+url.PathEscape(id)+"/snapshot", nil, &res); err != nil {
+		return "", err
+	}
+	return res.Snapshot, nil
+}
+
+// Diff fetches the read-only git workspace diff for a session.
+func (c *Client) Diff(ctx context.Context, id string) (protocol.WorkspaceDiff, error) {
+	var res protocol.WorkspaceDiff
+	if err := c.doJSON(ctx, http.MethodGet, "/api/v1/sessions/"+url.PathEscape(id)+"/diff", nil, &res); err != nil {
+		return protocol.WorkspaceDiff{}, err
+	}
+	return res, nil
+}
+
+// Wait blocks until session id settles or timeoutMS elapses.
+func (c *Client) Wait(ctx context.Context, id string, timeoutMS int64) (protocol.WaitResponse, error) {
+	var res protocol.WaitResponse
+	var body any
+	if timeoutMS > 0 {
+		body = protocol.WaitRequest{TimeoutMS: timeoutMS}
+	} else {
+		body = protocol.WaitRequest{}
+	}
+	// Use streamClient (no short 30s timeout) so long waits respect ctx.
+	data, err := json.Marshal(body)
+	if err != nil {
+		return protocol.WaitResponse{}, err
+	}
+	path := "/api/v1/sessions/" + url.PathEscape(id) + "/wait"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint(path), bytes.NewReader(data))
+	if err != nil {
+		return protocol.WaitResponse{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if c.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Token)
+	}
+	resp, err := c.streamClient().Do(req)
+	if err != nil {
+		return protocol.WaitResponse{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
+		return protocol.WaitResponse{}, fmt.Errorf("POST %s: %d: %s", path, resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil {
+		return protocol.WaitResponse{}, err
+	}
+	return res, nil
+}
+
+// ResolveApproval answers a pending approval request.
+func (c *Client) ResolveApproval(ctx context.Context, requestID string, req protocol.ResolveApprovalRequest) error {
+	return c.doJSON(ctx, http.MethodPost, "/api/v1/approvals/"+url.PathEscape(requestID), req, nil)
+}
+
+// NeedsYou fetches all sessions waiting on human attention.
+func (c *Client) NeedsYou(ctx context.Context) ([]protocol.NeedsYouItem, error) {
+	var res protocol.NeedsYouResponse
+	if err := c.doJSON(ctx, http.MethodGet, "/api/v1/needs-you", nil, &res); err != nil {
+		return nil, err
+	}
+	return res.Items, nil
+}
+
+// ListBriefs returns all persisted briefs.
+func (c *Client) ListBriefs(ctx context.Context) ([]protocol.Brief, error) {
+	var res protocol.BriefsResponse
+	if err := c.doJSON(ctx, http.MethodGet, "/api/v1/briefs", nil, &res); err != nil {
+		return nil, err
+	}
+	return res.Briefs, nil
+}
+
+// SaveBrief creates or updates a brief.
+func (c *Client) SaveBrief(ctx context.Context, req protocol.SaveBriefRequest) (protocol.Brief, error) {
+	var b protocol.Brief
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/briefs", req, &b); err != nil {
+		return protocol.Brief{}, err
+	}
+	return b, nil
+}
+
+// GetBrief fetches a single brief by ID.
+func (c *Client) GetBrief(ctx context.Context, id string) (protocol.Brief, error) {
+	var b protocol.Brief
+	if err := c.doJSON(ctx, http.MethodGet, "/api/v1/briefs/"+url.PathEscape(id), nil, &b); err != nil {
+		return protocol.Brief{}, err
+	}
+	return b, nil
+}
+
+// StreamEvents subscribes to a session's SSE stream starting after
+// afterSeq and invokes onEvent for each decoded protocol.Event until
+// the stream ends or ctx is cancelled. It returns the last seen Seq.
+func (c *Client) StreamEvents(ctx context.Context, id string, afterSeq int64, onEvent func(protocol.Event)) (int64, error) {
+	path := fmt.Sprintf("/api/v1/sessions/%s/stream?after_seq=%d", url.PathEscape(id), afterSeq)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoint(path), nil)
+	if err != nil {
+		return afterSeq, err
+	}
+	req.Header.Set("Accept", "text/event-stream")
+	if c.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Token)
+	}
+	resp, err := c.streamClient().Do(req)
+	if err != nil {
+		return afterSeq, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 400 {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return afterSeq, fmt.Errorf("GET %s: %d: %s", path, resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+
+	lastSeq := afterSeq
+	br := bufio.NewReaderSize(resp.Body, 64*1024)
+	var dataBuf bytes.Buffer
+	var idStr string
+
+	// flush decodes one complete SSE record (terminated by a blank
+	// line). A malformed record kills the stream — continuing would
+	// hide a gap the caller can't see.
+	flush := func() error {
+		if dataBuf.Len() == 0 {
+			idStr = ""
+			return nil
+		}
+		data := dataBuf.Bytes()
+		dataBuf.Reset()
+		var ev protocol.Event
+		if err := json.Unmarshal(data, &ev); err != nil {
+			idStr = ""
+			return fmt.Errorf("malformed event at seq %d: %w", lastSeq, err)
+		}
+		if ev.Seq == 0 && idStr != "" {
+			if parsed, perr := strconv.ParseInt(idStr, 10, 64); perr == nil {
+				ev.Seq = parsed
+			}
+		}
+		idStr = ""
+		// Replayed/already-applied seqs are dropped, never re-delivered
+		// and never regress the cursor.
+		if ev.Seq > 0 && ev.Seq <= lastSeq {
+			return nil
+		}
+		if ev.Seq > lastSeq {
+			lastSeq = ev.Seq
+		}
+		if onEvent != nil {
+			onEvent(ev)
+		}
+		return nil
+	}
+
+	// readLine returns one line without the newline. ReadSlice bounds
+	// the allocation: a line beyond the reader buffer is accumulated in
+	// chunks and still capped at maxEventBytes, so a runaway peer can't
+	// make us allocate an unbounded single line first.
+	var lineBuf bytes.Buffer
+	readLine := func() (string, error) {
+		lineBuf.Reset()
+		for {
+			frag, err := br.ReadSlice('\n')
+			lineBuf.Write(frag)
+			if lineBuf.Len() > maxEventBytes {
+				return "", fmt.Errorf("line larger than %d bytes", maxEventBytes)
+			}
+			if err == bufio.ErrBufferFull {
+				continue
+			}
+			return strings.TrimRight(lineBuf.String(), "\r\n"), err
+		}
+	}
+
+	for {
+		line, err := readLine()
+		if len(line) > 0 {
+			switch {
+			case strings.HasPrefix(line, ":"):
+				// SSE comment / heartbeat
+			case strings.HasPrefix(line, "id:"):
+				idStr = strings.TrimSpace(strings.TrimPrefix(line, "id:"))
+			case strings.HasPrefix(line, "data:"):
+				if dataBuf.Len() > 0 {
+					dataBuf.WriteByte('\n')
+				}
+				dataBuf.WriteString(strings.TrimSpace(strings.TrimPrefix(line, "data:")))
+				if dataBuf.Len() > maxEventBytes {
+					return lastSeq, fmt.Errorf("event larger than %d bytes", maxEventBytes)
+				}
+			}
+		} else if err == nil {
+			// Blank line: end of record.
+			if ferr := flush(); ferr != nil {
+				return lastSeq, ferr
+			}
+		}
+		if err != nil {
+			// A record split by the disconnect is NOT delivered — the
+			// next connect replays it from the cursor instead. Delivering
+			// an unterminated tail could push a truncated event and
+			// advance the cursor past unseen data.
+			if errors.Is(err, io.EOF) || ctx.Err() != nil {
+				return lastSeq, ctx.Err()
+			}
+			return lastSeq, err
+		}
+	}
+}
+
+// maxEventBytes mirrors the daemon's 16MiB record bound: a data frame
+// past it is a runaway peer, not an event.
+const maxEventBytes = 16 << 20

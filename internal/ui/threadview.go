@@ -1,0 +1,149 @@
+package ui
+
+import (
+	"amate/internal/protocol"
+
+	"github.com/egoist/mygo/ui"
+)
+
+// ChatRow is the reactive view of one pure ChatItem. The pure reducer
+// owns ChatItem; this wrapper mirrors it into signals so a streaming
+// delta wakes only the text it changed.
+type ChatRow struct {
+	ID   string
+	Kind ChatKind
+
+	Text       *ui.Signal[string]
+	Streaming  *ui.Signal[bool]
+	Done       *ui.Signal[bool]
+	ToolName   *ui.Signal[string]
+	ToolArgs   *ui.Signal[string]
+	ToolResult *ui.Signal[string]
+	IsError    *ui.Signal[bool]
+	Raw        *ui.Signal[string]
+	Expanded   *ui.Signal[bool]
+	ShowRaw    *ui.Signal[bool]
+}
+
+// ThreadView is the UI wrapper of one SessionThread.
+type ThreadView struct {
+	Thread *SessionThread
+
+	Rows     *ui.Signal[[]*ChatRow]
+	Pending  *ui.Signal[[]*protocol.ApprovalRequest]
+	Snapshot *ui.Signal[string]
+	Diff     *ui.Signal[*protocol.WorkspaceDiff]
+	Brief    *ui.Signal[*protocol.Brief]
+	PaneErr  *ui.Signal[string]
+	SnapErr  *ui.Signal[string]
+
+	Git   *GitView
+	Files *FilesView
+
+	rowsByID    map[string]*ChatRow
+	SnapshotSeq int64
+}
+
+func newThreadView(th *SessionThread) *ThreadView {
+	tv := &ThreadView{
+		Thread:   th,
+		Rows:     ui.NewSignalFunc([]*ChatRow(nil), nil),
+		Pending:  ui.NewSignalFunc([]*protocol.ApprovalRequest(nil), nil),
+		Snapshot: ui.NewSignal(""),
+		Diff:     ui.NewSignal[*protocol.WorkspaceDiff](nil),
+		Brief:    ui.NewSignal[*protocol.Brief](nil),
+		PaneErr:  ui.NewSignal(""),
+		SnapErr:  ui.NewSignal(""),
+		Git:      newGitView(),
+		Files:    newFilesView(),
+		rowsByID: map[string]*ChatRow{},
+	}
+	return tv
+}
+
+func (a *App) threadView(id string) *ThreadView {
+	if tv := a.views[id]; tv != nil {
+		return tv
+	}
+	th := a.threads[id]
+	if th == nil {
+		th = NewSessionThread(protocol.SessionInfo{ID: id})
+		a.threads[id] = th
+	}
+	tv := newThreadView(th)
+	a.views[id] = tv
+	a.syncThread(tv)
+	return tv
+}
+
+func (a *App) syncThreadByID(id string) {
+	if tv := a.views[id]; tv != nil {
+		a.syncThread(tv)
+	}
+}
+
+// syncThread mirrors the pure thread into its signals. It runs on the UI
+// thread after replay, a stream event, or a session-list refresh.
+func (a *App) syncThread(tv *ThreadView) {
+	st := tv.Thread
+	rows := tv.Rows.Peek()
+	if len(rows) != len(st.Items) {
+		rows = make([]*ChatRow, 0, len(st.Items))
+		for _, it := range st.Items {
+			r := tv.rowsByID[it.ID]
+			if r == nil {
+				r = newChatRow(it)
+				tv.rowsByID[it.ID] = r
+			}
+			rows = append(rows, r)
+		}
+		tv.Rows.Set(rows)
+	}
+	for _, it := range st.Items {
+		r := tv.rowsByID[it.ID]
+		if r == nil {
+			r = newChatRow(it)
+			tv.rowsByID[it.ID] = r
+			continue
+		}
+		r.Text.Set(it.Text)
+		r.Streaming.Set(it.Streaming)
+		r.Done.Set(it.Done)
+		r.ToolName.Set(it.ToolName)
+		r.ToolArgs.Set(it.ToolArgs)
+		r.ToolResult.Set(it.ToolResult)
+		r.IsError.Set(it.IsError)
+		r.Raw.Set(it.Raw)
+	}
+	tv.Pending.Set(append([]*protocol.ApprovalRequest(nil), st.Pending...))
+	// PTY snapshots come from pty.snapshot events and pane loads. The
+	// event seq orders them: a pane load captures the thread's
+	// SnapshotSeq at dispatch and only delivers when no newer event
+	// arrived during the request, while any real newer event still
+	// updates the pane. An empty event snapshot never clears it.
+	if st.Snapshot != "" && st.SnapshotSeq > tv.SnapshotSeq {
+		tv.SnapshotSeq = st.SnapshotSeq
+		tv.Snapshot.Set(st.Snapshot)
+	}
+	// Diff/Brief/PaneErr are owned by ThreadView (pane loads) and are
+	// deliberately not overwritten here: a chat event must leave an open
+	// inspector intact.
+	a.threadsVer.Set(a.threadsVer.Peek() + 1)
+}
+
+func newChatRow(it *ChatItem) *ChatRow {
+	return &ChatRow{
+		ID:         it.ID,
+		Kind:       it.Kind,
+		Text:       ui.NewSignal(it.Text),
+		Streaming:  ui.NewSignal(it.Streaming),
+		Done:       ui.NewSignal(it.Done),
+		ToolName:   ui.NewSignal(it.ToolName),
+		ToolArgs:   ui.NewSignal(it.ToolArgs),
+		ToolResult: ui.NewSignal(it.ToolResult),
+		IsError:    ui.NewSignal(it.IsError),
+		Raw:        ui.NewSignal(it.Raw),
+		Expanded:   ui.NewSignal(it.Expanded),
+		ShowRaw:    ui.NewSignal(it.ShowRaw),
+	}
+}

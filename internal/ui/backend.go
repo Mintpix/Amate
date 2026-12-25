@@ -1,0 +1,61 @@
+// backend.go defines the daemon-facing surface the UI uses. *client.Client
+// implements it; tests supply a fast deterministic mock.
+package ui
+
+import (
+	"context"
+
+	"amate/internal/client"
+	"amate/internal/protocol"
+)
+
+// Backend is the subset of the amated HTTP/SSE API the UI needs.
+// Implementations must be safe for concurrent use; the app calls them
+// from background goroutines and delivers results to the UI thread.
+type Backend interface {
+	Health(ctx context.Context) (map[string]any, error)
+	ListSessions(ctx context.Context) ([]protocol.SessionInfo, error)
+	CreateSession(ctx context.Context, req protocol.CreateSessionRequest) (protocol.SessionInfo, error)
+	DeleteSession(ctx context.Context, id string) error
+	Events(ctx context.Context, id string, afterSeq int64) (protocol.EventsResponse, error)
+	// StreamEvents replays events after afterSeq, then streams live
+	// ones until the connection ends or ctx is cancelled. Returns the
+	// last seq delivered (the resume cursor).
+	StreamEvents(ctx context.Context, id string, afterSeq int64, onEvent func(protocol.Event)) (int64, error)
+	SendPrompt(ctx context.Context, id, message string, steer bool) error
+	Abort(ctx context.Context, id string) error
+	SendKeys(ctx context.Context, id, keys string) error
+	Snapshot(ctx context.Context, id string) (string, error)
+	Diff(ctx context.Context, id string) (protocol.WorkspaceDiff, error)
+	ResolveApproval(ctx context.Context, requestID string, req protocol.ResolveApprovalRequest) error
+	NeedsYou(ctx context.Context) ([]protocol.NeedsYouItem, error)
+	GetBrief(ctx context.Context, id string) (protocol.Brief, error)
+	ListBriefs(ctx context.Context) ([]protocol.Brief, error)
+
+	// M4 Git surface.
+	GitStatus(ctx context.Context, sessionID string) (protocol.GitStatus, error)
+	DiffScoped(ctx context.Context, sessionID string, staged bool, path string) (protocol.WorkspaceDiff, error)
+	GitStage(ctx context.Context, sessionID string, req protocol.GitPathsRequest) error
+	GitUnstage(ctx context.Context, sessionID string, req protocol.GitPathsRequest) error
+	GitDiscard(ctx context.Context, sessionID string, req protocol.GitPathsRequest) error
+	GitCommit(ctx context.Context, sessionID, message string) (protocol.GitCommitResult, error)
+	GitLog(ctx context.Context, sessionID string, limit int) (protocol.GitLogResponse, error)
+
+	// M4 workspace files.
+	FileTree(ctx context.Context, sessionID, path string) (protocol.FileTreeResponse, error)
+	ReadFile(ctx context.Context, sessionID, path string) (protocol.FileReadResponse, error)
+
+	// M4 interactive terminals.
+	ListTerminals(ctx context.Context) ([]protocol.TerminalInfo, error)
+	CreateTerminal(ctx context.Context, req protocol.CreateTerminalRequest) (protocol.TerminalInfo, error)
+	DeleteTerminal(ctx context.Context, id string) error
+	StreamTerminal(ctx context.Context, id string, afterSeq int64, onChunk func(protocol.TerminalChunk)) (int64, error)
+	TerminalInput(ctx context.Context, id string, req protocol.TerminalInputRequest) error
+	TerminalResize(ctx context.Context, id string, cols, rows int) error
+	StreamSessionPTY(ctx context.Context, sessionID string, afterSeq int64, onChunk func(protocol.TerminalChunk)) (int64, error)
+	SessionPTYInput(ctx context.Context, sessionID string, req protocol.TerminalInputRequest) error
+	SessionPTYResize(ctx context.Context, sessionID string, cols, rows int) error
+}
+
+// Compile-time check: the LAN client is a Backend.
+var _ Backend = (*client.Client)(nil)

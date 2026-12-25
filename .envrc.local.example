@@ -1,0 +1,5 @@
+# Local, gitignored overrides loaded by .envrc BEFORE `use flake`, so a
+# single flake load follows the shell chosen here.
+
+# Use the Android dev shell instead of the default headless shell:
+# export AMATE_FLAKE_SHELL=".#android"

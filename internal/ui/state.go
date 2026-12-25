@@ -1,0 +1,335 @@
+// state.go is the pure, platform-free session-thread state machine.
+// It folds protocol.Events (from Events replay + StreamEvents live)
+// into the SessionThread the view layer draws. No mygo imports — this
+// file is shared by tests and any target.
+package ui
+
+import (
+	"fmt"
+	"strings"
+	"sync/atomic"
+
+	"amate/internal/protocol"
+)
+
+// ChatKind classifies a rendered chat item.
+type ChatKind string
+
+const (
+	KindUser      ChatKind = "user"
+	KindAssistant ChatKind = "assistant"
+	KindThinking  ChatKind = "thinking"
+	KindTool      ChatKind = "tool"
+	KindError     ChatKind = "error"
+	KindSystem    ChatKind = "system"
+)
+
+// ChatItem is one rendered card/bubble in a session thread.
+type ChatItem struct {
+	ID        string
+	Seq       int64 // seq of the event that created the item (0 for synthetic)
+	Kind      ChatKind
+	Text      string // assistant/user/system/error text
+	Streaming bool   // still receiving deltas (text/thinking kinds)
+	// Tool fields (Kind == KindTool). Done reports the call finished
+	// (success or error) — never inferred from ToolResult emptiness.
+	ToolCallID string
+	ToolName   string
+	ToolArgs   string
+	ToolResult string
+	Done       bool
+	IsError    bool
+	Raw        string
+	// autoRaw marks Raw as synthesized (args+result) rather than
+	// event-supplied — synthesized Raw is rebuilt on each result so it
+	// never shows a stale snapshot.
+	autoRaw bool
+	// UI toggles.
+	Expanded bool // collapsible card open
+	ShowRaw  bool // tool raw view vs. pretty
+}
+
+// SessionThread is everything the UI shows for one session. All fields
+// are owned by the UI thread EXCEPT seq, an atomic cursor the stream
+// goroutine reads to reconnect (see app.go).
+type SessionThread struct {
+	Info  protocol.SessionInfo
+	Items []*ChatItem
+	// Pending approvals awaiting a human answer, in request order.
+	Pending     []*protocol.ApprovalRequest
+	Snapshot    string
+	SnapshotSeq int64
+	// DiffOpen tracks which file patches are expanded.
+	DiffOpen map[string]bool
+
+	// seq is the seq of the last event APPLIED to this thread — the
+	// replay/stream resume cursor, independent of Info.LastSeq (server
+	// metadata). Atomic: streamLoop reads it off the UI thread.
+	seq atomic.Int64
+
+	// nextID mints stable chat-item IDs (list keys) per thread.
+	nextID int
+	// tools correlates tool lifecycle events by tool_call_id (pi can
+	// re-emit tool.start for the same call in parallel mode).
+	tools map[string]*ChatItem
+	// openText/openThinking are the bubbles currently receiving deltas;
+	// interleaved kinds each keep their own open item.
+	openText     *ChatItem
+	openThinking *ChatItem
+}
+
+// NewSessionThread builds an empty thread for a session.
+func NewSessionThread(info protocol.SessionInfo) *SessionThread {
+	return &SessionThread{
+		Info:     info,
+		DiffOpen: map[string]bool{},
+		tools:    map[string]*ChatItem{},
+	}
+}
+
+// LastSeq is the seq of the last applied event (replay/stream cursor).
+func (t *SessionThread) LastSeq() int64 { return t.seq.Load() }
+
+// SetCursor sets the resume cursor directly (tests / restore paths).
+func (t *SessionThread) SetCursor(seq int64) { t.seq.Store(seq) }
+
+func (t *SessionThread) add(k ChatKind, seq int64) *ChatItem {
+	t.nextID++
+	it := &ChatItem{ID: fmt.Sprintf("%s-%d", t.Info.ID, t.nextID), Seq: seq, Kind: k}
+	t.Items = append(t.Items, it)
+	return it
+}
+
+func (t *SessionThread) toolItem(id string) *ChatItem {
+	return t.tools[id]
+}
+
+// finalizeStreaming closes both open streaming bubbles — called at
+// status/turn boundaries so nothing stays "streaming" after a settle.
+func (t *SessionThread) finalizeStreaming() {
+	if t.openText != nil {
+		t.openText.Streaming = false
+		t.openText = nil
+	}
+	if t.openThinking != nil {
+		t.openThinking.Streaming = false
+		t.openThinking = nil
+	}
+}
+
+func (t *SessionThread) pendingIndex(requestID string) int {
+	for i, p := range t.Pending {
+		if p.ID == requestID {
+			return i
+		}
+	}
+	return -1
+}
+
+// ApplyEvent folds one protocol.Event into the thread. It is
+// idempotent on seq: an event with Seq != 0 already applied is
+// dropped, so replay + live overlap is safe.
+func (t *SessionThread) ApplyEvent(ev protocol.Event) {
+	if ev.Seq > 0 && ev.Seq <= t.seq.Load() {
+		return
+	}
+	if ev.Seq > t.seq.Load() {
+		t.seq.Store(ev.Seq)
+	}
+
+	switch ev.Type {
+	case protocol.EventSessionCreated:
+		// Already reflected in Info; no card.
+	case protocol.EventUserMessage:
+		it := t.add(KindUser, ev.Seq)
+		it.Text = ev.Text
+
+	case protocol.EventTextDelta:
+		if t.openText == nil {
+			t.openText = t.add(KindAssistant, ev.Seq)
+			t.openText.Streaming = true
+		}
+		t.openText.Text += ev.Delta
+	case protocol.EventTextDone:
+		// Authoritative: replaces accumulated deltas when present.
+		it := t.openText
+		if it == nil {
+			it = t.add(KindAssistant, ev.Seq)
+		}
+		it.Text = ev.Text
+		it.Streaming = false
+		t.openText = nil
+
+	case protocol.EventThinkingDelta:
+		if t.openThinking == nil {
+			t.openThinking = t.add(KindThinking, ev.Seq)
+			t.openThinking.Streaming = true
+		}
+		t.openThinking.Text += ev.Delta
+	case protocol.EventThinkingDone:
+		it := t.openThinking
+		if it == nil {
+			it = t.add(KindThinking, ev.Seq)
+		}
+		it.Text = ev.Thinking
+		it.Streaming = false
+		t.openThinking = nil
+
+	case protocol.EventToolStart:
+		it := t.tools[ev.ToolCallID]
+		if it == nil {
+			it = t.add(KindTool, ev.Seq)
+			t.tools[ev.ToolCallID] = it
+		}
+		// A repeated start for the same call keeps the one item.
+		it.ToolCallID = ev.ToolCallID
+		it.ToolName = ev.ToolName
+		it.ToolArgs = string(ev.ToolArgs)
+		if len(ev.Raw) > 0 {
+			it.Raw = string(ev.Raw)
+			it.autoRaw = false
+		}
+	case protocol.EventToolUpdate:
+		// partialResult is a cumulative snapshot: replace, not append.
+		if it := t.toolItem(ev.ToolCallID); it != nil {
+			it.ToolResult = ev.ToolResult
+			if ev.IsError {
+				it.IsError = true
+			}
+			it.ensureRaw()
+		}
+	case protocol.EventToolEnd:
+		it := t.toolItem(ev.ToolCallID)
+		if it == nil {
+			it = t.add(KindTool, ev.Seq)
+			it.ToolCallID = ev.ToolCallID
+			it.ToolName = ev.ToolName
+			t.tools[ev.ToolCallID] = it
+		}
+		it.ToolResult = ev.ToolResult
+		it.IsError = ev.IsError
+		it.Done = true
+		if len(ev.Raw) > 0 {
+			it.Raw = string(ev.Raw)
+			it.autoRaw = false
+		}
+		it.ensureRaw()
+
+	case protocol.EventApprovalRequested:
+		if ev.Approval != nil && t.pendingIndex(ev.Approval.ID) < 0 {
+			t.Pending = append(t.Pending, ev.Approval)
+			// Mirrors the daemon's manager: a pending approval means
+			// the session is waiting on a human.
+			t.Info.Status = protocol.StatusNeedsYou
+			t.Info.NeedsYouReason = firstOf(ev.Approval.Title, ev.Approval.Message, string(ev.Approval.Kind))
+		}
+	case protocol.EventApprovalResolved:
+		if ev.Decision != nil {
+			if i := t.pendingIndex(ev.Decision.RequestID); i >= 0 {
+				t.Pending = append(t.Pending[:i], t.Pending[i+1:]...)
+			}
+			// Mirrors the manager: clearing the last pending of a
+			// needs_you session restores running; settled sessions
+			// (done/error) are not regressed.
+			if len(t.Pending) == 0 && t.Info.Status == protocol.StatusNeedsYou {
+				t.Info.Status = protocol.StatusRunning
+				t.Info.NeedsYouReason = ""
+			}
+		}
+
+	case protocol.EventPtySnapshot:
+		t.Snapshot = ev.Text
+		t.SnapshotSeq = ev.Seq
+
+	case protocol.EventStatusChanged:
+		if ev.Status != "" {
+			t.Info.Status = ev.Status
+			if ev.Status == protocol.StatusNeedsYou {
+				t.Info.NeedsYouReason = ev.Detail
+			} else {
+				t.Info.NeedsYouReason = ""
+			}
+			t.Info.UpdatedAt = ev.Timestamp
+			// A status transition ends any streaming output.
+			t.finalizeStreaming()
+		}
+	case protocol.EventTurnDone:
+		t.finalizeStreaming()
+		if t.Info.Status != protocol.StatusNeedsYou {
+			t.Info.Status = protocol.StatusDone
+			t.Info.NeedsYouReason = ""
+		}
+	case protocol.EventTurnError:
+		t.finalizeStreaming()
+		t.Info.Status = protocol.StatusError
+		it := t.add(KindError, ev.Seq)
+		it.Text = ev.Detail
+		if it.Text == "" {
+			it.Text = "agent turn failed"
+		}
+	}
+}
+
+// ApplyEvents folds a batch (replay) in order.
+func (t *SessionThread) ApplyEvents(evs []protocol.Event) {
+	for _, ev := range evs {
+		t.ApplyEvent(ev)
+	}
+}
+
+// ensureRaw gives the Raw view real content when the daemon didn't
+// attach a raw record: a readable args+result dump. Event-supplied
+// Raw is authoritative and never rebuilt; synthesized Raw is rebuilt
+// on every call so it tracks the latest result.
+func (it *ChatItem) ensureRaw() {
+	if it.Raw != "" && !it.autoRaw {
+		return
+	}
+	var b strings.Builder
+	if it.ToolArgs != "" {
+		fmt.Fprintf(&b, "args: %s\n", it.ToolArgs)
+	}
+	if it.ToolResult != "" {
+		fmt.Fprintf(&b, "result: %s", it.ToolResult)
+	}
+	it.Raw = b.String()
+	it.autoRaw = true
+}
+
+// StatusLine is a short human-readable session status for badges.
+func (t *SessionThread) StatusLine() string {
+	if t.Info.Status == protocol.StatusNeedsYou && t.Info.NeedsYouReason != "" {
+		return fmt.Sprintf("%s — %s", t.Info.Status, t.Info.NeedsYouReason)
+	}
+	return string(t.Info.Status)
+}
+
+// ToolSummary is the one-line badge for a tool card.
+func (it *ChatItem) ToolSummary() string {
+	name := it.ToolName
+	if name == "" {
+		name = "tool"
+	}
+	switch {
+	case it.IsError:
+		return name + " ✗"
+	case !it.Done:
+		return name + " …"
+	default:
+		return name + " ✓"
+	}
+}
+
+// ArgsPretty returns tool args with a trailing newline trimmed.
+func (it *ChatItem) ArgsPretty() string {
+	return strings.TrimSpace(it.ToolArgs)
+}
+
+func firstOf(v ...string) string {
+	for _, s := range v {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
+}
