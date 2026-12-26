@@ -140,6 +140,7 @@ jobs:
 
       - name: Upload installer + checksum to the draft
         if: matrix.p == 'windows'
+        shell: bash # default pwsh can't parse bash --clobber/line-continuation
         run: |
           version=$(jq -r .version mygo.json)
           cd "build/windows-amd64"
