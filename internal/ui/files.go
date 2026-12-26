@@ -10,6 +10,7 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 )
 
 // FilesView is the per-session workspace file inspector's reactive state.
@@ -38,8 +39,23 @@ func (a *App) loadFilesPane(gen int, id string, tv *ThreadView, pseq int, ctx co
 		return
 	}
 	dir := tv.Files.Path.Peek()
+	// Refresh the open file too when one is open, not just the tree.
+	openFile := ""
+	if f := tv.Files.File.Peek(); f != nil {
+		openFile = f.Path
+	}
 	a.run(func() {
 		tree, err := b.FileTree(ctx, id, dir)
+		var file *protocol.FileReadResponse
+		var ferr error
+		if err == nil && openFile != "" {
+			f, e := b.ReadFile(ctx, id, openFile)
+			if e == nil {
+				file = &f
+			} else {
+				ferr = e
+			}
+		}
 		a.post(func() {
 			if !a.live(gen) || a.activeID.Peek() != id || a.filesSeq != pseq {
 				return
@@ -51,6 +67,16 @@ func (a *App) loadFilesPane(gen int, id string, tv *ThreadView, pseq int, ctx co
 			}
 			tv.Files.Err.Set("")
 			tv.Files.Tree.Set(&tree)
+			// Deliver the re-read only while the same file is still
+			// open; a Back click since the request started wins.
+			cur := tv.Files.File.Peek()
+			if openFile != "" && cur != nil && cur.Path == openFile {
+				if ferr != nil {
+					tv.Files.Err.Set(ferr.Error())
+				} else if file != nil {
+					tv.Files.File.Set(file)
+				}
+			}
 		})
 		close(done)
 	})
@@ -120,15 +146,17 @@ func (a *App) filesOpenFile(sid, filePath string) {
 func (a *App) filesInspector() {
 	tv := a.threadView(a.activeID.Peek())
 	f := tv.Files
-	ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-		ui.Button("Up").OnClick(func() { a.filesUp(tv.Thread.Info.ID) })
-		ui.Text(func() string {
-			if f.Path.Get() == "" {
-				return "/"
-			}
-			return "/" + f.Path.Get()
-		}).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Grow(1))
-		ui.Button("Refresh").OnClick(func() { a.filesOpenDir(tv.Thread.Info.ID, f.Path.Peek()) })
+	// Up icon + clickable breadcrumb; the pane header's refresh
+	// button reloads, so no duplicate entry here.
+	ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+		ui.Show(func() bool { return f.Path.Get() != "" }, func() {
+			iconButton(iconArrowUp, "Up").Tooltip("Up").
+				OnClick(func() { a.filesUp(tv.Thread.Info.ID) })
+		})
+		ui.Dynamic(func() {
+			a.filesBreadcrumb(tv)
+		})
+		ui.Spacer()
 	})
 	ui.Show(func() bool { return f.Err.Get() != "" }, func() {
 		ui.Text(f.Err).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
@@ -154,12 +182,20 @@ func (a *App) filesInspector() {
 				ui.ScrollView().Style(s.Grow(1), s.Gap(2)).Children(func() {
 					for _, entry := range tree.Entries {
 						e := entry
-						ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+						// A tree row: glyph + name, muted size on files.
+						ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Radius(6),
+							s.Padding(2, 6), s.Hover(s.Background(hoverColor))).Children(func() {
+							icon := iconFile
+							if e.IsDir {
+								icon = iconFolder
+							}
+							ui.Icon(icon).Style(s.Width(13), s.Height(13),
+								s.TextColor(s.Palette.TextMuted))
 							label := e.Name
 							if e.IsDir {
 								label += "/"
 							}
-							ui.Button(label).Style(s.Grow(1)).OnClick(func() {
+							ui.Button(label).Style(s.Grow(1), s.MinWidth(0)).OnClick(func() {
 								if e.IsDir {
 									a.filesOpenDir(tv.Thread.Info.ID, e.Path)
 								} else {
@@ -177,6 +213,33 @@ func (a *App) filesInspector() {
 	})
 }
 
+// filesBreadcrumb renders / + each path segment as a clickable
+// button navigating to that prefix.
+func (a *App) filesBreadcrumb(tv *ThreadView) {
+	f := tv.Files
+	ui.Row().Style(s.Gap(2), s.Align(s.Center)).Children(func() {
+		ui.Button("/").Label("Root directory").OnClick(func() {
+			a.filesOpenDir(tv.Thread.Info.ID, "")
+		})
+		seg := ""
+		for _, part := range strings.Split(f.Path.Get(), "/") {
+			if part == "" {
+				continue
+			}
+			if seg != "" {
+				seg += "/"
+			}
+			seg += part
+			dst := seg
+			ui.Icon(iconChevronRight).Style(s.Width(10), s.Height(10),
+				s.TextColor(s.Palette.TextMuted))
+			ui.Button(part).Label("Open " + dst).OnClick(func() {
+				a.filesOpenDir(tv.Thread.Info.ID, dst)
+			})
+		}
+	})
+}
+
 func (a *App) fileContentView(tv *ThreadView) {
 	f := tv.Files.File.Get()
 	ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
@@ -191,17 +254,18 @@ func (a *App) fileContentView(tv *ThreadView) {
 	if f.Truncated {
 		ui.Text("Showing the first part of this file (truncated)").Style(s.FontSize(12), s.TextColor(s.Palette.Warning))
 	}
-	lines := strings.Split(f.Content, "\n")
-	if len(lines) == 1 && lines[0] == "" {
-		lines = nil
-	}
-	var b strings.Builder
-	for i, line := range lines {
-		fmt.Fprintf(&b, "%5d  %s\n", i+1, line)
-	}
-	ui.ScrollView().Style(s.Grow(1)).Children(func() {
-		ui.Text(b.String()).Selectable().Style(s.Font("monospace"), s.FontSize(12))
+	// Read-only code viewer with syntax highlighting via the shared
+	// editor widget; it is read-only, so no editing paths exist.
+	ui.Box().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
+		editor.View(fileEditorState(f))
 	})
+}
+
+// fileEditorState builds the read-only editor.State for an open file.
+func fileEditorState(f *protocol.FileReadResponse) *editor.State {
+	buf := editor.NewBuffer(f.Content)
+	buf.SetLanguage(editor.LanguageFor(f.Path))
+	return &editor.State{Buffer: buf, ReadOnly: true}
 }
 
 func humanBytes(n int64) string {

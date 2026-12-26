@@ -30,8 +30,8 @@ func main() {
 		a.SetLiveWindow(true)
 		mygo.NewWindow(mygo.WindowOptions{
 			Title:     "Amate",
-			Width:     960,
-			Height:    640,
+			Width:     1280,
+			Height:    720,
 			MinWidth:  360,
 			MinHeight: 480,
 			StateKey:  "main",

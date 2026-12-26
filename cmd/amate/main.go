@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-const version = "0.1.0"
+const version = "0.2.0"
 
 // run executes args as an amate invocation, writing to out, and returns
 // the process exit code. Separated from main for tests.

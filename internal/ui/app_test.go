@@ -55,6 +55,7 @@ type mockBackend struct {
 	gitLog         protocol.GitLogResponse
 	fileTrees      map[string]protocol.FileTreeResponse
 	fileReads      map[string]protocol.FileReadResponse
+	fileGate       chan struct{}
 	termChunks     map[string][]protocol.TerminalChunk
 	ptyChunks      map[string][]protocol.TerminalChunk
 	termInputs     map[string][]protocol.TerminalInputRequest
@@ -326,6 +327,12 @@ func (m *mockBackend) FileTree(ctx context.Context, sessionID, path string) (pro
 	return m.fileTrees[path], nil
 }
 func (m *mockBackend) ReadFile(ctx context.Context, sessionID, path string) (protocol.FileReadResponse, error) {
+	m.mu.Lock()
+	gate := m.fileGate
+	m.mu.Unlock()
+	if gate != nil {
+		<-gate
+	}
 	return m.fileReads[path], nil
 }
 func (m *mockBackend) ListTerminals(ctx context.Context) ([]protocol.TerminalInfo, error) {
@@ -473,9 +480,10 @@ func seedApp(t *testing.T) (*App, *mockBackend) {
 	}
 	m.gitStatus = protocol.GitStatus{
 		Cwd: "/repo", Branch: "main", IsRepo: true, Ahead: 1, Behind: 2,
-		Staged:    []protocol.GitFileEntry{{Path: "staged.go", Status: "M", Added: 2, Removed: 1}},
-		Unstaged:  []protocol.GitFileEntry{{Path: "dirty.go", Status: "M", Added: 4, Removed: 0}},
-		Untracked: []protocol.GitFileEntry{{Path: "new.go", Status: "??", Added: 3, Removed: 0}},
+		Staged:     []protocol.GitFileEntry{{Path: "staged.go", Status: "M", Added: 2, Removed: 1}},
+		Unstaged:   []protocol.GitFileEntry{{Path: "dirty.go", Status: "M", Added: 4, Removed: 0}},
+		Untracked:  []protocol.GitFileEntry{{Path: "new.go", Status: "??", Added: 3, Removed: 0}},
+		Conflicted: []protocol.GitFileEntry{{Path: "conflict.go", Status: "U", Added: 1, Removed: 1}},
 	}
 	m.gitLog = protocol.GitLogResponse{IsRepo: true, Commits: []protocol.GitLogEntry{
 		{Hash: "abcdef123456", ShortHash: "abcdef1", Subject: "first commit", Author: "mp", Date: time.Unix(1700000000, 0)},
@@ -526,7 +534,7 @@ func selectSession(t *testing.T, tt *ui.Tester, a *App, id string) {
 	if id == "s-2" {
 		name = "agy @ work"
 	}
-	click(t, tt, name)
+	click(t, tt, "Session: "+name)
 	tt.Frame()
 	if _, narrow := tt.Find("☰"); narrow {
 		for i := 0; i < 4; i++ {
@@ -547,6 +555,20 @@ func waitDone(t *testing.T, name string, ch <-chan struct{}) {
 	case <-ch:
 	case <-time.After(5 * time.Second):
 		t.Fatalf("%s barrier never closed", name)
+	}
+}
+
+// pumpUntil frames and sleeps until cond holds or the deadline hits,
+// for async-mode tests waiting on posted work.
+func pumpUntil(t *testing.T, tt *ui.Tester, d time.Duration, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(d)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("pumpUntil timed out, texts %q", tt.Texts())
+		}
+		time.Sleep(10 * time.Millisecond)
+		tt.Frame()
 	}
 }
 
@@ -578,7 +600,7 @@ func TestWideLayoutReplayAndSessionClick(t *testing.T) {
 	if !textsHave(tt, "hi") {
 		t.Fatalf("replayed assistant markdown missing, texts %q", tt.Texts())
 	}
-	session := find(t, tt, "pi @ repo")
+	session := find(t, tt, "Session: pi @ repo")
 	chat := find(t, tt, "Message")
 	if chat.X <= session.X+session.W {
 		t.Fatalf("wide split: chat x=%v not right of sidebar x=%v w=%v", chat.X, session.X, session.W)
@@ -662,6 +684,12 @@ func TestNarrowDrawerAndSheet(t *testing.T) {
 	if a.drawerOpen.Peek() {
 		t.Fatalf("drawer still open after select")
 	}
+	for i := 0; i < 4; i++ {
+		tt.Advance(300 * time.Millisecond)
+		tt.Frame()
+	}
+	click(t, tt, "Inspector")
+	tt.Frame()
 	for i := 0; i < 4; i++ {
 		tt.Advance(300 * time.Millisecond)
 		tt.Frame()
@@ -774,10 +802,28 @@ func TestTerminalPiShellTabsAndInput(t *testing.T) {
 	if string(raw) != "ls\r" {
 		t.Fatalf("term input = %q", raw)
 	}
-	click(t, tt, "×")
+	// Two shell tabs carry distinct Condr names; the rest stays usable.
+	if !textsHave(tt, "Shell #2") {
+		t.Fatalf("second shell tab unlabeled, texts %q", tt.Texts())
+	}
+	// Close the second shell via its own labeled ×.
+	first := find(t, tt, "Shell")
+	second := find(t, tt, "Shell #2")
+	if second.X <= first.X {
+		t.Fatalf("second tab not right of first: %+v %+v", first, second)
+	}
+	click(t, tt, "Close Shell #2")
 	tt.Frame()
-	if len(ws.Tabs.Peek()) != 1 {
-		t.Fatalf("tabs after close = %d", len(ws.Tabs.Peek()))
+	if len(ws.Tabs.Peek()) != 1 || ws.Tabs.Peek()[0].TerminalID != "t-1" {
+		t.Fatalf("tabs after close = %+v", ws.Tabs.Peek())
+	}
+	// The remaining tab is the text-rendered "Shell" button; it is
+	// distinct from the icon-labeled "+ Shell" add button.
+	tab := find(t, tt, "Shell")
+	tt.ClickAt(tab.Center())
+	tt.Frame()
+	if ws.Active.Peek() != termKeyTerminal("t-1") {
+		t.Fatalf("remaining tab not selectable, active=%q", ws.Active.Peek())
 	}
 }
 
@@ -799,18 +845,18 @@ func TestGitInspectorStageDiscardCommitHistory(t *testing.T) {
 	if !textsHave(tt, "@@ dirty.go patch") {
 		t.Fatalf("patch missing, texts %q", tt.Texts())
 	}
-	click(t, tt, "+ Stage")
+	click(t, tt, "Stage dirty.go")
 	tt.Frame()
 	tt.Frame()
 	if len(m.gitRequests) != 1 || m.gitRequests[0].Paths[0] != "dirty.go" {
 		t.Fatalf("stage requests = %+v", m.gitRequests)
 	}
-	click(t, tt, "Discard")
+	click(t, tt, "Discard dirty.go")
 	tt.Frame()
-	if !textsHave(tt, "Confirm Discard") {
+	if _, ok := tt.Find("Confirm discard dirty.go"); !ok {
 		t.Fatalf("discard confirmation missing, texts %q", tt.Texts())
 	}
-	click(t, tt, "Confirm Discard")
+	click(t, tt, "Confirm discard dirty.go")
 	tt.Frame()
 	if len(m.gitRequests) != 2 || m.gitRequests[1].Paths[0] != "dirty.go" {
 		t.Fatalf("discard requests = %+v", m.gitRequests)
@@ -832,6 +878,131 @@ func TestGitInspectorStageDiscardCommitHistory(t *testing.T) {
 	tt.Frame()
 	if !textsHave(tt, "first commit") {
 		t.Fatalf("history missing, texts %q", tt.Texts())
+	}
+}
+
+// At exactly 720 DIP (inspector ≈258 DIP) the row's inline actions
+// and the two-step discard confirm remain clickable.
+func TestGitRowActionsAt720(t *testing.T) {
+	a, m := seedApp(t)
+	tt := newTester(t, a.View, 720, 600)
+	tt.Frame()
+	selectSession(t, tt, a, "s-1")
+	click(t, tt, "Git")
+	tt.Frame()
+	click(t, tt, "Stage dirty.go")
+	tt.Frame()
+	tt.Frame()
+	if len(m.gitRequests) == 0 || m.gitRequests[0].Paths[0] != "dirty.go" {
+		t.Fatalf("stage at 720 DIP failed: %+v", m.gitRequests)
+	}
+	click(t, tt, "Discard dirty.go")
+	tt.Frame()
+	if _, ok := tt.Find("Confirm discard dirty.go"); !ok {
+		t.Fatalf("confirm missing at 720 DIP, texts %q", tt.Texts())
+	}
+	click(t, tt, "Confirm discard dirty.go")
+	tt.Frame()
+	if len(m.gitRequests) != 2 {
+		t.Fatalf("confirm at 720 DIP failed: %+v", m.gitRequests)
+	}
+}
+
+// At the 220 DIP minimum inspector width the row's inline actions
+// and the two-step discard confirm/cancel stay clickable.
+func TestGitRowActionsAt220(t *testing.T) {
+	a, m := seedApp(t)
+	tt := newTester(t, a.View, 1280, 800)
+	tt.Frame()
+	selectSession(t, tt, a, "s-1")
+	a.inspWidth.Set(220)
+	click(t, tt, "Git")
+	tt.Frame()
+	click(t, tt, "Stage dirty.go")
+	tt.Frame()
+	tt.Frame()
+	if len(m.gitRequests) == 0 || m.gitRequests[0].Paths[0] != "dirty.go" {
+		t.Fatalf("stage at 220 DIP failed: %+v", m.gitRequests)
+	}
+	// The staged row's Unstage stays reachable too.
+	click(t, tt, "Discard dirty.go")
+	tt.Frame()
+	if _, ok := tt.Find("Confirm discard dirty.go"); !ok {
+		t.Fatalf("confirm missing at 220 DIP, texts %q", tt.Texts())
+	}
+	click(t, tt, "Cancel discard dirty.go")
+	tt.Frame()
+	if len(m.gitRequests) != 1 {
+		t.Fatalf("cancel fired a request: %+v", m.gitRequests)
+	}
+	click(t, tt, "Discard dirty.go")
+	tt.Frame()
+	click(t, tt, "Confirm discard dirty.go")
+	tt.Frame()
+	if len(m.gitRequests) != 2 {
+		t.Fatalf("confirm at 220 DIP failed: %+v", m.gitRequests)
+	}
+}
+
+// Conflicted rows stay read-only: only a patch preview, never the
+// ordinary Stage/Discard controls.
+func TestGitConflictedRowIsReadOnly(t *testing.T) {
+	a, m := seedApp(t)
+	tt := newTester(t, a.View, 1280, 800)
+	tt.Frame()
+	selectSession(t, tt, a, "s-1")
+	click(t, tt, "Git")
+	tt.Frame()
+	if !textsHave(tt, "conflict.go") {
+		t.Fatalf("conflicted row missing, texts %q", tt.Texts())
+	}
+	for _, name := range []string{"Stage conflict.go", "Discard conflict.go", "Unstage conflict.go"} {
+		if _, ok := tt.Find(name); ok {
+			t.Fatalf("conflicted row exposes %q", name)
+		}
+	}
+	if _, ok := tt.Find("Patch conflict.go worktree"); !ok {
+		t.Fatalf("conflicted patch button missing, texts %q", tt.Texts())
+	}
+	// Clicking Patch only loads a diff; no write request may follow.
+	click(t, tt, "Patch conflict.go worktree")
+	tt.Frame()
+	tt.Frame()
+	if len(m.gitRequests) != 0 {
+		t.Fatalf("conflicted patch issued writes: %+v", m.gitRequests)
+	}
+}
+
+// patchView mounts editor.DiffView for a real patch and falls back to
+// readable text otherwise, including a parse-without-hunks case.
+func TestPatchViewMountsDiffView(t *testing.T) {
+	a := &App{}
+	patch := "diff --git a/f.go b/f.go\nindex 111..222 100644\n--- a/f.go\n+++ b/f.go\n@@ -1,2 +1,3 @@\n package main\n+import \"os\"\n func main() {}\n"
+	tt := ui.NewTester(func() { a.patchView(patch, 200) }, 800, 600)
+	tt.Frame()
+	if !textsHave(tt, "@@ -1,2 +1,3 @@") {
+		t.Fatalf("DiffView hunk header missing, texts %q", tt.Texts())
+	}
+	// Multi-file patch renders both files under their names.
+	multi := patch + "diff --git a/g.go b/g.go\nindex 333..444 100644\n--- a/g.go\n+++ b/g.go\n@@ -1,1 +1,2 @@\n package g\n+var X = 1\n"
+	ttm := ui.NewTester(func() { a.patchView(multi, 200) }, 800, 600)
+	ttm.Frame()
+	if !textsHave(ttm, "f.go") || !textsHave(ttm, "g.go") {
+		t.Fatalf("multi-file names missing, texts %q", ttm.Texts())
+	}
+	// Unparseable input renders the raw patch text.
+	tt2 := ui.NewTester(func() { a.patchView("@@ fallback patch", 200) }, 800, 600)
+	tt2.Frame()
+	if !textsHave(tt2, "@@ fallback patch") {
+		t.Fatalf("fallback patch missing, texts %q", tt2.Texts())
+	}
+	// A header-only patch parses to zero hunks: still the fallback.
+	tt3 := ui.NewTester(func() {
+		a.patchView("diff --git a/f.go b/f.go\nindex 111..222 100644\n--- a/f.go\n+++ b/f.go\n", 200)
+	}, 800, 600)
+	tt3.Frame()
+	if !textsHave(tt3, "index 111..222") {
+		t.Fatalf("hunkless patch blank, texts %q", tt3.Texts())
 	}
 }
 
@@ -868,8 +1039,30 @@ func TestFilesInspectorNavigationAndViewer(t *testing.T) {
 	}
 	click(t, tt, "main.go")
 	tt.Frame()
-	if !textsHave(tt, "package main") || !textsHave(tt, "1  package main") {
-		t.Fatalf("file viewer missing line numbers, texts %q", tt.Texts())
+	// The viewer is editor.View (read-only); assert the fetched file
+	// plus the path/size header row, since the editor does not expose
+	// its rendered text to the tester.
+	fv := a.views["s-1"].Files.File.Get()
+	if fv == nil || !strings.Contains(fv.Content, "package main") || fv.Binary {
+		t.Fatalf("file viewer loaded wrong content: %+v", fv)
+	}
+	if !textsHave(tt, "main.go") {
+		t.Fatalf("file header missing, texts %q", tt.Texts())
+	}
+	// The read-only editor.View mounts as the "Code editor" widget,
+	// over a ReadOnly state holding the fetched buffer.
+	if !textsHave(tt, "Code editor") {
+		t.Fatalf("editor.View missing, texts %q", tt.Texts())
+	}
+	if st := fileEditorState(fv); !st.ReadOnly || st.Buffer == nil || !strings.Contains(st.Buffer.String(), "package main") {
+		t.Fatalf("editor state wrong: %+v", st)
+	}
+	// Pane refresh re-reads the open file, not only the tree.
+	click(t, tt, "Reload pane")
+	tt.Frame()
+	tt.Frame()
+	if f := a.views["s-1"].Files.File.Get(); f == nil || !strings.Contains(f.Content, "package main") {
+		t.Fatalf("refresh dropped open file: %+v", f)
 	}
 	click(t, tt, "← Back")
 	tt.Frame()
@@ -893,6 +1086,88 @@ func TestFilesInspectorNavigationAndViewer(t *testing.T) {
 	}
 	if !textsHave(tt, "ui.go") {
 		t.Fatalf("directory navigation missing, texts %q", tt.Texts())
+	}
+	// Breadcrumb back to root, then Up from a subdir.
+	click(t, tt, "Root directory")
+	tt.Frame()
+	tt.Frame()
+	if !textsHave(tt, "main.go") {
+		t.Fatalf("breadcrumb to root failed, texts %q", tt.Texts())
+	}
+	click(t, tt, "internal/")
+	for i := 0; i < 4; i++ {
+		tt.Frame()
+	}
+	click(t, tt, "Up")
+	tt.Frame()
+	tt.Frame()
+	if !textsHave(tt, "main.go") {
+		t.Fatalf("Up failed, texts %q", tt.Texts())
+	}
+}
+
+// A file re-read that lands after the user hit Back must not reopen
+// the viewer; a successful refresh must deliver new content.
+func TestFilesRefreshDoesNotReopenAfterBack(t *testing.T) {
+	a, m := seedApp(t)
+	a.SetAsync(true)
+	m.fileGate = make(chan struct{}, 1)
+	gate := m.fileGate
+	tt := newTester(t, a.View, 1280, 800)
+	tt.Frame()
+	selectSession(t, tt, a, "s-1")
+	click(t, tt, "Files")
+	pumpUntil(t, tt, 4*time.Second, func() bool { return textsHave(tt, "main.go") })
+	// Open the file; the first ReadFile is gated too, so pre-load a
+	// token letting exactly that call through.
+	gate <- struct{}{}
+	click(t, tt, "main.go")
+	pumpUntil(t, tt, 4*time.Second, func() bool {
+		return a.views["s-1"].Files.File.Get() != nil
+	})
+	// Refresh with the gate drained: the re-read stays in flight
+	// blocked on ReadFile.
+	click(t, tt, "Reload pane")
+	tt.Frame()
+	// Back while the re-read is in flight.
+	click(t, tt, "← Back")
+	tt.Frame()
+	if f := a.views["s-1"].Files.File.Get(); f != nil {
+		t.Fatalf("back did not close viewer")
+	}
+	// Release the late ReadFile; it must not reopen the viewer.
+	gate <- struct{}{}
+	pumpUntil(t, tt, 4*time.Second, func() bool {
+		return a.views["s-1"].Files.Tree.Get() != nil && !a.views["s-1"].Files.Busy.Get()
+	})
+	if f := a.views["s-1"].Files.File.Get(); f != nil {
+		t.Fatalf("late re-read reopened the viewer")
+	}
+}
+
+// A successful refresh while the file is still open delivers new
+// content.
+func TestFilesRefreshReloadsOpenFile(t *testing.T) {
+	a, m := seedApp(t)
+	tt := newTester(t, a.View, 1280, 800)
+	tt.Frame()
+	selectSession(t, tt, a, "s-1")
+	click(t, tt, "Files")
+	tt.Frame()
+	click(t, tt, "main.go")
+	tt.Frame()
+	if f := a.views["s-1"].Files.File.Get(); f == nil || !strings.Contains(f.Content, "func main") {
+		t.Fatalf("open failed")
+	}
+	// The mock now serves new content; refresh must deliver it.
+	m.mu.Lock()
+	m.fileReads["main.go"] = protocol.FileReadResponse{Path: "main.go", Size: 10, LineCount: 1, Content: "// v2\n"}
+	m.mu.Unlock()
+	click(t, tt, "Reload pane")
+	tt.Frame()
+	tt.Frame()
+	if f := a.views["s-1"].Files.File.Get(); f == nil || !strings.Contains(f.Content, "// v2") {
+		t.Fatalf("refresh did not reload file: %+v", f)
 	}
 }
 
@@ -975,15 +1250,27 @@ func TestTabletAndPhoneTerminalGitFilesParity(t *testing.T) {
 			tt := newTester(t, a.View, size.w, size.h)
 			tt.Frame()
 			selectSession(t, tt, a, "s-1")
-			for _, label := range []string{"Terminal", "Git", "Files"} {
-				if _, ok := tt.Find(label); !ok {
-					t.Fatalf("%s: %s button missing, texts %q", size.name, label, tt.Texts())
-				}
+			if _, ok := tt.Find("Terminal"); !ok {
+				t.Fatalf("%s: Terminal missing, texts %q", size.name, tt.Texts())
 			}
 			click(t, tt, "Terminal")
 			tt.Frame()
 			if a.terminalWorkspace("s-1").Mode.Peek() != 1 {
 				t.Fatalf("%s: terminal mode not active", size.name)
+			}
+			if size.name == "phone" {
+				// The phone rail lives behind the Inspector entry.
+				click(t, tt, "Inspector")
+				waitUI(t, tt, func() bool {
+					tt.Advance(100 * time.Millisecond)
+					_, ok := tt.Find("Git")
+					return ok
+				})
+			}
+			for _, label := range []string{"Git", "Files"} {
+				if _, ok := tt.Find(label); !ok {
+					t.Fatalf("%s: %s button missing, texts %q", size.name, label, tt.Texts())
+				}
 			}
 			click(t, tt, "Git")
 			tt.Frame()
@@ -1004,6 +1291,14 @@ func TestTabletAndPhoneTerminalGitFilesParity(t *testing.T) {
 					tt.Advance(300 * time.Millisecond)
 					tt.Frame()
 				}
+			}
+			if size.name == "phone" {
+				click(t, tt, "Inspector")
+				waitUI(t, tt, func() bool {
+					tt.Advance(100 * time.Millisecond)
+					_, ok := tt.Find("Files")
+					return ok
+				})
 			}
 			click(t, tt, "Files")
 			tt.Frame()
@@ -1123,8 +1418,17 @@ func TestConnectAgainstRealDaemon(t *testing.T) {
 	t.Cleanup(a.Close)
 	tt := newTester(t, a.View, 1280, 800)
 	tt.Frame()
+	// Empty state opens the Connect dialog; confirming connects.
 	click(t, tt, "Connect")
 	tt.Frame()
+	if !a.connectDlg.Peek() {
+		t.Fatalf("connect dialog did not open, texts %q", tt.Texts())
+	}
+	click(t, tt, "Connect")
+	tt.Frame()
+	if a.connectDlg.Peek() {
+		t.Fatalf("connect dialog did not close, texts %q", tt.Texts())
+	}
 	if !a.online.Peek() {
 		t.Fatalf("not online: connErr=%q sessionsErr=%q", a.connErr.Peek(), a.sessionsErr.Peek())
 	}
@@ -1189,6 +1493,8 @@ func TestAsyncSSEReconnectCursorAndRefresh(t *testing.T) {
 	tt := newTester(t, a.View, 1280, 800)
 	tt.Frame()
 	click(t, tt, "Connect")
+	tt.Frame()
+	click(t, tt, "Connect")
 	waitUI(t, tt, func() bool { return a.online.Peek() })
 	a.selectSession("s-1")
 	waitUI(t, tt, func() bool { return textsHave(tt, "live one") })
@@ -1249,6 +1555,8 @@ func TestAsyncSSECloseCancelsStream(t *testing.T) {
 		srv.Close()
 	})
 	tt := newTester(t, a.View, 1280, 800)
+	tt.Frame()
+	click(t, tt, "Connect")
 	tt.Frame()
 	click(t, tt, "Connect")
 	waitUI(t, tt, func() bool { return a.online.Peek() })
@@ -1346,7 +1654,8 @@ func TestStaleDiffLoadDoesNotOverwriteNewSession(t *testing.T) {
 		t.Fatal("diff load did not start")
 	}
 	selectSession(t, tt, a, "s-2")
-	click(t, tt, "Diff")
+	// The pane survives the session switch and reloads for s-2; its
+	// sequence bump retires the gated stale load.
 	waitUI(t, tt, func() bool { return a.threadView("s-2").Diff.Peek() != nil })
 	close(gate.release)
 	select {
@@ -1358,6 +1667,15 @@ func TestStaleDiffLoadDoesNotOverwriteNewSession(t *testing.T) {
 	got := a.threadView("s-2").Diff.Peek()
 	if got == nil || got.Cwd != m.diff.Cwd {
 		t.Fatalf("stale diff overwrote new session: %+v", got)
+	}
+	// The UI itself shows s-2's reloaded diff content.
+	if !textsHave(tt, "Workspace diff") {
+		t.Fatalf("diff pane missing after switch, texts %q", tt.Texts())
+	}
+	for _, f := range m.diff.Files {
+		if !textsHave(tt, f.Path) {
+			t.Fatalf("new session's %q not shown after switch, texts %q", f.Path, tt.Texts())
+		}
 	}
 	if old := a.threadView("s-1").Diff.Peek(); old != nil {
 		t.Fatalf("stale diff applied to old session: %+v", old)
@@ -1428,20 +1746,22 @@ func TestGitStageAllAndUnstageAll(t *testing.T) {
 	selectSession(t, tt, a, "s-1")
 	click(t, tt, "Git")
 	tt.Frame()
-	click(t, tt, "Stage All")
+	// Section batch actions send the section's exact paths, never
+	// `git add -A`, so conflicts can never be marked resolved.
+	click(t, tt, "Stage all unstaged")
 	tt.Frame()
-	if len(m.gitRequests) != 1 || !m.gitRequests[0].All {
+	if len(m.gitRequests) != 1 || m.gitRequests[0].All || m.gitRequests[0].Paths[0] != "dirty.go" {
 		t.Fatalf("stage all = %+v", m.gitRequests)
 	}
-	click(t, tt, "Unstage All")
+	click(t, tt, "Unstage all")
 	tt.Frame()
-	if len(m.gitRequests) != 2 || !m.gitRequests[1].All {
+	if len(m.gitRequests) != 2 || m.gitRequests[1].All || m.gitRequests[1].Paths[0] != "staged.go" {
 		t.Fatalf("unstage all = %+v", m.gitRequests)
 	}
 	m.mu.Lock()
 	ops := append([]gitOp(nil), m.gitOps...)
 	m.mu.Unlock()
-	if len(ops) != 2 || ops[0].op != "stage" || !ops[0].all || ops[1].op != "unstage" || !ops[1].all {
+	if len(ops) != 2 || ops[0].op != "stage" || ops[0].all || ops[1].op != "unstage" || ops[1].all {
 		t.Fatalf("git ops = %+v", ops)
 	}
 }
@@ -1530,5 +1850,167 @@ func TestConnectUsesClearedToken(t *testing.T) {
 		if h != "" {
 			t.Fatalf("cleared token still sent Authorization %q", h)
 		}
+	}
+}
+
+func TestConnHostSanitizesDaemonURL(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"http://127.0.0.1:7777", "127.0.0.1:7777"},
+		{"http://user:secret@host.lan:7777/?token=abc", "host.lan:7777"},
+		{"https://amated.lan", "amated.lan"},
+		{"http://[::1]:7777", "[::1]:7777"},
+		{"::1:7777", "daemon"}, // port-like suffix without brackets
+		{"", "daemon"},
+		{"http://%zz", "daemon"},
+		{"not a url at all", "daemon"},
+	}
+	for _, c := range cases {
+		if got := connHost(c.in); got != c.want {
+			t.Fatalf("connHost(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+func TestWide720BothPanesReachable(t *testing.T) {
+	a, m := seedApp(t)
+	tt := newTester(t, a.View, 720, 720)
+	tt.Frame()
+	selectSession(t, tt, a, "s-2")
+	// With sidebar and inspector open at the 720 DIP breakpoint, the
+	// composer, send, rail and pending approval stay reachable.
+	click(t, tt, "Git")
+	tt.Frame()
+	// Drag the inspector divider right toward the 220 DIP minimum,
+	// then back left; the pane never overflows under 220 nor hides
+	// the rail, and the composer stays usable.
+	split := find(t, tt, "Inspector width")
+	c := split.Center()
+	w0 := a.inspWidth.Peek()
+	tt.Drag(c, ui.Point{X: c.X + 120, Y: c.Y})
+	tt.Frame()
+	if a.inspWidth.Peek() < 220 || a.inspWidth.Peek() >= w0 {
+		t.Fatalf("drag toward min: inspWidth %v -> %v", w0, a.inspWidth.Peek())
+	}
+	c = find(t, tt, "Inspector width").Center()
+	tt.Drag(c, ui.Point{X: c.X - 100, Y: c.Y})
+	tt.Frame()
+	if a.inspWidth.Peek() > w0 {
+		t.Fatalf("drag back: inspWidth %v > %v", a.inspWidth.Peek(), w0)
+	}
+	rail := find(t, tt, "Inspector rail")
+	if rail.X+rail.W > 720 {
+		t.Fatalf("rail outside window: %+v", rail)
+	}
+	for _, label := range []string{"Message", "Git", "Files"} {
+		r, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("720 DIP: %q missing, texts %q", label, tt.Texts())
+		}
+		if r.X < 0 || r.X+r.W > 720 {
+			t.Fatalf("720 DIP: %q outside window %+v", label, r)
+		}
+	}
+	th := a.threads["s-2"]
+	th.Pending = []*protocol.ApprovalRequest{{
+		ID: "ap-720", SessionID: "s-2", Kind: protocol.ApprovalSelect,
+		Title: "Pick", Options: []string{"yes", "no"},
+	}}
+	a.syncThreadByID("s-2")
+	tt.Frame()
+	click(t, tt, "yes")
+	waitUI(t, tt, func() bool { return len(m.resolved) == 1 })
+	if m.resolved[0].dec.Value != "yes" {
+		t.Fatalf("approval = %+v", m.resolved)
+	}
+	tt.Frame()
+	focus(t, tt, "Message")
+	tt.Type("ship it")
+	click(t, tt, "Send")
+	waitUI(t, tt, func() bool { return len(m.prompts) == 1 })
+	if len(m.prompts) != 1 || !strings.HasSuffix(m.prompts[0], ":ship it") {
+		t.Fatalf("prompts = %+v", m.prompts)
+	}
+}
+
+func TestNarrowBarControlsReachable(t *testing.T) {
+	a, _ := seedApp(t)
+	tt := newTester(t, a.View, 390, 844)
+	tt.Frame()
+	selectSession(t, tt, a, "s-2")
+	for _, label := range []string{"☰", "Chat", "Terminal", "Inspector", "Daemon connection", "✕"} {
+		r, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("390 DIP: %q missing, texts %q", label, tt.Texts())
+		}
+		if r.X < 0 || r.X+r.W > 390 {
+			t.Fatalf("390 DIP: %q outside window %+v", label, r)
+		}
+	}
+	click(t, tt, "Inspector")
+	waitUI(t, tt, func() bool {
+		tt.Advance(100 * time.Millisecond)
+		return a.sheetOpen.Peek()
+	})
+}
+
+func TestPaneSelectionPrunedAcrossSessions(t *testing.T) {
+	a, _ := seedApp(t)
+	tt := newTester(t, a.View, 1280, 800)
+	tt.Frame()
+	selectSession(t, tt, a, "s-2")
+	click(t, tt, "PTY")
+	tt.Frame()
+	if a.inspector.Peek() != panePTY {
+		t.Fatalf("inspector = %v", a.inspector.Peek())
+	}
+	// agy -> pi: the PTY pane downgrades to Git and reloads; its
+	// content is visible without clicking Git again.
+	selectSession(t, tt, a, "s-1")
+	tt.Frame()
+	if a.inspector.Peek() != paneGit {
+		t.Fatalf("PTY pane did not downgrade, inspector = %v", a.inspector.Peek())
+	}
+	if !textsHave(tt, "staged.go") {
+		t.Fatalf("downgraded Git pane shows no data, texts %q", tt.Texts())
+	}
+	// Regular panes survive the switch and reload for the new session:
+	// the downgraded Git pane stays open for agy, then back for pi.
+	selectSession(t, tt, a, "s-2")
+	tt.Frame()
+	if a.inspector.Peek() != paneGit {
+		t.Fatalf("Git pane lost on pi->agy switch, inspector = %v", a.inspector.Peek())
+	}
+	if !textsHave(tt, "staged.go") {
+		t.Fatalf("Git pane not reloaded for agy, texts %q", tt.Texts())
+	}
+	selectSession(t, tt, a, "s-1")
+	tt.Frame()
+	if a.inspector.Peek() != paneGit {
+		t.Fatalf("Git pane lost on switch, inspector = %v", a.inspector.Peek())
+	}
+}
+
+func TestToolCardMultibyteArgsExpand(t *testing.T) {
+	a, _ := seedApp(t)
+	tt := newTester(t, a.View, 1280, 800)
+	tt.Frame()
+	// s-1 has no tool cards: the only "Show" targets the new card.
+	selectSession(t, tt, a, "s-1")
+	th := a.threads["s-1"]
+	long := `{"path":"中文路径/很长的参数示例/工具预览.txt"}`
+	th.ApplyEvent(protocol.Event{Seq: 20, SessionID: "s-1", Type: protocol.EventToolStart,
+		ToolCallID: "cx", ToolName: "read", ToolArgs: []byte(long),
+		Raw: []byte(`{"raw":"中文"}`)})
+	a.syncThreadByID("s-1")
+	tt.Frame()
+	click(t, tt, "Show")
+	tt.Frame()
+	if !textsHave(tt, "中文路径") {
+		t.Fatalf("expanded args missing multibyte text, texts %q", tt.Texts())
+	}
+	click(t, tt, "Raw")
+	tt.Frame()
+	if !textsHave(tt, `{"raw":"中文"}`) {
+		t.Fatalf("raw view missing, texts %q", tt.Texts())
 	}
 }

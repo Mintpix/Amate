@@ -42,6 +42,7 @@ type App struct {
 	backend Backend
 
 	connURL, connToken string
+	endpointIn         *ui.Signal[string]
 	connGen            int
 	started            bool
 	closed             bool
@@ -78,6 +79,14 @@ type App struct {
 	sheetPane  *ui.Signal[inspectorPane]
 	inspector  *ui.Signal[inspectorPane]
 
+	// Condr shell state: theme mode, dialogs, and the split sizes.
+	darkMode     *ui.Signal[bool]
+	connectDlg   *ui.Signal[bool]
+	newSessDlg   *ui.Signal[bool]
+	leftOpen     *ui.Signal[bool]
+	sidebarWidth *ui.Signal[float32]
+	inspWidth    *ui.Signal[float32]
+
 	threads map[string]*SessionThread
 	views   map[string]*ThreadView
 	drafts  map[string]string
@@ -109,28 +118,35 @@ type streamCtl struct {
 // SetBackend in tests, then show View.
 func NewApp() *App {
 	return &App{
-		daemonURLIn: ui.NewSignal("http://127.0.0.1:7777"),
-		tokenIn:     ui.NewSignal(""),
-		cwdIn:       ui.NewSignal(""),
-		composer:    ui.NewSignal(""),
-		approvalIn:  map[string]*ui.Signal[string]{},
-		agentSel:    ui.NewSignal(0),
-		manualAppr:  ui.NewSignal(false),
-		connErr:     ui.NewSignal(""),
-		online:      ui.NewSignal(false),
-		sessionsErr: ui.NewSignal(""),
-		sessions:    ui.NewSignalFunc([]protocol.SessionInfo(nil), nil),
-		needsYou:    ui.NewSignalFunc([]protocol.NeedsYouItem(nil), nil),
-		activeID:    ui.NewSignal(""),
-		threadsVer:  ui.NewSignal(0),
-		drawerOpen:  ui.NewSignal(false),
-		sheetOpen:   ui.NewSignal(false),
-		sheetPane:   ui.NewSignal(paneNone),
-		inspector:   ui.NewSignal(paneNone),
-		threads:     map[string]*SessionThread{},
-		views:       map[string]*ThreadView{},
-		drafts:      map[string]string{},
-		termWS:      map[string]*TerminalWorkspace{},
+		daemonURLIn:  ui.NewSignal("http://127.0.0.1:7777"),
+		endpointIn:   ui.NewSignal("http://127.0.0.1:7777"),
+		tokenIn:      ui.NewSignal(""),
+		cwdIn:        ui.NewSignal(""),
+		composer:     ui.NewSignal(""),
+		approvalIn:   map[string]*ui.Signal[string]{},
+		agentSel:     ui.NewSignal(0),
+		manualAppr:   ui.NewSignal(false),
+		connErr:      ui.NewSignal(""),
+		online:       ui.NewSignal(false),
+		sessionsErr:  ui.NewSignal(""),
+		sessions:     ui.NewSignalFunc([]protocol.SessionInfo(nil), nil),
+		needsYou:     ui.NewSignalFunc([]protocol.NeedsYouItem(nil), nil),
+		activeID:     ui.NewSignal(""),
+		threadsVer:   ui.NewSignal(0),
+		drawerOpen:   ui.NewSignal(false),
+		sheetOpen:    ui.NewSignal(false),
+		sheetPane:    ui.NewSignal(paneNone),
+		inspector:    ui.NewSignal(paneNone),
+		darkMode:     ui.NewSignal(true),
+		connectDlg:   ui.NewSignal(false),
+		newSessDlg:   ui.NewSignal(false),
+		leftOpen:     ui.NewSignal(true),
+		sidebarWidth: ui.NewSignal(float32(240)),
+		inspWidth:    ui.NewSignal(float32(320)),
+		threads:      map[string]*SessionThread{},
+		views:        map[string]*ThreadView{},
+		drafts:       map[string]string{},
+		termWS:       map[string]*TerminalWorkspace{},
 	}
 }
 
@@ -157,6 +173,7 @@ func (a *App) SetAsync(v bool) { a.async = v }
 func (a *App) SetEndpoint(url, token string) {
 	a.connURL, a.connToken = url, token
 	a.daemonURLIn.Set(url)
+	a.endpointIn.Set(url)
 	a.tokenIn.Set(token)
 }
 
@@ -207,6 +224,7 @@ func (a *App) Connect() {
 	// resurrect the previous daemon's credential for a different URL.
 	token := strings.TrimSpace(a.tokenIn.Peek())
 	a.connURL, a.connToken = url, token
+	a.endpointIn.Set(url)
 	a.begin(client.New(url, token))
 }
 
@@ -410,7 +428,6 @@ func (a *App) selectSession(id string) {
 	}
 	a.drawerOpen.Set(false)
 	a.sheetOpen.Set(false)
-	a.inspector.Set(paneNone)
 	a.approvalIn = map[string]*ui.Signal[string]{}
 	a.inspSeq++
 	a.ptySeq++
@@ -425,6 +442,15 @@ func (a *App) selectSession(id string) {
 	a.threadView(id)
 	if tv := a.views[id]; tv != nil {
 		tv.Git.ConfirmDiscard.Set("")
+	}
+	// Keep the open inspector across session switches (Condr behavior),
+	// downgrading a stale PTY pane to Git, then reload the actually
+	// open pane for the new session.
+	a.prunePanes()
+	if p := a.inspector.Peek(); p != paneNone {
+		a.loadPane(p)
+	} else if a.sheetOpen.Peek() && a.sheetPane.Peek() != paneNone {
+		a.loadPane(a.sheetPane.Peek())
 	}
 	if a.backend != nil {
 		a.startStream(a.connGen, a.backend, th)
@@ -691,9 +717,13 @@ func (a *App) resolveApproval(req *protocol.ApprovalRequest, dec protocol.Resolv
 }
 
 func (a *App) openPane(p inspectorPane) chan struct{} {
+	done := make(chan struct{})
+	if !a.paneValidFor(p) {
+		close(done)
+		return done
+	}
 	if a.inspector.Peek() == p && !a.sheetOpen.Peek() {
 		a.inspector.Set(paneNone)
-		done := make(chan struct{})
 		close(done)
 		return done
 	}
@@ -704,10 +734,47 @@ func (a *App) openPane(p inspectorPane) chan struct{} {
 }
 
 func (a *App) openSheet(p inspectorPane) chan struct{} {
+	done := make(chan struct{})
+	if !a.paneValidFor(p) {
+		close(done)
+		return done
+	}
 	a.sheetPane.Set(p)
 	a.sheetOpen.Set(true)
 	a.drawerOpen.Set(false)
 	return a.loadPane(p)
+}
+
+// paneValidFor reports whether pane p can show for the active session:
+// an active session is required, and PTY needs an agy session.
+func (a *App) paneValidFor(p inspectorPane) bool {
+	id := a.activeID.Peek()
+	if p == paneNone || id == "" {
+		return false
+	}
+	if p == panePTY {
+		th := a.threads[id]
+		return th != nil && th.Info.Agent == protocol.AgentAgy
+	}
+	return true
+}
+
+// prunePanes fixes a pane selection the new active session cannot
+// show: a stale PTY selection (agy→pi) downgrades to Git, and with
+// no session the panes close.
+func (a *App) prunePanes() {
+	if a.activeID.Peek() == "" {
+		a.inspector.Set(paneNone)
+		a.sheetPane.Set(paneNone)
+		a.sheetOpen.Set(false)
+		return
+	}
+	if a.inspector.Peek() == panePTY && !a.paneValidFor(panePTY) {
+		a.inspector.Set(paneGit)
+	}
+	if a.sheetPane.Peek() == panePTY && !a.paneValidFor(panePTY) {
+		a.sheetPane.Set(paneGit)
+	}
 }
 
 // loadPane dispatches a pane load and returns a channel closed once
@@ -833,31 +900,51 @@ func (a *App) loadPane(p inspectorPane) chan struct{} {
 func (a *App) View() {
 	c := ui.Current()
 	a.ctx = c
+	// The Condr-derived themes; the mode toggle swaps them live.
+	ui.Watch(a.darkMode.Get, func(dark, _ bool) {
+		if dark {
+			c.SetTheme(condrDarkTheme())
+		} else {
+			c.SetTheme(condrLightTheme())
+		}
+	})
 	a.startOnce.Do(func() { c.Post(a.Start) })
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill),
+		s.Background(s.Palette.Background), s.TextColor(s.Palette.Text)).Children(func() {
 		ui.Show(func() bool { return Wide(c.Size().Get().Width) }, a.wideView, a.narrowView)
 	})
+	a.connectDialog()
+	a.newSessionDialog()
 }
 
 func (a *App) wideView() {
-	ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-		ui.ScrollView().Style(s.Width(260), s.Height(s.Fill), s.Padding(10),
-			s.BorderWidth(s.Pad(0, 0, 0, 1)), s.BorderColor(s.Palette.Border)).Children(a.sidebarContent)
-		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
-			a.chatPane(true)
-		})
-		ui.Show(func() bool {
-			return a.inspector.Get() != paneNone && a.activeID.Get() != ""
-		}, func() {
-			ui.Column().Style(s.Width(func() float32 {
-				if ui.Current().Size().Get().Width >= 960 {
-					return 360
-				}
-				return 300
-			}), s.Height(s.Fill), s.Padding(10), s.Gap(8),
-				s.BorderWidth(s.Pad(0, 0, 0, 1)), s.BorderColor(s.Palette.Border)).Children(func() {
-				ui.DynamicOn(a.inspector.Get, func(p inspectorPane) { a.inspectorView(p) })
-			})
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		a.titleBar()
+		// Center row: draggable/collapsible sidebar, workspace,
+		// inspector measured on the second pane, then the fixed
+		// 40 DIP icon rail (which stays when the pane is collapsed).
+		ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
+			inner := ui.Split(a.inspWidth,
+				func() {
+					ui.Split(a.sidebarWidth, a.sidebarPane, a.workspacePane).
+						Collapsed(func() bool { return !a.leftOpen.Get() }).
+						Reset(240).Label("Sidebar width").
+						Limits(ui.SplitLimits{FirstMin: 180, FirstMax: 360,
+							// 240 DIPs is the measured composer minimum (input
+							// + Stop + Send).
+							SecondMin: 240}).Style(s.Width(s.Fill), s.Height(s.Fill))
+				},
+				a.inspectorPane,
+			)
+			inner.Second().Collapsed(func() bool { return a.inspector.Get() == paneNone }).
+				Reset(320).Label("Inspector width").
+				Limits(ui.SplitLimits{
+					// First keeps 421 = sidebar 180 + divider 1 + workspace
+					// 240, so at 720 DIPs of window the panes measure
+					// 180 + 240 + ~258 + rail 40.
+					FirstMin: 421, SecondMin: 220, SecondMax: 480}).
+				Style(s.Width(s.Fill), s.Grow(1), s.MinWidth(0), s.MinHeight(0))
+			a.iconRail()
 		})
 	})
 }
@@ -866,65 +953,65 @@ func (a *App) narrowView() {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		a.narrowTopBar()
 		ui.Box().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
-			a.chatPane(false)
+			a.chatPane()
 		})
 	})
 	mobileDrawer(a)
 	mobileSheet(a)
 }
 
+// narrowTopBar is the phone chrome: a single 44 DIP bar — drawer,
+// title, needs-you badge, Chat|Terminal, connection, inspector entry
+// (which opens the sheet's pane chooser) and close-session.
 func (a *App) narrowTopBar() {
-	ui.Column().Style(s.Width(s.Fill), s.Padding(8), s.Gap(6),
-		s.BorderWidth(s.Pad(0, 0, 1, 0)), s.BorderColor(s.Palette.Border)).Children(func() {
-		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-			ui.Button("☰").OnClick(func() { a.drawerOpen.Set(true) })
-			ui.Text(func() string { return a.activeTitle() }).Style(s.FontWeight(s.Bold), s.Grow(1))
-			ui.Textf("!%d", ui.NewMemo(func() int { return len(a.needsYou.Get()) })).Style(s.TextColor(s.Palette.Danger))
+	ui.Row().Style(narrowBarStyle).Children(func() {
+		narrowBarButton(iconMenu, "☰").Tooltip("Menu").
+			OnClick(func() { a.drawerOpen.Set(true) })
+		ui.Text(func() string { return a.activeTitle() }).Style(
+			s.FontWeight(s.Medium), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
+		ui.Show(func() bool { return len(a.needsYou.Get()) > 0 }, func() {
+			ui.Row().Style(s.Gap(2), s.Align(s.Center)).Children(func() {
+				ui.Icon(iconBell).Style(s.Width(12), s.Height(12), s.TextColor(warningColor))
+				ui.Textf("%d", ui.NewMemo(func() int { return len(a.needsYou.Get()) })).
+					Style(s.TextColor(dangerColor), s.FontSize(12))
+			})
 		})
-		ui.Row().Style(s.Gap(4), s.Overflow(s.ScrollX)).Children(func() {
-			a.modeButtons()
-			a.paneButtons(true)
+		ui.DynamicOn(a.activeID.Get, func(id string) {
+			if id == "" {
+				return
+			}
+			a.modeSegment(a.terminalWorkspace(id))
+		})
+		a.connCapsule()
+		narrowBarButton(iconPanelRight, "Inspector").Tooltip("Inspector").
+			Disabled(func() bool { return a.activeID.Get() == "" }).
+			OnClick(func() { a.openSheet(a.sheetPaneOr(paneGit)) })
+		ui.Show(func() bool { return a.activeID.Get() != "" }, func() {
+			narrowBarButton(iconClose, "✕").Tooltip("Close session").
+				OnClick(func() { a.deleteSession(a.activeID.Peek()) })
 		})
 	})
 }
 
-func (a *App) modeButtons() {
-	ui.Show(func() bool { return a.activeID.Get() != "" }, func() {
-		ws := a.activeWorkspace()
-		if ws == nil {
-			return
-		}
-		ui.Button("Chat").OnClick(func() { a.SetTerminalMode(a.activeID.Peek(), 0) })
-		ui.Button("Terminal").OnClick(func() { a.SetTerminalMode(a.activeID.Peek(), 1) })
+// narrowBarButton is the phone top bar's denser icon button: a 24 DIP
+// target, so all controls fit inside a 390 DIP window.
+func narrowBarButton(ic *ui.SVG, label string) ui.Element {
+	return ui.Button("").Label(label).Style(iconBtnNarrow).Children(func() {
+		ui.Icon(ic).Style(s.Width(15), s.Height(15))
 	})
 }
 
-func (a *App) paneButtons(narrow bool) {
-	open := func(p inspectorPane) {
-		if narrow {
-			a.openSheet(p)
-		} else {
-			a.openPane(p)
-		}
+// sheetPaneOr returns the pane the inspector entry opens: the last
+// shown one, or a default.
+func (a *App) sheetPaneOr(def inspectorPane) inspectorPane {
+	if p := a.sheetPane.Peek(); p != paneNone {
+		return p
 	}
-	ui.Button("Diff").OnClick(func() { open(paneDiff) })
-	ui.Button("Git").OnClick(func() { open(paneGit) })
-	ui.Button("Files").OnClick(func() { open(paneFiles) })
-	ui.Button("Brief").OnClick(func() { open(paneBrief) })
-	ui.Dynamic(func() {
-		a.threadsVer.Get()
-		id := a.activeID.Get()
-		th := a.threads[id]
-		if th != nil && th.Info.Agent == protocol.AgentAgy {
-			ui.Button("PTY").OnClick(func() { open(panePTY) })
-		}
-	})
-	ui.Button("✕").OnClick(func() { a.deleteSession(a.activeID.Peek()) })
+	return def
 }
 
-func (a *App) chatPane(wide bool) {
+func (a *App) chatPane() {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-		a.chatHeader(wide)
 		ui.DynamicOn(a.activeID.Get, func(id string) {
 			if id == "" {
 				a.chatBody()
@@ -938,34 +1025,6 @@ func (a *App) chatPane(wide bool) {
 				}
 				a.chatBody()
 			})
-		})
-	})
-}
-
-func (a *App) chatHeader(wide bool) {
-	if !wide {
-		// The narrow top bar already carries the title and mode/pane
-		// controls; rendering them again would duplicate the phone header.
-		return
-	}
-	ui.Column().Style(s.Width(s.Fill), s.Padding(10), s.Gap(6),
-		s.BorderWidth(s.Pad(0, 0, 1, 0)), s.BorderColor(s.Palette.Border)).Children(func() {
-		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-			ui.Text(func() string { return a.activeTitle() }).Style(s.FontWeight(s.Bold), s.Grow(1))
-			ui.Text(func() string {
-				a.threadsVer.Get()
-				th := a.activeThread()
-				if th == nil {
-					return ""
-				}
-				return th.StatusLine()
-			}).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-		})
-		ui.Row().Style(s.Gap(4), s.Overflow(s.ScrollX)).Children(func() {
-			if wide {
-				a.modeButtons()
-				a.paneButtons(false)
-			}
 		})
 	})
 }
@@ -991,23 +1050,6 @@ func sessionTitle(info protocol.SessionInfo) string {
 		return fmt.Sprintf("%s @ %s", info.Agent, info.ID)
 	}
 	return "session"
-}
-
-func (a *App) statusBadge(st protocol.SessionStatus) string {
-	switch st {
-	case protocol.StatusRunning:
-		return "●"
-	case protocol.StatusNeedsYou:
-		return "!"
-	case protocol.StatusDone:
-		return "✓"
-	case protocol.StatusError:
-		return "✗"
-	case protocol.StatusStopped:
-		return "◌"
-	default:
-		return "○"
-	}
 }
 
 func (a *App) agentBadge(k protocol.AgentKind) string {

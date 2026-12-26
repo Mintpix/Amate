@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"io"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -651,7 +652,7 @@ func (a *App) renderPureTerminal(ts *TerminalViewState) {
 		ui.Show(func() bool { return !ts.Alive.Get() }, func() {
 			ui.Text("Terminal closed").Style(smallMuted)
 		})
-		ui.ScrollView().Style(s.Grow(1), s.Padding(6)).Children(func() {
+		ui.ScrollView().Style(s.Grow(1), s.Padding(6), s.Background(deepTerminalBg)).Children(func() {
 			ui.Text(func() string {
 				ts.Rev.Get()
 				screen := ts.Emu.ScreenText()
@@ -659,12 +660,15 @@ func (a *App) renderPureTerminal(ts *TerminalViewState) {
 					return "Starting terminal…"
 				}
 				return screen
-			}).Selectable().Style(s.Font("monospace"), s.FontSize(12))
+			}).Selectable().Style(s.Font("monospace"), s.FontSize(12), s.TextColor(terminalFg))
 		})
-		ui.Row().Style(s.Gap(4), s.Overflow(s.ScrollX)).Children(func() {
+		ui.Row().Style(s.Gap(4), s.Overflow(s.ScrollX), s.Padding(0, 4)).Children(func() {
 			for _, key := range []string{"Esc", "Tab", "Ctrl-C", "↑", "↓", "←", "→", "Enter", "Clear"} {
 				k := key
-				ui.Button(k).OnClick(func() { a.sendTerminalKey(ts, k) })
+				ui.Button(k).Style(s.Of(s.Padding(2, 6), s.Radius(4), s.FontSize(11),
+					s.TextColor(s.Palette.TextMuted),
+					s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)))).
+					OnClick(func() { a.sendTerminalKey(ts, k) })
 			}
 		})
 		ui.Row().Style(s.Gap(6)).Children(func() {
@@ -694,26 +698,63 @@ func (a *App) terminalBody() {
 	}
 	ws := a.terminalWorkspace(id)
 	ui.Column().Style(fillStyle).Children(func() {
-		ui.Row().Style(s.Gap(4), s.Overflow(s.ScrollX), s.Padding(6)).Children(func() {
+		// pane_header_bar: 28 DIP tab strip on the chrome surface.
+		ui.Row().Style(paneHeaderStyle, s.Gap(4), s.Overflow(s.ScrollX)).Children(func() {
 			ui.For(ws.Tabs, func(ts *TerminalViewState) string { return ts.Key }, func(ts *TerminalViewState) {
 				active := ui.NewMemo(func() bool { return ws.Active.Get() == ts.Key })
+				// A tab: status dot + name + close ×; the active one
+				// rests on a raised chip, others are ghosts.
 				ui.Row().Style(s.Dynamic(func() s.Attr {
-					base := s.Of(s.Gap(2), s.Padding(2, 6), s.Radius(6))
+					base := s.Of(s.Gap(0), s.Align(s.Center), s.Radius(6))
 					if active.Get() {
-						return s.Of(base, s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText))
+						return s.Of(base, s.Background(raisedColor),
+							s.BorderWidth(1), s.BorderColor(borderColor))
 					}
-					return base
+					return s.Of(base, s.Hover(s.Background(hoverColor)))
 				})).Children(func() {
-					ui.Button(func() string {
+					ui.Button("").Label(func() string {
 						if ts.SessionPTY {
 							return "agy PTY"
 						}
 						return "Shell"
-					}).OnClick(func() { ws.Active.Set(ts.Key) })
-					ui.Button("×").OnClick(func() { a.closeTerminalTab(id, ts.Key) })
+					}).Style(s.Of(s.Padding(3, 2, 3, 8), s.Gap(5), s.Align(s.Center))).
+						OnClick(func() { ws.Active.Set(ts.Key) }).Children(func() {
+						ui.Icon(iconDot).Style(s.Width(7), s.Height(7), s.Dynamic(func() s.Attr {
+							if ts.Alive.Get() {
+								return s.TextColor(successColor)
+							}
+							return s.TextColor(s.Palette.TextMuted)
+						}))
+						ui.Text(func() string {
+							if ts.SessionPTY {
+								return "agy PTY"
+							}
+							return shellName(ws, ts)
+						}).Style(s.FontSize(12), s.SingleLine(true))
+					})
+					ui.Button("×").Label(func() string {
+						name := "Shell"
+						if ts.SessionPTY {
+							name = "agy PTY"
+						} else if n := shellName(ws, ts); n != "Shell" {
+							name = n
+						}
+						return "Close " + name
+					}).Style(s.Of(s.Width(18), s.Height(18),
+						s.Align(s.Center), s.Justify(s.Center), s.Radius(4), s.FontSize(11),
+						s.TextColor(s.Palette.TextMuted),
+						s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)))).
+						OnClick(func() { a.closeTerminalTab(id, ts.Key) })
 				})
 			})
-			ui.Button("+ Shell").OnClick(func() { a.addShellTerminal(id) })
+			ui.Button("").Label("+ Shell").Style(s.Of(s.Padding(3, 6), s.Gap(4), s.Radius(6),
+				s.Align(s.Center), s.FontSize(12),
+				s.TextColor(s.Palette.TextMuted),
+				s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)))).
+				OnClick(func() { a.addShellTerminal(id) }).Children(func() {
+				ui.Icon(iconPlus).Style(s.Width(12), s.Height(12))
+				ui.Text("Shell").Style(s.FontSize(12), s.SingleLine(true))
+			})
 		})
 		ui.Show(func() bool { return ws.Err.Get() != "" }, func() {
 			ui.Text(ws.Err).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
@@ -733,4 +774,23 @@ func (a *App) terminalBody() {
 			a.renderTerminalPlatform(ts)
 		})
 	})
+}
+
+// shellName numbers a shell tab among the workspace's shell tabs,
+// Condr's "Shell #N" (the first is simply "Shell").
+func shellName(ws *TerminalWorkspace, ts *TerminalViewState) string {
+	n := 0
+	for _, t := range ws.Tabs.Get() {
+		if t.SessionPTY {
+			continue
+		}
+		n++
+		if t == ts {
+			if n > 1 {
+				return "Shell #" + strconv.Itoa(n)
+			}
+			return "Shell"
+		}
+	}
+	return "Shell"
 }

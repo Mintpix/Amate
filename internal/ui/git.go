@@ -9,6 +9,7 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 )
 
 // GitView is the per-session Git inspector's reactive state.
@@ -210,13 +211,12 @@ func (a *App) gitMutation(sid string, fn func(context.Context, Backend) error, a
 func (a *App) gitInspector() {
 	tv := a.threadView(a.activeID.Peek())
 	g := tv.Git
-	ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-		ui.Text(func() string {
-			if st := g.Status.Get(); st != nil && st.Branch != "" {
-				return st.Branch
-			}
-			return "Git"
-		}).Style(s.FontWeight(s.Bold), s.Grow(1))
+	// ahead/behind next to the segmented control; reload lives in the
+	// shared viewer header, so no duplicate refresh button here.
+	ui.Show(func() bool {
+		st := g.Status.Get()
+		return st != nil && st.IsRepo && (st.Ahead > 0 || st.Behind > 0)
+	}, func() {
 		ui.Text(func() string {
 			st := g.Status.Get()
 			if st == nil {
@@ -231,7 +231,6 @@ func (a *App) gitInspector() {
 			}
 			return strings.TrimSpace(out)
 		}).Style(smallMuted)
-		ui.Button("Refresh").OnClick(func() { a.gitRefresh(a.activeID.Peek()) })
 	})
 	ui.Show(func() bool { return g.Err.Get() != "" }, func() {
 		ui.Text(g.Err).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
@@ -270,40 +269,46 @@ func (a *App) gitChanges(tv *ThreadView, st *protocol.GitStatus) {
 				return strings.TrimSpace(g.CommitMsg.Get()) == "" || len(st.Staged) == 0 || g.Busy.Get() || g.Writing.Get()
 			}).OnClick(func() { a.gitCommit(tv.Thread.Info.ID) })
 		})
+		// Condr's order: conflicts first, then tracked, then untracked.
+		// Conflicted rows stay read-only: ordinary stage/discard
+		// actions make no sense mid-merge, only Patch stays.
+		if len(st.Conflicted) > 0 {
+			a.gitSection("Conflicted", len(st.Conflicted), s.TextColor(dangerColor), nil)
+			for _, f := range st.Conflicted {
+				a.gitFileRow(tv, f, false, true)
+			}
+		}
+		// Section batch actions pass the section's own paths, never
+		// `git add -A`, so staging the Changes bucket can never mark
+		// conflicted paths resolved.
 		if len(st.Staged) > 0 {
-			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-				ui.Textf("Staged (%d)", len(st.Staged)).Style(s.FontWeight(s.Bold))
-				ui.Spacer()
-				ui.Button("Unstage All").OnClick(func() { a.gitUnstage(tv.Thread.Info.ID, nil, true) })
+			paths := entryPaths(st.Staged)
+			a.gitSection("Staged", len(st.Staged), s.TextColor(s.Palette.TextMuted), func() {
+				iconButton(iconSquareMinus, "Unstage all").Tooltip("Unstage all").
+					OnClick(func() { a.gitUnstage(tv.Thread.Info.ID, paths, false) })
 			})
 			for _, f := range st.Staged {
-				a.gitFileRow(tv, f, true)
+				a.gitFileRow(tv, f, true, false)
 			}
 		}
 		if len(st.Unstaged) > 0 {
-			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-				ui.Textf("Changes (%d)", len(st.Unstaged)).Style(s.FontWeight(s.Bold))
-				ui.Spacer()
-				ui.Button("Stage All").OnClick(func() { a.gitStage(tv.Thread.Info.ID, nil, true) })
+			paths := entryPaths(st.Unstaged)
+			a.gitSection("Changes", len(st.Unstaged), s.TextColor(s.Palette.TextMuted), func() {
+				iconButton(iconSquarePlus, "Stage all unstaged").Tooltip("Stage all").
+					OnClick(func() { a.gitStage(tv.Thread.Info.ID, paths, false) })
 			})
 			for _, f := range st.Unstaged {
-				a.gitFileRow(tv, f, false)
+				a.gitFileRow(tv, f, false, false)
 			}
 		}
 		if len(st.Untracked) > 0 {
-			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-				ui.Textf("Untracked (%d)", len(st.Untracked)).Style(s.FontWeight(s.Bold))
-				ui.Spacer()
-				ui.Button("Stage All").OnClick(func() { a.gitStage(tv.Thread.Info.ID, nil, true) })
+			paths := entryPaths(st.Untracked)
+			a.gitSection("Untracked", len(st.Untracked), s.TextColor(s.Palette.TextMuted), func() {
+				iconButton(iconSquarePlus, "Stage all untracked").Tooltip("Stage all").
+					OnClick(func() { a.gitStage(tv.Thread.Info.ID, paths, false) })
 			})
 			for _, f := range st.Untracked {
-				a.gitFileRow(tv, f, false)
-			}
-		}
-		if len(st.Conflicted) > 0 {
-			ui.Textf("Conflicted (%d)", len(st.Conflicted)).Style(s.FontWeight(s.Bold), s.TextColor(s.Palette.Danger))
-			for _, f := range st.Conflicted {
-				ui.Text(fmt.Sprintf("%s %s", f.Status, f.Path)).Style(s.FontSize(12))
+				a.gitFileRow(tv, f, false, false)
 			}
 		}
 		if len(st.Staged)+len(st.Unstaged)+len(st.Untracked)+len(st.Conflicted) == 0 {
@@ -315,54 +320,215 @@ func (a *App) gitChanges(tv *ThreadView, st *protocol.GitStatus) {
 				if p == nil {
 					return
 				}
-				ui.Text("Patch").Style(s.FontWeight(s.Bold))
-				ui.ScrollView().Style(s.Height(200)).Children(func() {
-					for _, f := range p.Files {
-						ui.Text(f.Path).Style(smallMuted)
-						ui.Text(f.Patch).Selectable().Style(s.Font("monospace"), s.FontSize(11))
-					}
-					if len(p.Files) == 0 {
-						ui.Text("No patch for this file").Style(smallMuted)
-					}
-				})
+				ui.Text("Patch").Style(s.FontWeight(s.Semibold))
+				for _, f := range p.Files {
+					file := f
+					ui.Text(file.Path).Style(smallMuted)
+					a.patchView(file.Patch, 220)
+				}
+				if len(p.Files) == 0 {
+					ui.Text("No patch for this file").Style(smallMuted)
+				}
 			})
 		})
 	})
 }
 
-func (a *App) gitFileRow(tv *ThreadView, f protocol.GitFileEntry, staged bool) {
+// entryPaths extracts the paths of a status bucket.
+func entryPaths(files []protocol.GitFileEntry) []string {
+	out := make([]string, len(files))
+	for i, f := range files {
+		out[i] = f.Path
+	}
+	return out
+}
+
+// gitSection renders a section header: xs semibold name, a rounded
+// count pill, and an optional icon batch action.
+func (a *App) gitSection(name string, count int, color s.Attr, action func()) {
+	ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+		ui.Text(name).Style(gitSectionStyle, color)
+		ui.Textf("%d", count).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted),
+			s.Padding(1, 6), s.Radius(8),
+			s.BorderWidth(1), s.BorderColor(borderColor))
+		ui.Spacer()
+		if action != nil {
+			action()
+		}
+	})
+}
+
+// gitFileRow renders a 28 DIP Condr tree_row: status glyph, path,
+// green/red +N −N counts, then inline icon actions. Conflicted rows
+// force the alert glyph and danger tone and stay read-only apart
+// from the patch preview.
+func (a *App) gitFileRow(tv *ThreadView, f protocol.GitFileEntry, staged, conflicted bool) {
 	g := tv.Git
-	ui.Column().Style(s.Padding(4), s.Radius(4), s.Gap(2), s.Background(s.Palette.Surface)).Children(func() {
-		ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
-			ui.Text(fmt.Sprintf("%s %s +%d/-%d", f.Status, f.Path, f.Added, f.Removed)).
-				Style(s.FontSize(12), s.Grow(1))
+	key := discardKey(staged, f.Path)
+	ui.Row().Style(s.Gap(4), s.Align(s.Center), s.Height(28), s.Radius(6),
+		s.Padding(0, 6),
+		s.Dynamic(func() s.Attr {
 			if g.SelectedPath.Get() == f.Path && g.SelectedStaged.Get() == staged {
-				ui.Text("selected").Style(s.FontSize(10), muted)
+				return s.Of(s.Background(selectedColor))
 			}
-			// Short visible text; the accessible label names the file so
-			// rows stay unique for users and tests without crowding the
-			// narrow pane.
-			ui.Button("Patch").Label(fmt.Sprintf("Patch %s %s", f.Path, patchSide(staged))).
-				OnClick(func() { a.gitSelect(tv.Thread.Info.ID, staged, f.Path) })
-		})
-		ui.Row().Style(s.Gap(4), s.Overflow(s.ScrollX)).Children(func() {
+			return s.Of(s.Hover(s.Background(hoverColor)))
+		})).Group().Children(func() {
+		mark, markColor := gitMark(f.Status), gitMarkColor(f.Status)
+		if conflicted {
+			mark, markColor = iconAlert, s.TextColor(dangerColor)
+		}
+		ui.Icon(mark).Style(s.Width(14), s.Height(14), markColor)
+		ui.Text(f.Path).Style(s.FontSize(12), s.Grow(1), s.MinWidth(0),
+			s.SingleLine(true), s.Ellipsis("…"))
+		if f.Added > 0 {
+			ui.Textf("+%d", f.Added).Style(s.FontSize(11), s.TextColor(successColor),
+				s.SingleLine(true))
+		}
+		if f.Removed > 0 {
+			ui.Textf("−%d", f.Removed).Style(s.FontSize(11), s.TextColor(dangerColor),
+				s.SingleLine(true))
+		}
+		iconButton(iconDiff, fmt.Sprintf("Patch %s %s", f.Path, patchSide(staged))).
+			Tooltip("Patch").OnClick(func() { a.gitSelect(tv.Thread.Info.ID, staged, f.Path) })
+		if conflicted {
+			return
+		}
+		// Trailing write actions follow Condr's GroupHover: hidden
+		// until the row is hovered or focused where hover exists,
+		// always visible on touch, and pinned while the row is
+		// selected or its discard is confirming.
+		ui.Row().Style(s.Gap(2), s.Align(s.Center),
+			s.Dynamic(func() s.Attr {
+				if !ui.Current().Preferences().AnyHover() {
+					return s.Of(s.Opacity(1))
+				}
+				if g.ConfirmDiscard.Get() == key ||
+					(g.SelectedPath.Get() == f.Path && g.SelectedStaged.Get() == staged) {
+					return s.Of(s.Opacity(1))
+				}
+				return s.Of(s.Opacity(0), s.GroupHover(s.Opacity(1)),
+					s.GroupFocusWithin(s.Opacity(1)))
+			})).Children(func() {
 			if staged {
-				ui.Button("− Unstage").OnClick(func() {
-					a.gitUnstage(tv.Thread.Info.ID, []string{f.Path}, false)
-				})
-			} else {
-				ui.Button("+ Stage").OnClick(func() {
-					a.gitStage(tv.Thread.Info.ID, []string{f.Path}, false)
-				})
-				key := discardKey(staged, f.Path)
-				ui.Show(func() bool { return g.ConfirmDiscard.Get() == key }, func() {
-					ui.Button("Confirm Discard").OnClick(func() { a.gitDiscard(tv.Thread.Info.ID, f.Path) })
-					ui.Button("Cancel").OnClick(func() { g.ConfirmDiscard.Set("") })
-				}, func() {
-					ui.Button("Discard").OnClick(func() { g.ConfirmDiscard.Set(key) })
+				iconButton(iconSquareMinus, fmt.Sprintf("Unstage %s", f.Path)).Tooltip("Unstage").
+					OnClick(func() { a.gitUnstage(tv.Thread.Info.ID, []string{f.Path}, false) })
+				return
+			}
+			iconButton(iconSquarePlus, fmt.Sprintf("Stage %s", f.Path)).Tooltip("Stage").
+				OnClick(func() { a.gitStage(tv.Thread.Info.ID, []string{f.Path}, false) })
+			ui.Show(func() bool { return g.ConfirmDiscard.Get() == key }, func() {
+				ui.Button("Yes").Label(fmt.Sprintf("Confirm discard %s", f.Path)).
+					Style(s.FontSize(11)).OnClick(func() { a.gitDiscard(tv.Thread.Info.ID, f.Path) })
+				ui.Button("No").Label(fmt.Sprintf("Cancel discard %s", f.Path)).
+					Style(s.FontSize(11)).OnClick(func() { g.ConfirmDiscard.Set("") })
+			}, func() {
+				iconButton(iconClose, fmt.Sprintf("Discard %s", f.Path)).Tooltip("Discard").
+					OnClick(func() { g.ConfirmDiscard.Set(key) })
+			})
+		})
+	})
+}
+
+// gitSectionStyle is the shared look of the Staged/Changes/Untracked
+// and Conflicted headings: xs semibold at 70% opacity.
+var gitSectionStyle = s.Of(s.FontSize(11), s.FontWeight(s.Semibold),
+	s.TextColor(s.Palette.TextMuted), s.Opacity(0.7))
+
+// gitMark picks Condr's status glyph: added/untracked SquarePlus,
+// modified SquareDot, deleted SquareMinus, conflicted TriangleAlert.
+func gitMark(status string) *ui.SVG {
+	switch status {
+	case "A", "??", "added", "untracked":
+		return iconSquarePlus
+	case "D", "deleted":
+		return iconSquareMinus
+	case "U", "C", "conflicted":
+		return iconAlert
+	default:
+		return iconSquareDot
+	}
+}
+
+// gitMarkColor matches the glyph's tone: success for added, warning
+// for modified, danger for deleted and conflicted.
+func gitMarkColor(status string) s.Attr {
+	switch status {
+	case "A", "??", "added", "untracked":
+		return s.TextColor(successColor)
+	case "D", "U", "C", "deleted", "conflicted":
+		return s.TextColor(dangerColor)
+	default:
+		return s.TextColor(warningColor)
+	}
+}
+
+// gitCounts renders "+N −N", omitting a zero side as Condr does.
+func gitCounts(f protocol.GitFileEntry) string {
+	return diffCounts(f.Added, f.Removed)
+}
+
+// diffCounts renders "+N −N", omitting a zero side as Condr does.
+func diffCounts(added, removed int) string {
+	out := ""
+	if added > 0 {
+		out += fmt.Sprintf("+%d", added)
+	}
+	if removed > 0 {
+		if out != "" {
+			out += " "
+		}
+		out += fmt.Sprintf("−%d", removed)
+	}
+	return out
+}
+
+// patchView renders a unified diff: editor.DiffView per parsed file
+// when the patch contains hunks, else a readable mono fallback.
+func (a *App) patchView(patch string, h float32) {
+	files, err := editor.ParsePatch(patch)
+	// Only a patch that actually contains unified-diff hunks may
+	// mount DiffView; binary notices and header-only text fall back.
+	if err == nil && strings.Contains(patch, "@@ ") {
+		ok := len(files) > 0
+		for _, f := range files {
+			if len(f.Hunks) == 0 {
+				ok = false
+			}
+		}
+		if ok {
+			for i, f := range files {
+				if len(files) > 1 {
+					name := f.NewName
+					if name == "" {
+						name = f.OldName
+					}
+					ui.Text(name).Style(smallMuted)
+				}
+				d := &editor.DiffState{Layout: editor.DiffUnified}
+				d.SetPatch(files[i])
+				ui.Box().Style(s.Height(h), s.Width(s.Fill)).Children(func() {
+					editor.DiffView(d)
 				})
 			}
-		})
+			return
+		}
+	}
+	// Fallback: the raw patch on the dark output surface, lines
+	// tinted by +/- as a plain readable diff.
+	ui.ScrollView().Style(s.Height(h)).Children(func() {
+		for _, line := range strings.Split(strings.TrimRight(patch, "\n"), "\n") {
+			l := line
+			color := terminalFg
+			if strings.HasPrefix(l, "+") && !strings.HasPrefix(l, "+++") {
+				color = s.Hex("#56d364")
+			} else if strings.HasPrefix(l, "-") && !strings.HasPrefix(l, "---") {
+				color = s.Hex("#ffa198")
+			} else if strings.HasPrefix(l, "@@") {
+				color = s.Hex("#79c0ff")
+			}
+			ui.Text(l).Selectable().Style(s.Font("monospace"), s.FontSize(11),
+				s.TextColor(color), s.Background(deepTerminalBg), s.Width(s.Fill))
+		}
 	})
 }
 
