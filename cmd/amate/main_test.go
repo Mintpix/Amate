@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -179,7 +180,11 @@ func TestHookDaemonUnreachable(t *testing.T) {
 // invokes it — proving the actual process exit code is 0 even when
 // the forwarder fails closed, because agy treats non-zero as ALLOW.
 func TestHookSubprocessExitCode(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "amate")
+	name := "amate"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	bin := filepath.Join(t.TempDir(), name)
 	build := exec.Command("go", "build", "-o", bin, ".")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build amate: %v\n%s", err, out)
