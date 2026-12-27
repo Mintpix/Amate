@@ -57,7 +57,12 @@
      丢弃通过 `git checkout --` 从索引恢复已跟踪路径，只通过
      `os.Root.Remove` 删除精确的未跟踪、非忽略常规文件/符号链接。
    - 工作区文件访问由 `os.Root` 限制；`.git` 和 `.amate-worktrees`
-     在词法层和符号链接别名层都被拒绝；非常规文件被拒绝且不会阻塞。
+     在词法层和符号链接别名层都被拒绝（Windows 还包括大小写不敏感、
+     尾随点/空格规范化别名与盘符根目录/前导反斜杠逃逸）；非常规文件
+     被拒绝且不会阻塞。
+   - Windows GUI 拉起的 `pi`/agent 与 Git 子进程设置
+     `CREATE_NO_WINDOW`；独立 shell 终端与 agy 共用纯 Go ConPTY
+     传输（交互输入、Ctrl+C、resize、bounded 关闭）。
    - `agy` 通过会话 PTY 路由挂接其现有实时 PTY；`pi` 使用由
      `session_id` 关联的独立 shell 终端。客户端按会话呈现聊天/终端，
      在桌面/平板和手机抽屉上提供完整 Git 与工作区文件检查器。
@@ -66,6 +71,11 @@
      逐帧 `*ui.Context` API。`main.go` 通过
      `mygo.App.WhenReady`/`NewWindow` 创建窗口，并在桌面终端桥可加载
      libghostty-vt 之前标记其为实时窗口。
+   - Android 构建通过 `internal/androidnet` 原生模块在合并
+     manifest/res 中放行局域网明文 HTTP（`usesCleartextTraffic=true`
+     与允许明文的 `networkSecurityConfig`），`mygo.json` 关闭
+     仅限回环的 `android.cleartextLocalhost`；该模块只由 Android
+     入口引入，不进入桌面/iOS 构建。
    - 桌面终端仅在真实窗口中使用 MyGo `plugins/terminal`
      （libghostty-vt）桥；无头测试、库不可用、Android 和 iOS 使用纯 Go
      `internal/termemu` 渲染器。交叉构建保持无 CGO。

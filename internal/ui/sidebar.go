@@ -183,7 +183,7 @@ func (a *App) sidebarContent() {
 	ui.Column().Style(s.Width(s.Fill), s.Gap(a.densitySize(4, 3))).Children(func() {
 		a.sidebarHostArea()
 		ui.Show(func() bool { return a.sessionsErr.Get() != "" }, func() {
-			ui.Text("Session refresh failed").Style(smallMuted)
+			ui.Text(func() string { return "Session refresh failed: " + a.sessionsErr.Get() }).Style(smallMuted)
 		})
 
 		// Workspaces: persisted host folders added through the directory

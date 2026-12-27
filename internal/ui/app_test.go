@@ -29,11 +29,14 @@ type mockBackend struct {
 	snapGate   chan struct{}
 	snapCalled chan struct{}
 
-	prompts   []string
-	aborts    []string
-	keys      []string
-	resolved  []resolvedDec
-	healthErr error
+	prompts    []string
+	aborts     []string
+	keys       []string
+	resolved   []resolvedDec
+	healthErr  error
+	promptErr  error
+	deleteErr  error
+	promptGate chan struct{}
 
 	eventsAfter        []int64
 	streamAfter        []int64
@@ -60,6 +63,11 @@ type mockBackend struct {
 	termInputs     map[string][]protocol.TerminalInputRequest
 	ptyInputs      map[string][]protocol.TerminalInputRequest
 	termResizes    map[string][][2]int
+	termInputErr   error
+	termResizeErr  error
+	deleteTermErr  error
+	deletedTerms   []string
+	inputGate      chan struct{}
 	streamPTYCalls atomic.Int32
 	gitRequests    []protocol.GitPathsRequest
 	gitOps         []gitOp
@@ -77,6 +85,7 @@ type mockBackend struct {
 	createErr      error
 	createGate     chan struct{}
 	createEntered  chan struct{}
+	listErr        error
 	deleted        []string
 }
 
@@ -136,6 +145,9 @@ func (m *mockBackend) Health(ctx context.Context) (map[string]any, error) {
 func (m *mockBackend) ListSessions(ctx context.Context) ([]protocol.SessionInfo, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.listErr != nil {
+		return nil, m.listErr
+	}
 	return append([]protocol.SessionInfo(nil), m.sessions...), nil
 }
 func (m *mockBackend) CreateSession(ctx context.Context, req protocol.CreateSessionRequest) (protocol.SessionInfo, error) {
@@ -168,6 +180,9 @@ func (m *mockBackend) DeleteSession(ctx context.Context, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.deleted = append(m.deleted, id)
+	if m.deleteErr != nil {
+		return m.deleteErr
+	}
 	out := m.sessions[:0]
 	for _, si := range m.sessions {
 		if si.ID != id {
@@ -254,9 +269,19 @@ func (m *mockBackend) StreamEvents(ctx context.Context, id string, afterSeq int6
 }
 func (m *mockBackend) SendPrompt(ctx context.Context, id, message string, steer bool) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	m.prompts = append(m.prompts, id+":"+message)
-	return nil
+	gate := m.promptGate
+	m.mu.Unlock()
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.promptErr
 }
 func (m *mockBackend) Abort(ctx context.Context, id string) error {
 	m.mu.Lock()
@@ -409,7 +434,12 @@ func (m *mockBackend) CreateTerminal(ctx context.Context, req protocol.CreateTer
 	m.mu.Unlock()
 	return protocol.TerminalInfo{ID: id, SessionID: req.SessionID, Alive: true, Cols: 120, Rows: 40}, nil
 }
-func (m *mockBackend) DeleteTerminal(ctx context.Context, id string) error { return nil }
+func (m *mockBackend) DeleteTerminal(ctx context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.deletedTerms = append(m.deletedTerms, id)
+	return m.deleteTermErr
+}
 func (m *mockBackend) StreamTerminal(ctx context.Context, id string, afterSeq int64, onChunk func(protocol.TerminalChunk)) (int64, error) {
 	m.mu.Lock()
 	chunks := append([]protocol.TerminalChunk(nil), m.termChunks[id]...)
@@ -426,18 +456,32 @@ func (m *mockBackend) StreamTerminal(ctx context.Context, id string, afterSeq in
 func (m *mockBackend) TerminalInput(ctx context.Context, id string, req protocol.TerminalInputRequest) error {
 	m.mu.Lock()
 	m.termInputs[id] = append(m.termInputs[id], req)
+	gate := m.inputGate
+	err := m.termInputErr
 	m.mu.Unlock()
-	return nil
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return err
 }
 func (m *mockBackend) TerminalResize(ctx context.Context, id string, cols, rows int) error {
 	m.mu.Lock()
 	m.termResizes[id] = append(m.termResizes[id], [2]int{cols, rows})
 	gate := m.resizeGate
+	err := m.termResizeErr
 	m.mu.Unlock()
 	if gate != nil {
-		<-gate
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
-	return nil
+	return err
 }
 func (m *mockBackend) StreamSessionPTY(ctx context.Context, sessionID string, afterSeq int64, onChunk func(protocol.TerminalChunk)) (int64, error) {
 	m.streamPTYCalls.Add(1)
@@ -456,14 +500,24 @@ func (m *mockBackend) StreamSessionPTY(ctx context.Context, sessionID string, af
 func (m *mockBackend) SessionPTYInput(ctx context.Context, sessionID string, req protocol.TerminalInputRequest) error {
 	m.mu.Lock()
 	m.ptyInputs[sessionID] = append(m.ptyInputs[sessionID], req)
+	gate := m.inputGate
+	err := m.termInputErr
 	m.mu.Unlock()
-	return nil
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return err
 }
 func (m *mockBackend) SessionPTYResize(ctx context.Context, sessionID string, cols, rows int) error {
 	m.mu.Lock()
 	m.termResizes[sessionID] = append(m.termResizes[sessionID], [2]int{cols, rows})
+	err := m.termResizeErr
 	m.mu.Unlock()
-	return nil
+	return err
 }
 
 func (m *mockBackend) ptyInputsSnapshot(id string) []protocol.TerminalInputRequest {

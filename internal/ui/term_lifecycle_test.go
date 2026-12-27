@@ -2,6 +2,7 @@ package ui
 
 import (
 	"encoding/base64"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -43,17 +44,20 @@ func TestTerminalInputAndResizeAfterCloseAreIgnored(t *testing.T) {
 	}
 }
 
-func TestTerminalAsyncInputKeepsOrder(t *testing.T) {
+func newAsyncTerminalHarness(t *testing.T) (*App, *mockBackend, *ui.Tester, *TerminalViewState) {
+	t.Helper()
 	a := NewApp()
 	m := newMock()
 	a.SetBackend(m)
 	a.connGen = 1
 	a.SetAsync(true)
 	a.newWorkCtx()
+	tt := newTester(t, a.View, 640, 480)
+	tt.Frame()
 	t.Cleanup(a.Close)
 	ts := &TerminalViewState{
-		Key:        "terminal:t-order",
-		TerminalID: "t-order",
+		Key:        "terminal:t-async",
+		TerminalID: "t-async",
 		SessionID:  "s-1",
 		Emu:        termemu.New(20, 4),
 		InputLine:  ui.NewSignal(""),
@@ -63,21 +67,25 @@ func TestTerminalAsyncInputKeepsOrder(t *testing.T) {
 		Cols:       20,
 		Rows:       4,
 	}
+	t.Cleanup(func() {
+		a.cancelTerminal(ts)
+		ts.workerWG.Wait()
+	})
+	return a, m, tt, ts
+}
+
+func TestTerminalAsyncInputKeepsOrder(t *testing.T) {
+	a, m, tt, ts := newAsyncTerminalHarness(t)
 	for _, s := range []string{"a", "b", "c"} {
 		a.sendTerminalInput(ts, []byte(s))
 	}
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
+	waitUI(t, tt, func() bool {
 		m.mu.Lock()
-		n := len(m.termInputs["t-order"])
-		m.mu.Unlock()
-		if n == 3 {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+		defer m.mu.Unlock()
+		return len(m.termInputs["t-async"]) == 3
+	})
 	m.mu.Lock()
-	reqs := append([]protocol.TerminalInputRequest(nil), m.termInputs["t-order"]...)
+	reqs := append([]protocol.TerminalInputRequest(nil), m.termInputs["t-async"]...)
 	m.mu.Unlock()
 	if len(reqs) != 3 {
 		t.Fatalf("inputs = %d, want 3", len(reqs))
@@ -96,16 +104,47 @@ func TestTerminalAsyncInputKeepsOrder(t *testing.T) {
 }
 
 func TestTerminalAsyncResizeCoalescesToLatest(t *testing.T) {
+	a, m, tt, ts := newAsyncTerminalHarness(t)
+	gate := make(chan struct{})
+	m.mu.Lock()
+	m.resizeGate = gate
+	m.mu.Unlock()
+	a.resizeTerminal(ts, 80, 20)
+	waitUI(t, tt, func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return len(m.termResizes["t-async"]) >= 1
+	})
+	a.resizeTerminal(ts, 90, 20)
+	a.resizeTerminal(ts, 100, 20)
+	close(gate)
+	waitUI(t, tt, func() bool {
+		m.mu.Lock()
+		got := append([][2]int(nil), m.termResizes["t-async"]...)
+		m.mu.Unlock()
+		if len(got) < 2 {
+			return false
+		}
+		if got[len(got)-1] != [2]int{100, 20} {
+			t.Fatalf("resizes = %v, want latest 100", got)
+		}
+		for _, sz := range got {
+			if sz == [2]int{90, 20} {
+				t.Fatalf("obsolete resize delivered: %v", got)
+			}
+		}
+		return true
+	})
+}
+
+func TestTerminalErrorsScopedAndClearedOnRecovery(t *testing.T) {
 	a := NewApp()
 	m := newMock()
 	a.SetBackend(m)
 	a.connGen = 1
-	a.SetAsync(true)
-	a.newWorkCtx()
-	t.Cleanup(a.Close)
 	ts := &TerminalViewState{
-		Key:        "terminal:t-resize",
-		TerminalID: "t-resize",
+		Key:        "terminal:t-err",
+		TerminalID: "t-err",
 		SessionID:  "s-1",
 		Emu:        termemu.New(20, 4),
 		InputLine:  ui.NewSignal(""),
@@ -115,43 +154,115 @@ func TestTerminalAsyncResizeCoalescesToLatest(t *testing.T) {
 		Cols:       20,
 		Rows:       4,
 	}
+	// Input failure persists in the input scope and unrelated output
+	// must not erase it.
+	m.mu.Lock()
+	m.termInputErr = errors.New("input failed")
+	m.mu.Unlock()
+	a.sendTerminalInput(ts, []byte("x"))
+	if ts.Err.Peek() != "input failed" || terminalError(ts, "input") != "input failed" {
+		t.Fatalf("input failure = %q/%q", ts.Err.Peek(), terminalError(ts, "input"))
+	}
+	ts.streamSeq = 1
+	ts.streamGen.Store(int64(a.connGen))
+	ts.streamSeqA.Store(1)
+	a.applyTerminalChunk(a.connGen, ts, 1, protocol.TerminalChunk{
+		Seq: 1, Data: base64.StdEncoding.EncodeToString([]byte("output")),
+	})
+	if ts.Err.Peek() != "input failed" {
+		t.Fatalf("unrelated output cleared input error: %q", ts.Err.Peek())
+	}
+	// An overlapping resize failure must not replace the unresolved
+	// input error, and resize recovery must leave the input error open.
+	m.mu.Lock()
+	m.termResizeErr = errors.New("resize failed")
+	m.mu.Unlock()
+	a.resizeTerminal(ts, 100, 30)
+	if terminalError(ts, "resize") != "resize failed" || terminalError(ts, "input") != "input failed" {
+		t.Fatalf("overlap errors: input=%q resize=%q", terminalError(ts, "input"), terminalError(ts, "resize"))
+	}
+	m.mu.Lock()
+	m.termResizeErr = nil
+	m.mu.Unlock()
+	a.resizeTerminal(ts, 110, 30)
+	if terminalError(ts, "resize") != "" || ts.Err.Peek() != "input failed" {
+		t.Fatalf("resize recovery lost input error: err=%q resize=%q", ts.Err.Peek(), terminalError(ts, "resize"))
+	}
+	// Input recovery clears only the input error.
+	m.mu.Lock()
+	m.termInputErr = nil
+	m.mu.Unlock()
+	a.sendTerminalInput(ts, []byte("ok"))
+	if ts.Err.Peek() != "" || terminalError(ts, "input") != "" {
+		t.Fatalf("input recovery = %q/%q", ts.Err.Peek(), terminalError(ts, "input"))
+	}
+	// Resize failure survives an input success and clears only when a
+	// resize succeeds.
+	m.mu.Lock()
+	m.termResizeErr = errors.New("resize failed")
+	m.mu.Unlock()
+	a.resizeTerminal(ts, 120, 30)
+	m.mu.Lock()
+	m.termResizeErr = nil
+	m.mu.Unlock()
+	a.sendTerminalInput(ts, []byte("still"))
+	if ts.Err.Peek() != "resize failed" {
+		t.Fatalf("input success cleared resize error: %q", ts.Err.Peek())
+	}
+	a.resizeTerminal(ts, 130, 30)
+	if ts.Err.Peek() != "" {
+		t.Fatalf("resize recovery kept error: %q", ts.Err.Peek())
+	}
+}
+
+func TestTerminalAsyncErrorsSurviveUnrelatedSuccess(t *testing.T) {
+	a, m, tt, ts := newAsyncTerminalHarness(t)
+	m.mu.Lock()
+	m.termInputErr = errors.New("input failed")
+	m.mu.Unlock()
+	a.sendTerminalInput(ts, []byte("x"))
+	waitUI(t, tt, func() bool { return terminalError(ts, "input") == "input failed" })
+	// Fail a resize while input is outstanding, then recover the resize;
+	// the state transition from failed -> recovered is the barrier.
+	m.mu.Lock()
+	m.termResizeErr = errors.New("resize failed")
+	m.mu.Unlock()
+	a.resizeTerminal(ts, 100, 30)
+	waitUI(t, tt, func() bool { return terminalError(ts, "resize") == "resize failed" })
+	m.mu.Lock()
+	m.termResizeErr = nil
+	m.mu.Unlock()
+	a.resizeTerminal(ts, 110, 30)
+	waitUI(t, tt, func() bool { return terminalError(ts, "resize") == "" })
+	if terminalError(ts, "input") != "input failed" || ts.Err.Peek() != "input failed" {
+		t.Fatalf("resize recovery lost input error: err=%q input=%q", ts.Err.Peek(), terminalError(ts, "input"))
+	}
+	m.mu.Lock()
+	m.termInputErr = nil
+	m.mu.Unlock()
+	a.sendTerminalInput(ts, []byte("ok"))
+	waitUI(t, tt, func() bool { return ts.Err.Peek() == "" && terminalError(ts, "input") == "" })
+}
+
+func TestTerminalAsyncCloseDiscardsPendingCallbacks(t *testing.T) {
+	a, m, tt, ts := newAsyncTerminalHarness(t)
 	gate := make(chan struct{})
 	m.mu.Lock()
-	m.resizeGate = gate
+	m.inputGate = gate
 	m.mu.Unlock()
-	a.resizeTerminal(ts, 80, 20)
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
+	a.sendTerminalInput(ts, []byte("pending"))
+	waitUI(t, tt, func() bool {
 		m.mu.Lock()
-		n := len(m.termResizes["t-resize"])
-		m.mu.Unlock()
-		if n >= 1 {
-			break
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
-	a.resizeTerminal(ts, 90, 20)
-	a.resizeTerminal(ts, 100, 20)
+		defer m.mu.Unlock()
+		return len(m.termInputs["t-async"]) == 1
+	})
+	a.cancelTerminal(ts)
 	close(gate)
-	deadline = time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		m.mu.Lock()
-		got := append([][2]int(nil), m.termResizes["t-resize"]...)
-		m.mu.Unlock()
-		if len(got) >= 2 {
-			if got[len(got)-1] != [2]int{100, 20} {
-				t.Fatalf("resizes = %v, want latest 100", got)
-			}
-			for _, sz := range got {
-				if sz == [2]int{90, 20} {
-					t.Fatalf("obsolete resize delivered: %v", got)
-				}
-			}
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
+	ts.workerWG.Wait()
+	tt.Frame()
+	if ts.Err.Peek() != "" {
+		t.Fatalf("pending callback mutated closed terminal error: %q", ts.Err.Peek())
 	}
-	t.Fatal("resizes did not complete")
 }
 
 func TestCloseTerminalTabRejectsLateOutputInputAndResize(t *testing.T) {

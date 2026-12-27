@@ -7,6 +7,8 @@ func TestHostPathLexicalWindowsAndUnix(t *testing.T) {
 		{`C:\Users\me\proj `, "proj "},
 		{`C:\Users\me\proj\`, "proj"},
 		{`C:\`, `C:\`},
+		{`C:\目录\文件 名 `, "文件 名 "},
+		{`C:\目录\文件 名\`, "文件 名"},
 		{`\\server\share\dir`, "dir"},
 		{"/home/space ", "space "},
 		{"/", "/"},
@@ -22,6 +24,12 @@ func TestHostPathLexicalWindowsAndUnix(t *testing.T) {
 	}
 	if workspacePathEqual(`C:\Repo `, `C:\Repo`) {
 		t.Fatal("Windows comparison must preserve trailing spaces")
+	}
+	if !workspacePathEqual(`C:\目录\文件 名\`, `c:/目录/文件 名`) {
+		t.Fatal("Windows comparison must handle Unicode and spaces")
+	}
+	if workspacePathEqual(`C:\目录\文件 名 `, `C:\目录\文件 名`) {
+		t.Fatal("Windows Unicode comparison must preserve trailing spaces")
 	}
 	if workspacePathEqual("/Repo", "/repo") {
 		t.Fatal("Unix paths are case-sensitive")
@@ -45,6 +53,24 @@ func TestHostPathBreadcrumbsPreserveSegments(t *testing.T) {
 		if names[i] != wantNames[i] || paths[i] != wantPaths[i] {
 			t.Fatalf("windows crumb %d = %q/%q, want %q/%q", i, names[i], paths[i], wantNames[i], wantPaths[i])
 		}
+	}
+	names, paths = hostPathBreadcrumbs(`C:\`)
+	if len(names) != 1 || names[0] != "Root" || len(paths) != 1 || paths[0] != `C:\` {
+		t.Fatalf("windows drive root crumbs = %v / %v", names, paths)
+	}
+	names, paths = hostPathBreadcrumbs(`C:\文档\子 目录`)
+	wantNames = []string{"Root", "文档", "子 目录"}
+	wantPaths = []string{`C:\`, `C:\文档`, `C:\文档\子 目录`}
+	if len(names) != len(wantNames) || len(paths) != len(wantPaths) {
+		t.Fatalf("windows unicode crumbs = %v / %v", names, paths)
+	}
+	for i := range wantNames {
+		if names[i] != wantNames[i] || paths[i] != wantPaths[i] {
+			t.Fatalf("windows unicode crumb %d = %q/%q, want %q/%q", i, names[i], paths[i], wantNames[i], wantPaths[i])
+		}
+	}
+	if hostPathSeparator(`C:\文档`) != `\` || hostPathSeparator("/home") != "/" {
+		t.Fatal("hostPathSeparator mismatch")
 	}
 	names, paths = hostPathBreadcrumbs("/home/a b/")
 	wantNames = []string{"Root", "home", "a b"}

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -66,6 +67,21 @@ func isProtectedComponent(name string) bool {
 	return name == ".git" || name == WorktreesDir
 }
 
+// unsafePathComponent rejects protected directories (including Windows
+// case/trailing-dot/space aliases) and Windows device names.
+func unsafePathComponent(name string) bool {
+	return hostComponentProtected(name) || (runtime.GOOS == "windows" && isWindowsDeviceName(name))
+}
+
+// isAbsoluteWorkspaceRel reports whether rel is an absolute, rooted or
+// volume-qualified path rather than a workspace-relative one.
+func isAbsoluteWorkspaceRel(rel string) bool {
+	if filepath.IsAbs(rel) || strings.HasPrefix(rel, "/") || filepath.VolumeName(rel) != "" {
+		return true
+	}
+	return runtime.GOOS == "windows" && strings.HasPrefix(rel, `\`)
+}
+
 // resolvedHasProtected reports whether any component of rel (relative
 // to the symlink-resolved workspace root) is protected.
 func resolvedHasProtected(rel string) bool {
@@ -73,7 +89,7 @@ func resolvedHasProtected(rel string) bool {
 		return false
 	}
 	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
-		if isProtectedComponent(part) {
+		if unsafePathComponent(part) {
 			return true
 		}
 	}
@@ -89,7 +105,7 @@ func lexicalHasProtected(rel string) bool {
 		return false
 	}
 	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
-		if isProtectedComponent(part) {
+		if unsafePathComponent(part) {
 			return true
 		}
 	}
@@ -145,7 +161,7 @@ func openRegularInRoot(root *os.Root, rel string) (*os.File, os.FileInfo, error)
 // opening their targets and reads are non-blocking and confined to
 // root via os.Root with O_NOFOLLOW.
 func countWorkspaceLines(rootDir, rel string) (int, bool) {
-	if rel == "" || filepath.IsAbs(rel) || filepath.VolumeName(rel) != "" ||
+	if rel == "" || isAbsoluteWorkspaceRel(rel) ||
 		strings.ContainsRune(rel, 0) || lexicalHasProtected(rel) {
 		return 0, false
 	}
@@ -190,7 +206,7 @@ func resolveSafePath(root, rel string) (target, relPath, realRel string, err err
 	if strings.ContainsRune(rel, 0) {
 		return "", "", "", fmt.Errorf("NUL byte in path %q", rel)
 	}
-	if filepath.IsAbs(rel) || strings.HasPrefix(rel, "/") || filepath.VolumeName(rel) != "" {
+	if isAbsoluteWorkspaceRel(rel) {
 		return "", "", "", fmt.Errorf("absolute path %q not allowed", rel)
 	}
 	if lexicalHasProtected(rel) {
@@ -308,7 +324,7 @@ func ListFiles(root, rel string) (protocol.FileTreeResponse, error) {
 	entries := make([]protocol.FileEntry, 0, len(ents))
 	for _, de := range ents {
 		name := de.Name()
-		if isProtectedComponent(name) {
+		if unsafePathComponent(name) {
 			continue
 		}
 		childUserPath := path.Join(res.Path, name)

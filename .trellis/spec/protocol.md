@@ -179,6 +179,12 @@ Store 串行化 seq 分配 + 文件追加，因此 `events.jsonl` 顺序始终�
   Windows PATH 项、shim 目标、Node 入口及覆盖路径均先按本地盘符
   绝对路径校验，拒绝相对路径、UNC（`\\` 与 `//` 两种形式）、
   `\\?\`/`\\.\`/`\??\` 设备命名空间及盘符外冒号，再执行 Stat。
+  GUI 拉起的 `pi`/agent 与 Git 子进程在 Windows 设置
+  `CREATE_NO_WINDOW`，不弹出控制台窗口；已解析的 cmd.exe shim
+  继续使用显式 `SysProcAttr.CmdLine`，agy 的 ConPTY 子进程保留其
+  pseudoconsole 启动属性。工作区文件与 Git 相对路径校验在 Windows
+  拒绝大小写不敏感、尾随点/空格规范化后的 `.git`/`.amate-worktrees`
+  别名以及前导反斜杠/盘符根目录逃逸。
 
 ### 终端路由（M4）
 
@@ -463,8 +469,11 @@ EOF，最终流回放携带 `Closed` 标记。pseudoconsole 句柄的 resize 与
 拒绝；关闭路径先终止进程，再关闭写入端并限定时间等待排空，避免
 阻塞写阻止终止。旧版 Windows 缺少 ConPTY 入口时 `Start` 明确报错
 而不是 panic，且仅在能力探测失败时由 HostInfo 提示警告。独立 shell
-终端在 Windows 仍使用普通 stdin/stdout 管道，与 agy ConPTY 路径
-互不混淆。
+终端在 Windows 复用同一 ConPTY 传输（`startWindowsConPTYProcess`/
+`winAgyProcess`），实现真实交互输入、Ctrl+C、`ResizePseudoConsole`
+resize 与 bounded 删除；退出/终止通过 `termProcess` 的
+Wait/Terminate/Kill/ProcessExited 接入，不再使用普通 stdin/stdout
+管道，也不再是无窗口尺寸的 no-op resize。
 
 ### Hook 接线（agy）
 

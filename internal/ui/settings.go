@@ -224,6 +224,7 @@ func (a *App) settingsView() {
 				body()
 			})
 		})
+		a.actionErrorStrip()
 		// A save that failed after a live connect shows here — amber,
 		// not a red wall.
 		ui.Show(func() bool { return a.persistErr.Get() != "" }, func() {

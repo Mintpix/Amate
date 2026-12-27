@@ -245,6 +245,7 @@ func (a *App) beginWith(b Backend, req connectReq) {
 	a.sheetOpen.Set(false)
 	a.drawerOpen.Set(false)
 	a.connErr.Set("")
+	a.clearActionError()
 	a.connDetail.Set("")
 	a.online.Set(false)
 	a.connectedURL.Set("")

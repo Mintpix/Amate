@@ -17,7 +17,7 @@ import (
 )
 
 // termPipe is the platform's interactive channel to a shell child:
-// a real PTY on unix, os.Pipe pairs on Windows. All methods must be
+// a real PTY on unix and a real ConPTY on Windows. All methods must be
 // safe against a racing close.
 type termPipe interface {
 	io.Reader
@@ -27,12 +27,23 @@ type termPipe interface {
 	cancelRead()
 	// cancelWrite wakes a blocked input write.
 	cancelWrite()
-	// setSize resizes the terminal; pipes with no window just record.
+	// setSize resizes the terminal window.
 	setSize(cols, rows int) error
 }
 
-// newTermPipe spawns cmd interactively at cols×rows. unix returns a
-// PTY master; Windows wires stdin/stdout pipes.
+// termProcess is implemented by transports that own a non-exec.Cmd
+// process (Windows ConPTY) and can reap/terminate it directly.
+type termProcess interface {
+	Wait() error
+	Terminate()
+	Kill()
+	// ProcessExited closes the pseudoconsole after child exit so
+	// buffered output flushes and the drain reaches EOF.
+	ProcessExited()
+}
+
+// newTermPipe spawns cmd interactively at cols×rows on the platform
+// PTY/ConPTY transport.
 func newTermPipe(cmd *exec.Cmd, cols, rows int) (termPipe, error) {
 	return spawnTermPipe(cmd, cols, rows)
 }
@@ -138,7 +149,13 @@ func (t *terminal) drain(f termPipe) {
 // descendant still holds the far end after process exit so Read
 // remains blocked, cancelRead wakes drain promptly.
 func (t *terminal) wait() {
-	err := t.cmd.Wait()
+	var err error
+	if p, ok := t.pipe.(termProcess); ok {
+		err = p.Wait()
+		p.ProcessExited()
+	} else {
+		err = t.cmd.Wait()
+	}
 	t.mu.Lock()
 	t.waitErr = err
 	t.alive = false
@@ -153,6 +170,40 @@ func (t *terminal) wait() {
 		<-t.drainDone
 	}
 	t.closeDone()
+}
+
+// reapClosedHubPipe tears down a child created while such a call was
+// racing CloseAll. Output is drained concurrently so a chatty child
+// cannot block on its pipe, and teardown stays bounded.
+func reapClosedHubPipe(pipe termPipe, cmd *exec.Cmd) {
+	drained := make(chan struct{})
+	go func() {
+		defer close(drained)
+		buf := make([]byte, 32<<10)
+		for {
+			n, err := pipe.Read(buf)
+			if n == 0 || err != nil {
+				return
+			}
+		}
+	}()
+	if tp, ok := pipe.(termProcess); ok {
+		tp.Terminate()
+		_ = tp.Wait()
+		tp.ProcessExited()
+	} else if cmd != nil {
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+		_ = cmd.Wait()
+	}
+	select {
+	case <-drained:
+	case <-time.After(2 * time.Second):
+		pipe.cancelRead()
+		<-drained
+	}
+	_ = pipe.Close()
 }
 
 func (t *terminal) write(data []byte) error {
@@ -222,11 +273,19 @@ func (t *terminal) terminate(ctx context.Context) {
 	}
 	t.closed = true
 	cmd := t.cmd
+	pipe := t.pipe
+	tp, isTermProc := pipe.(termProcess)
 	t.mu.Unlock()
+	// Terminate before closing the input side: on Windows closing a
+	// synchronously blocked pipe write may wait on the blocked write.
+	if isTermProc {
+		tp.Terminate()
+	} else if cmd != nil && cmd.Process != nil {
+		_ = procTerminate(cmd.Process)
+	}
 	t.cancelWrite()
 
-	if cmd != nil && cmd.Process != nil {
-		_ = procTerminate(cmd.Process)
+	if isTermProc || (cmd != nil && cmd.Process != nil) {
 		grace := 3 * time.Second
 		if d, ok := ctx.Deadline(); ok {
 			if rem := time.Until(d); rem < grace {
@@ -241,7 +300,11 @@ func (t *terminal) terminate(ctx context.Context) {
 		case <-t.done:
 			timer.Stop()
 		case <-timer.C:
-			_ = cmd.Process.Kill()
+			if isTermProc {
+				tp.Kill()
+			} else {
+				_ = cmd.Process.Kill()
+			}
 			<-t.done
 		}
 	} else {
@@ -345,11 +408,7 @@ func (h *TerminalHub) Create(ctx context.Context, req protocol.CreateTerminalReq
 	h.mu.Lock()
 	if h.closed {
 		h.mu.Unlock()
-		_ = pipe.Close()
-		if cmd.Process != nil {
-			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
-		}
+		reapClosedHubPipe(pipe, cmd)
 		return protocol.TerminalInfo{}, errors.New("terminal hub closed")
 	}
 	h.seq++

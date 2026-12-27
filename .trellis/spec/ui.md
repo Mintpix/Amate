@@ -31,11 +31,15 @@ MyGo 客户端是单代码库原生应用（`main.go` + `internal/ui`），通�
 仅宿主代码（`internal/daemon`、`cmd/`）带 `!android && !ios`；
 `internal/daemon` 支持 Windows 编译：共享 agy 生命周期在
 `agy_adapter.go`，PTY 传输按平台拆分（Unix `creack/pty`，Windows 纯 Go
-ConPTY 且 `CGO_ENABLED=0`）。Windows 独立 shell 终端仍使用
-`os.Pipe`（无窗口 resize，标为 metadata no-op）；agy 在 Windows 通过
-ConPTY 支持启动、交互输入、resize、快照、hook 与 bounded 关闭，
-旧版系统缺少 ConPTY 入口时明确报错而不 panic。桌面入口在启动 UI 前
-分派 `hook` 参数，Local 显式传入带平台引号的 agy hook 命令。
+ConPTY 且 `CGO_ENABLED=0`）。Windows 上 agy 与独立 shell 终端共用同一
+ConPTY 传输（`startWindowsConPTYProcess`/`winAgyProcess`），通过
+`termProcess` 把 Wait/Terminate/Kill/ProcessExited 接入终端生命周期；
+独立 shell 真实支持交互输入、Ctrl+C、resize（`ResizePseudoConsole`）
+与 bounded 删除，旧版系统缺少 ConPTY 入口时明确报错而不 panic。
+`internal/androidnet` 是 Android 原生模块，仅由 `main_android.go` 引入，
+贡献 `usesCleartextTraffic=true` 与允许明文的 `networkSecurityConfig`，
+使 APK 可直连局域网 HTTP amated。桌面入口在启动 UI 前分派 `hook` 参数，
+Local 显式传入带平台引号的 agy hook 命令。
 
 ## 主题与图标（`theme.go`、`icons.go`）
 
@@ -97,6 +101,18 @@ ConPTY 支持启动、交互输入、resize、快照、hook 与 bounded 关闭�
 - `persistErr`：连接成功但写盘/选择失败时，在线工作区顶部显示
   一条极细可关闭的琥珀色提示条（`chatPane` 顶部，空时不占
   空间），Settings 页底部同步显示。
+- `actionErr`/`actionCanRetry`/`actionRetry`：核心操作失败（发送
+  提示、停止/按键、审批、删除会话、移除终端、SSE 流失联）在
+  `chatPane`/Settings 顶部持久显示可读错误（含实际错误原因），带
+  `Retry`（重放原操作）与 `Dismiss error`。错误按操作 scope 隔离，
+  `callError` 用每 scope 操作序号与有效性谓词丢弃迟到回调；切换
+  会话会使旧会话的 Retry 失效，新的成功提交会清除过时 Retry，新的
+  失败会替换同 scope 旧错误。发送提示失败恢复 composer 草稿；若
+  用户在重试前编辑了草稿，Retry 仍只重放原失败请求并保留已编辑
+  草稿，重试成功后才清空对应草稿。`callError` 仅在当前连接代数存活
+  且非取消时写入，切换主机时清空；Directory Browser 失败保留实际
+  原因并提供 `Retry`；会话列表刷新失败在侧栏显示实际错误详情并在
+  后续成功刷新后清除。新建会话错误仍在弹窗内持久显示与重试。
 - 首启卡（`firstRunCard`）：主机名/URL/Token 表单 + Connect &
   Save + “Use localhost (127.0.0.1:7777)”；错误摘要内联，
   技术细节默认折叠（`safeDetail` 仅给安全原因，暴露
@@ -238,7 +254,7 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
 - **Sidebar**：分组/平铺（`SidebarGrouped`）、显示 Needs You
   区块（`ShowNeedsYou`）与 `Reset split widths`（重置为 248/320）
   均即时生效、落盘并更新几何；宽度记忆仍走原有 `PaneWidths`。
-- **About**：显示 `Amate 0.2.4`（与 CLI/MCP 共享
+- **About**：显示 `Amate 0.2.5`（与 CLI/MCP 共享
   `internal/version.Number` 常量）、主机 OS/arch、经 `connHost`
   脱敏的 `Daemon: host:port — healthy` 状态与项目链接
   `https://github.com/Mintpix/Amate`；不展示任何令牌或完整 URL。
@@ -308,7 +324,10 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
 - 纯 Go 渲染器（termemu）用于 Android/iOS/无头；桌面仅在
   `SetLiveWindow(true)` 且插件可用时挂 libghostty-vt，否则回退。
   桥接 Conn 带 `Resize`；输入 FIFO 单协程、尺寸最新值通道、
-  关闭后迟到块被所有权检查丢弃。
+  关闭后迟到块被所有权检查丢弃。终端错误按操作类型（input/resize/
+  stream）隔离，其他输出或另一操作成功不会清除当前错误，只有同
+  类型操作成功才清除；关闭终端时丢弃所有排队回调。标签 `×` 删除
+  终端失败通过带 Retry 的持久 `actionErr` 显示，不静默吞错。
 
 ## `internal/client` 契约
 
@@ -316,8 +335,27 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
 `StreamEvents` 重放 `seq>afterSeq` 后实时流，去重不回退；畸形
 或 >16 MiB 数据帧中止流；`ctx` 取消以 `ctx.Err()` 结束。
 
-## 未决项
+## 平台构建验证
 
-- **Android 运行时未在设备验证**；明文 `http://` 仅允许
-  localhost/127.0.0.1/::1，跨主机局域网 HTTP 仍未解决。
-- 真实设备/原生渲染未测，全部验证为宿主机无头。
+- **Android**：APK/AAB 在树内构建（`build/android/`），
+  `internal/androidnet` 原生模块向合并后的 manifest/res 注入
+  `usesCleartextTraffic=true` 与允许明文的 `networkSecurityConfig`
+  （`mygo.json` 关闭仅限回环的 `android.cleartextLocalhost`）。真实
+  `amate-0.2.5.apk` 已用 `aapt2`/`apkanalyzer`/`unzip` 实证：manifest
+  的 `<application>` 带 `android:usesCleartextTraffic="true"` 与
+  `android:networkSecurityConfig="@xml/amate_network_security"`，
+  且该资源含 `base-config cleartextTrafficPermitted="true"`，因此
+  `http://192.168.x.x:7777`/`http://10.x.x.x:7777` 等局域网明文连接
+  已被放行。该策略允许全部明文 HTTP 目标（含局域网），因此 Bearer
+  令牌也以明文传输，只应在可信局域网使用；以上是构建产物 manifest/
+  资源静态验证，不等同于真机运行验证。APK 携带 `arm64-v8a`、
+  `armeabi-v7a`、`x86_64` 三个 ABI，没有 libghostty-vt；Android 终端
+  使用纯 Go `internal/termemu`。
+- **Windows**：agy 与独立 shell 终端共用纯 Go ConPTY（交互输入、
+  Ctrl+C、resize、快照、hook 与 bounded 关闭）；原生 Windows CI 覆盖
+  ConPTY 控制台成员/尺寸/输入、hook 清理、终端生命周期（含并发
+  Create/CloseAll 与阻塞写入下的 bounded 删除），以及 `pi`/`git`
+  GUI 子进程的 `CREATE_NO_WINDOW`、无控制台子进程断言与盘符根目录/
+  反斜杠/Unicode/空格路径。
+- 验证包含宿主机无头 UI/daemon 测试与原生 Windows CI；真机视觉呈现
+  由用户验收。

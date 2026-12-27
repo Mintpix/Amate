@@ -22,11 +22,19 @@ import (
 // maxPatchBytes caps one file's patch text in a WorkspaceDiff.
 const maxPatchBytes = 64 << 10
 
+// newGitCommand builds one git invocation; Windows hides its console
+// window so GUI-launched git calls never flash a terminal.
+func newGitCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = dir
+	configureNoConsole(cmd)
+	return cmd
+}
+
 // runGit executes git with argv in dir and returns combined stdout.
 // Arguments are passed as an array (never through a shell).
 func runGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
+	cmd := newGitCommand(ctx, dir, args...)
 	out, err := cmd.Output()
 	if err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
@@ -147,9 +155,7 @@ func ReadWorkspaceDiff(ctx context.Context, cwd string) (protocol.WorkspaceDiff,
 }
 
 func runGitOK(ctx context.Context, dir string, args ...string) bool {
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
-	return cmd.Run() == nil
+	return newGitCommand(ctx, dir, args...).Run() == nil
 }
 
 type statusFile struct {
@@ -262,7 +268,7 @@ func validRelPath(p string) error {
 	if strings.ContainsRune(p, 0) {
 		return fmt.Errorf("NUL byte in path %q", p)
 	}
-	if filepath.IsAbs(p) || filepath.VolumeName(p) != "" || strings.HasPrefix(p, "/") {
+	if isAbsoluteWorkspaceRel(p) {
 		return fmt.Errorf("absolute path %q not allowed", p)
 	}
 	slash := filepath.ToSlash(p)
@@ -270,8 +276,9 @@ func validRelPath(p string) error {
 		switch part {
 		case ".", "..":
 			return fmt.Errorf("path %q has a traversal component", p)
-		case ".git":
-			return fmt.Errorf("path %q touches .git", p)
+		}
+		if unsafePathComponent(part) {
+			return fmt.Errorf("path %q touches a protected path", p)
 		}
 	}
 	clean := path.Clean(slash)

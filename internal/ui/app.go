@@ -74,18 +74,25 @@ type App struct {
 	newSessCancel context.CancelFunc
 	newSessDone   chan struct{} // optional test seam: closed after create post is queued
 
-	connErr      *ui.Signal[string]
-	persistErr   *ui.Signal[string] // a save that failed after a live connect
-	connDetail   *ui.Signal[string] // expandable technical detail
-	connState    *ui.Signal[string] // "setup" | "connecting" | "offline" | "online"
-	hostName     *ui.Signal[string] // display name of the active host
-	connectedURL *ui.Signal[string] // URL of the current successful connection
-	online       *ui.Signal[bool]
-	sessionsErr  *ui.Signal[string]
-	sessions     *ui.Signal[[]protocol.SessionInfo]
-	needsYou     *ui.Signal[[]protocol.NeedsYouItem]
-	activeID     *ui.Signal[string]
-	threadsVer   *ui.Signal[int]
+	connErr        *ui.Signal[string]
+	persistErr     *ui.Signal[string] // a save that failed after a live connect
+	actionErr      *ui.Signal[string] // persistent core-operation failure
+	actionCanRetry *ui.Signal[bool]
+	actionRetry    func()
+	testOpDone     chan struct{}      // optional test seam consumed by next callError
+	actionScope    string             // operation key owning actionErr/actionRetry
+	opSeq          map[string]int     // per-scope request generation
+	sessionSeq     int                // bumped on active-session switch
+	connDetail     *ui.Signal[string] // expandable technical detail
+	connState      *ui.Signal[string] // "setup" | "connecting" | "offline" | "online"
+	hostName       *ui.Signal[string] // display name of the active host
+	connectedURL   *ui.Signal[string] // URL of the current successful connection
+	online         *ui.Signal[bool]
+	sessionsErr    *ui.Signal[string]
+	sessions       *ui.Signal[[]protocol.SessionInfo]
+	needsYou       *ui.Signal[[]protocol.NeedsYouItem]
+	activeID       *ui.Signal[string]
+	threadsVer     *ui.Signal[int]
 
 	sessionsSeq int
 	needsSeq    int
@@ -143,6 +150,7 @@ type App struct {
 	dirSeq         int
 	dirReturnNew   bool
 	dirLastDone    chan struct{}
+	dirTarget      string
 
 	// Settings form state: isolated edit/add form + list version.
 	hostNameIn    *ui.Signal[string]
@@ -214,6 +222,8 @@ func NewApp() *App {
 		newSessBusy:    ui.NewSignal(false),
 		connErr:        ui.NewSignal(""),
 		persistErr:     ui.NewSignal(""),
+		actionErr:      ui.NewSignal(""),
+		actionCanRetry: ui.NewSignal(false),
 		connDetail:     ui.NewSignal(""),
 		connState:      ui.NewSignal("setup"),
 		hostName:       ui.NewSignal(""),
@@ -530,15 +540,79 @@ func (a *App) guardedDone(gen int, done chan struct{}, work func(), fresh func()
 	})
 }
 
+// nextOpSeq advances one operation scope's generation so an older
+// callback can never overwrite a newer request or retry.
+func (a *App) nextOpSeq(scope string) int {
+	if a.opSeq == nil {
+		a.opSeq = map[string]int{}
+	}
+	a.opSeq[scope]++
+	return a.opSeq[scope]
+}
+
+// showActionError records a core-operation failure in the persistent
+// workspace notice; retry (when non-nil) keeps the failed operation
+// available without making the user retype or reselect anything, and
+// scope lets later actions invalidate a retry that is no longer valid.
+func (a *App) showActionError(msg, scope string, retry func()) {
+	a.actionScope = scope
+	a.actionRetry = retry
+	a.actionCanRetry.Set(retry != nil)
+	a.actionErr.Set(msg)
+}
+
+// clearActionError dismisses the workspace operation notice.
+func (a *App) clearActionError() {
+	a.actionScope = ""
+	a.actionRetry = nil
+	a.actionCanRetry.Set(false)
+	a.actionErr.Set("")
+}
+
+// clearActionErrorScope clears the notice only when it still belongs to
+// scope, so a successful recovery cannot erase a newer unrelated error.
+func (a *App) clearActionErrorScope(scope string) {
+	if scope != "" && a.actionScope == scope {
+		a.clearActionError()
+	}
+}
+
 // callError runs a fire-and-forget backend call off the UI thread and
-// surfaces only real errors (live gen, non-nil) on connErr.
-func (a *App) callError(gen int, call func(context.Context) error) {
+// surfaces failures as a persistent workspace notice with Retry scoped
+// to the operation; valid (when non-nil) drops late callbacks after the
+// target session/request is gone, and onSuccess runs before the scoped
+// notice is cleared.
+func (a *App) callError(gen int, label, scope string, valid func() bool, call func(context.Context) error, retry func(), onSuccess func(), onFail func(error)) {
 	ctx := a.workCtxOrBG()
+	seq := a.nextOpSeq(scope)
+	// A fresh ordinary invocation supersedes the previous failed retry
+	// for this same operation.
+	if a.actionScope == scope {
+		a.clearActionError()
+	}
 	var err error
-	a.guarded(gen, func() { err = call(ctx) }, nil, func() {
-		if err != nil {
-			a.connErr.Set(err.Error())
+	done := a.testOpDone
+	a.testOpDone = nil
+	a.guardedDone(gen, done, func() { err = call(ctx) }, func() bool {
+		if a.opSeq[scope] != seq {
+			return false
 		}
+		return valid == nil || valid()
+	}, func() {
+		if ctx.Err() != nil {
+			return
+		}
+		if err == nil {
+			if onSuccess != nil {
+				onSuccess()
+			}
+			a.clearActionErrorScope(scope)
+			return
+		}
+		if onFail != nil {
+			onFail(err)
+		}
+		a.showActionError(label+": "+err.Error(), scope, retry)
 	})
 }
 

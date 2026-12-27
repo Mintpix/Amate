@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'internal/daemon/**'
+      - 'internal/config/**'
       - 'internal/hookforward/**'
       - 'internal/ui/**'
       - 'main*.go'
@@ -16,6 +17,7 @@ on:
   pull_request:
     paths:
       - 'internal/daemon/**'
+      - 'internal/config/**'
       - 'internal/hookforward/**'
       - 'internal/ui/**'
       - 'main*.go'
@@ -54,10 +56,30 @@ jobs:
           go test -count=1 -v
           -run "TestHostInfoConPTY"
           ./internal/daemon
+      - name: Test Windows no-console commands
+        run: >-
+          go test -count=1 -v
+          -run "TestBuildAgentCommandWindows|TestWindowsGitCommandNoConsole"
+          ./internal/daemon
+      - name: Test Windows no-console child process
+        run: >-
+          go test -count=1 -v
+          -run "TestWindowsNoConsoleAgentChild|TestWindowsDriveRoot"
+          ./internal/daemon
+      - name: Test Windows Unicode and space paths
+        run: >-
+          go test -count=1 -v
+          -run "TestWindowsFiles"
+          ./internal/daemon
+      - name: Test Windows ConPTY standalone terminal
+        run: >-
+          go test -count=1 -v
+          -run "TestTerminalConPTY"
+          ./internal/daemon
       - name: Test Windows server agy session and hook
         run: >-
           go test -count=1 -v
-          -run "TestServerAgySessionAndHook"
+          -run "TestServerAgySessionAndHook|TestServerTerminalEndpoints"
           ./internal/daemon
       - name: Test Windows hook dispatch and hook forwarding
         run: >-
@@ -69,3 +91,8 @@ jobs:
           go test -count=1 -v
           -run "TestNewSession"
           ./internal/ui
+      - name: Test Windows host-path UI and config regressions
+        run: >-
+          go test -count=1 -v
+          -run "TestHostPath|TestWorkspacePathIdentityDedupe"
+          ./internal/ui ./internal/config

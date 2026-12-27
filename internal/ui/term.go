@@ -47,8 +47,10 @@ type TerminalViewState struct {
 	workersOnce  sync.Once
 	workerCtx    context.Context
 	workerCancel context.CancelFunc
+	workerWG     sync.WaitGroup
 	inputCh      chan []byte
 	resizeCh     chan termSize
+	errByKind    map[string]string // operation kind -> latest message (UI thread only)
 
 	streamCancel  context.CancelFunc
 	streamSeq     int
@@ -62,6 +64,49 @@ func (t *TerminalViewState) LastSeq() int64 { return t.afterSeq.Load() }
 
 type termSize struct {
 	cols, rows int
+}
+
+// setTerminalErr records an error tagged with the operation that caused
+// it; clearTerminalErr removes only that operation's entry when it later
+// succeeds, so unresolved failures of different kinds survive each other
+// and neither unrelated output nor another success can hide them.
+func setTerminalErr(ts *TerminalViewState, kind, msg string) {
+	if ts == nil || ts.Err == nil {
+		return
+	}
+	if ts.errByKind == nil {
+		ts.errByKind = map[string]string{}
+	}
+	ts.errByKind[kind] = msg
+	syncTerminalErr(ts)
+}
+
+func clearTerminalErr(ts *TerminalViewState, kind string) {
+	if ts == nil || ts.Err == nil {
+		return
+	}
+	if _, ok := ts.errByKind[kind]; !ok {
+		return
+	}
+	delete(ts.errByKind, kind)
+	syncTerminalErr(ts)
+}
+
+func terminalError(ts *TerminalViewState, kind string) string {
+	if ts == nil {
+		return ""
+	}
+	return ts.errByKind[kind]
+}
+
+func syncTerminalErr(ts *TerminalViewState) {
+	for _, kind := range []string{"stream", "input", "resize"} {
+		if msg := ts.errByKind[kind]; msg != "" {
+			ts.Err.Set(msg)
+			return
+		}
+	}
+	ts.Err.Set("")
 }
 
 // TerminalWorkspace keeps one session's Chat/Terminal mode and tabs.
@@ -199,6 +244,7 @@ func (a *App) addShellTerminal(sid string) {
 	}
 	ws := a.terminalWorkspace(sid)
 	ws.Mode.Set(1)
+	ws.Err.Set("")
 	gen := a.connGen
 	b := a.backend
 	ctx := a.workCtx
@@ -215,6 +261,7 @@ func (a *App) addShellTerminal(sid string) {
 				ws.Err.Set(err.Error())
 				return
 			}
+			ws.Err.Set("")
 			a.addTerminalTab(ws, sid, info)
 		})
 	})
@@ -269,13 +316,7 @@ func (a *App) closeTerminalTab(sid, key string) {
 		}
 		a.cancelTerminal(ts)
 		if !ts.SessionPTY && ts.TerminalID != "" && a.backend != nil {
-			b := a.backend
-			ctx := a.workCtx
-			if ctx == nil {
-				ctx = context.Background()
-			}
-			id := ts.TerminalID
-			a.run(func() { _ = b.DeleteTerminal(ctx, id) })
+			a.deleteTerminalAsync(a.connGen, a.backend, ts.TerminalID)
 		}
 		return
 	}
@@ -328,16 +369,25 @@ func (a *App) closeSessionTerminals(sid string) {
 	for _, ts := range ws.Tabs.Peek() {
 		a.cancelTerminal(ts)
 		if !ts.SessionPTY && ts.TerminalID != "" && a.backend != nil {
-			b := a.backend
-			ctx := a.workCtx
-			if ctx == nil {
-				ctx = context.Background()
-			}
-			id := ts.TerminalID
-			a.run(func() { _ = b.DeleteTerminal(ctx, id) })
+			a.deleteTerminalAsync(a.connGen, a.backend, ts.TerminalID)
 		}
 	}
 	delete(a.termWS, sid)
+}
+
+func (a *App) deleteTerminalAsync(gen int, b Backend, id string) {
+	if b == nil || id == "" {
+		return
+	}
+	scope := "terminal-delete:" + id
+	retry := func() {
+		if a.live(gen) {
+			a.deleteTerminalAsync(gen, b, id)
+		}
+	}
+	a.callError(gen, "Could not delete terminal", scope, nil, func(ctx context.Context) error {
+		return b.DeleteTerminal(ctx, id)
+	}, retry, nil, nil)
 }
 
 func (a *App) startTerminalWorkers(ts *TerminalViewState, b Backend, gen int) {
@@ -351,7 +401,9 @@ func (a *App) startTerminalWorkers(ts *TerminalViewState, b Backend, gen int) {
 		ts.inputCh = make(chan []byte, 64)
 		ts.resizeCh = make(chan termSize, 1)
 		sessionPTY, sid, tid := ts.SessionPTY, ts.SessionID, ts.TerminalID
+		ts.workerWG.Add(2)
 		go func() {
+			defer ts.workerWG.Done()
 			for {
 				select {
 				case <-ctx.Done():
@@ -367,17 +419,22 @@ func (a *App) startTerminalWorkers(ts *TerminalViewState, b Backend, gen int) {
 					} else {
 						err = b.TerminalInput(ctx, tid, req)
 					}
-					if err != nil {
-						a.post(func() {
-							if a.live(gen) && !ts.closed.Load() {
-								ts.Err.Set(err.Error())
-							}
-						})
-					}
+					callErr := err
+					a.post(func() {
+						if !a.live(gen) || ts.closed.Load() {
+							return
+						}
+						if callErr != nil {
+							setTerminalErr(ts, "input", callErr.Error())
+						} else {
+							clearTerminalErr(ts, "input")
+						}
+					})
 				}
 			}
 		}()
 		go func() {
+			defer ts.workerWG.Done()
 			for {
 				select {
 				case <-ctx.Done():
@@ -392,13 +449,17 @@ func (a *App) startTerminalWorkers(ts *TerminalViewState, b Backend, gen int) {
 					} else {
 						err = b.TerminalResize(ctx, tid, sz.cols, sz.rows)
 					}
-					if err != nil {
-						a.post(func() {
-							if a.live(gen) && !ts.closed.Load() {
-								ts.Err.Set(err.Error())
-							}
-						})
-					}
+					callErr := err
+					a.post(func() {
+						if !a.live(gen) || ts.closed.Load() {
+							return
+						}
+						if callErr != nil {
+							setTerminalErr(ts, "resize", callErr.Error())
+						} else {
+							clearTerminalErr(ts, "resize")
+						}
+					})
 				}
 			}
 		}()
@@ -427,9 +488,9 @@ func (a *App) sendTerminalInput(ts *TerminalViewState, data []byte) {
 			err = b.TerminalInput(ctx, tid, req)
 		}
 		if err != nil {
-			ts.Err.Set(err.Error())
+			setTerminalErr(ts, "input", err.Error())
 		} else {
-			ts.Err.Set("")
+			clearTerminalErr(ts, "input")
 		}
 		return
 	}
@@ -439,7 +500,7 @@ func (a *App) sendTerminalInput(ts *TerminalViewState, data []byte) {
 		return
 	case ts.inputCh <- append([]byte(nil), data...):
 	default:
-		ts.Err.Set("terminal input queue is full")
+		setTerminalErr(ts, "input", "terminal input queue is full")
 	}
 }
 
@@ -506,7 +567,9 @@ func (a *App) resizeTerminal(ts *TerminalViewState, cols, rows int) {
 			err = b.TerminalResize(ctx, tid, cols, rows)
 		}
 		if err != nil {
-			ts.Err.Set(err.Error())
+			setTerminalErr(ts, "resize", err.Error())
+		} else {
+			clearTerminalErr(ts, "resize")
 		}
 		return
 	}
@@ -571,7 +634,7 @@ func (a *App) startPureTerminalStream(ts *TerminalViewState) {
 			}
 			a.post(func() {
 				if a.live(gen) && !ts.closed.Load() && ts.streamSeq == sseq && err != nil {
-					ts.Err.Set(err.Error())
+					setTerminalErr(ts, "stream", err.Error())
 				}
 			})
 			select {
@@ -634,6 +697,8 @@ func (a *App) applyTerminalChunk(gen int, ts *TerminalViewState, sseq int, ch pr
 			}
 			ts.Alive.Set(false)
 			ts.streaming = false
+		} else {
+			clearTerminalErr(ts, "stream")
 		}
 		ts.Rev.Set(ts.Rev.Peek() + 1)
 	})

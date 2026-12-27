@@ -37,10 +37,12 @@ Amate 将无头宿主守护进程（`amated`）与单代码库 MyGo 客户端配
   视图：宽屏桌面/平板分栏（侧栏 + 聊天 + 检查器）与窄屏手机（顶栏 +
   `mobile.Drawer`/`mobile.Sheet`），按视口宽度切换
   （`internal/ui.Wide`，断点 720 DIP）。实时聊天/终端工作区会挂接
-  agy 的会话 PTY 或 pi shell 终端；桌面在真实窗口激活时使用 MyGo 的
-  libghostty-vt 插件，而 Android/iOS 和无头测试使用纯 Go
-  `internal/termemu` 渲染器。Git 与工作区文件检查器在桌面、平板和
-  手机抽屉间共享。完整契约见 `.trellis/spec/ui.md`。
+  agy 的会话 PTY 或 pi shell 终端；Windows 上 agy 与独立 shell 终端
+  统一使用纯 Go ConPTY（`CGO_ENABLED=0`），带真实交互输入、Ctrl+C 与
+  resize；GUI 拉起的 `pi`/`git` 子进程使用 `CREATE_NO_WINDOW`。桌面在
+  真实窗口激活时使用 MyGo 的 libghostty-vt 插件，而 Android/iOS 和
+  无头测试使用纯 Go `internal/termemu` 渲染器。Git 与工作区文件检查器
+  在桌面、平板和手机抽屉间共享。完整契约见 `.trellis/spec/ui.md`。
 
 ## 代理
 
@@ -82,15 +84,21 @@ Amate 将无头宿主守护进程（`amated`）与单代码库 MyGo 客户端配
   `SetLiveWindow(true)` 隐含 async，并且是唯一允许加载桌面终端插件的
   路径。见 `github.com/egoist/mygo` 模块内的 `docs/`。
 - **mygo.json**：应用 `Amate`，标识符 `dev.amate.app`，MyGo v1
-  schema。`android.cleartextLocalhost` 只允许 `localhost`、
-  `127.0.0.1` 和 `::1`；从已发布 Android 应用访问另一台局域网主机上的
-  HTTP amated 仍未解决，必须在 Android 网络工作前确定。构建出的 APK
+  schema。`android.cleartextLocalhost` 关闭（它只允许 `localhost`、
+  `127.0.0.1` 和 `::1`）；Android 局域网明文 HTTP 由
+  `internal/androidnet` 原生模块贡献的 `AndroidManifest.xml` 与
+  `res/xml/amate_network_security.xml` 提供：`usesCleartextTraffic=true`
+  且 base-config 允许明文，因此构建出的 APK 可直接连接
+  `http://192.168.x.x:7777` 等局域网 `amated`。已用
+  `aapt2`/`apkanalyzer`/`unzip` 在真实 `amate-0.2.5.apk` 内实证
+  manifest 与资源合并结果；该模块只被 Android 入口引入。该明文策略
+  允许全部目标（含局域网），Bearer 令牌会以明文传输，只应在可信局域网
+  使用；APK 静态检查不等同于真机运行验证。构建出的 APK
   声明 `minSdk 26`、`targetSdk 36`、`compileSdk 36`，携带 INTERNET、
   ACCESS_NETWORK_STATE、POST_NOTIFICATIONS 和 FOREGROUND_SERVICE
-  权限；网络安全配置只对 localhost/`127.0.0.1`/`::1` 允许明文，
-  携带 `arm64-v8a`、`armeabi-v7a` 和 `x86_64` 三个 `libmygoapp.so`，
-  没有 libghostty-vt。`compileSdk` 由 MyGo 选择，不由本文件决定；
-  `android.gradle` 只是镜像/超时覆盖。
+  权限，携带 `arm64-v8a`、`armeabi-v7a` 和 `x86_64` 三个
+  `libmygoapp.so`，没有 libghostty-vt。`compileSdk` 由 MyGo 选择，
+  不由本文件决定；`android.gradle` 只是镜像/超时覆盖。
 
 ## 工作流
 

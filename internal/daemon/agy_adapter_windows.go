@@ -167,6 +167,16 @@ func conPTYHostWarning() string {
 }
 
 func startAgyProcess(cmd *exec.Cmd, rows, cols int) (agyProcess, error) {
+	proc, err := startWindowsConPTYProcess(cmd, cols, rows)
+	if err != nil {
+		return nil, err
+	}
+	return proc, nil
+}
+
+// startWindowsConPTYProcess is the shared ConPTY spawn used by both agy
+// sessions and standalone Windows terminals.
+func startWindowsConPTYProcess(cmd *exec.Cmd, cols, rows int) (*winAgyProcess, error) {
 	// Probe the ConPTY entry points before touching the child process;
 	// pre-1809 Windows reports a clear error instead of panicking.
 	if err := conPTYAvailable(); err != nil {

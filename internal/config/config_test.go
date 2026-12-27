@@ -75,20 +75,26 @@ func TestWorkspacePathIdentityDedupe(t *testing.T) {
 	must(s.AddWorkspace(WorkspaceConfig{Host: "local", Path: `C:\Repo`, Name: "first"}))
 	must(s.AddWorkspace(WorkspaceConfig{Host: "local", Path: `c:/repo/`, Name: "second"}))
 	must(s.SetWorkspaceCollapsed("local", `c:/REPO`, true))
+	must(s.AddWorkspace(WorkspaceConfig{Host: "local", Path: `C:\文档\项目 一`, Name: "unicode"}))
+	must(s.AddWorkspace(WorkspaceConfig{Host: "local", Path: `c:/文档/项目 一/`, Name: "unicode-dup"}))
+	must(s.AddWorkspace(WorkspaceConfig{Host: "local", Path: `C:\文档\项目 一 `, Name: "unicode-space"}))
 	ws := OpenPath(path).Workspaces()
-	if len(ws) != 1 || ws[0].Path != `C:\Repo` || !ws[0].Collapsed {
+	if len(ws) != 3 || ws[0].Path != `C:\Repo` || !ws[0].Collapsed {
 		t.Fatalf("windows dedupe = %+v", ws)
+	}
+	if ws[1].Path != `C:\文档\项目 一` || ws[1].Name != "unicode-dup" || ws[2].Name != "unicode-space" {
+		t.Fatalf("windows unicode workspace identity = %+v", ws)
 	}
 	// Unix identity is case-sensitive and keeps trailing spaces distinct.
 	must(s.AddWorkspace(WorkspaceConfig{Host: "local", Path: "/repo"}))
 	must(s.AddWorkspace(WorkspaceConfig{Host: "local", Path: "/Repo"}))
 	must(s.AddWorkspace(WorkspaceConfig{Host: "local", Path: "/repo "}))
 	ws = OpenPath(path).Workspaces()
-	if len(ws) != 4 {
-		t.Fatalf("unix distinct workspaces = %d, want 4: %+v", len(ws), ws)
+	if len(ws) != 6 {
+		t.Fatalf("unix distinct workspaces = %d, want 6: %+v", len(ws), ws)
 	}
 	must(s.RemoveWorkspace("local", `C:\REPO\`))
-	if ws := OpenPath(path).Workspaces(); len(ws) != 3 {
+	if ws := OpenPath(path).Workspaces(); len(ws) != 5 {
 		t.Fatalf("windows remove by identity = %+v", ws)
 	}
 }

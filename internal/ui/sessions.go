@@ -134,6 +134,8 @@ func (a *App) selectSession(id string) {
 		if old != "" {
 			a.drafts[old] = a.composer.Peek()
 		}
+		a.sessionSeq++
+		a.clearActionError()
 		a.activeID.Set(id)
 		a.composer.Set(a.drafts[id])
 	}
@@ -196,6 +198,7 @@ func (a *App) replayAndStream(gen int, b Backend, th *SessionThread, sctx contex
 			}
 			if err == nil {
 				th.ApplyEvents(res.Events)
+				a.clearActionErrorScope("stream:" + sid)
 				a.syncThreadByID(sid)
 			}
 		})
@@ -214,6 +217,7 @@ func (a *App) streamLoop(gen int, b Backend, th *SessionThread, sid string, ctx 
 			a.post(func() {
 				if a.live(gen) && a.activeID.Peek() == sid && a.stream.seq == sseq && ctx.Err() == nil {
 					th.ApplyEvent(ev)
+					a.clearActionErrorScope("stream:" + sid)
 					a.syncThreadByID(sid)
 				}
 			})
@@ -223,7 +227,17 @@ func (a *App) streamLoop(gen int, b Backend, th *SessionThread, sid string, ctx 
 		}
 		a.post(func() {
 			if err != nil && ctx.Err() == nil && a.live(gen) && a.activeID.Peek() == sid && a.stream.seq == sseq {
-				a.connErr.Set(err.Error())
+				scope := "stream:" + sid
+				if a.actionErr.Peek() != "" && a.actionScope != scope {
+					return
+				}
+				sidCopy, genCopy, bCopy := sid, gen, b
+				a.showActionError("Session stream disconnected: "+err.Error(), scope, func() {
+					if !a.live(genCopy) || a.activeID.Peek() != sidCopy || a.threads[sidCopy] == nil {
+						return
+					}
+					a.startStream(genCopy, bCopy, a.threads[sidCopy])
+				})
 			}
 		})
 		select {
@@ -332,14 +346,14 @@ func (a *App) deleteSession(id string) {
 		return
 	}
 	gen := a.connGen
-	ctx := a.workCtxOrBG()
-	var derr error
-	a.guarded(gen, func() {
-		derr = b.DeleteSession(ctx, id)
-	}, nil, func() {
-		if derr != nil {
+	scope := "delete:" + id
+	retry := func() {
+		if !a.live(gen) {
 			return
 		}
+		a.deleteSession(id)
+	}
+	onSuccess := func() {
 		a.forgetSession(id)
 		list := a.sessions.Peek()
 		out := make([]protocol.SessionInfo, 0, len(list))
@@ -352,7 +366,10 @@ func (a *App) deleteSession(id string) {
 		a.sessions.Set(out)
 		a.threadsVer.Set(a.threadsVer.Peek() + 1)
 		a.sessionsVer.Set(a.sessionsVer.Peek() + 1)
-	})
+	}
+	a.callError(gen, "Could not delete session", scope, nil, func(ctx context.Context) error {
+		return b.DeleteSession(ctx, id)
+	}, retry, onSuccess, nil)
 }
 
 // noteSessionMeta records the fields the sidebar renders (title,
@@ -379,35 +396,99 @@ func (a *App) sendPrompt() {
 		return
 	}
 	running := th.Info.Status == protocol.StatusRunning
-	gen := a.connGen
-	b := a.backend
 	a.composer.Set("")
 	a.drafts[id] = ""
-	a.callError(gen, func(ctx context.Context) error {
+	a.sendPromptTo(id, text, running)
+}
+
+func (a *App) sendPromptTo(id, text string, running bool) {
+	b := a.backend
+	if b == nil || id == "" {
+		return
+	}
+	gen := a.connGen
+	ss := a.sessionSeq
+	scope := "prompt:" + id
+	valid := func() bool {
+		return a.sessionSeq == ss && a.activeID.Peek() == id && a.threads[id] != nil
+	}
+	retry := func() {
+		if !a.live(gen) || !valid() {
+			return
+		}
+		// Clear the composer only when it still holds the failed text; a
+		// draft edited after failure is preserved across Retry.
+		if a.composer.Peek() == text {
+			a.composer.Set("")
+			a.drafts[id] = ""
+		}
+		a.sendPromptTo(id, text, running)
+	}
+	onFail := func(error) {
+		if a.activeID.Peek() == id && a.composer.Peek() == "" {
+			a.composer.Set(text)
+			a.drafts[id] = text
+		}
+	}
+	a.callError(gen, "Could not send message", scope, valid, func(ctx context.Context) error {
 		return b.SendPrompt(ctx, id, text, running)
-	})
+	}, retry, nil, onFail)
 }
 
 func (a *App) abortActive() {
 	if a.backend == nil || a.activeID.Peek() == "" {
 		return
 	}
-	gen, id := a.connGen, a.activeID.Peek()
+	a.abortSession(a.activeID.Peek())
+}
+
+func (a *App) abortSession(id string) {
 	b := a.backend
-	a.callError(gen, func(ctx context.Context) error {
+	if b == nil || id == "" {
+		return
+	}
+	gen := a.connGen
+	ss := a.sessionSeq
+	scope := "abort:" + id
+	valid := func() bool {
+		return a.sessionSeq == ss && a.activeID.Peek() == id && a.threads[id] != nil
+	}
+	retry := func() {
+		if a.live(gen) && valid() {
+			a.abortSession(id)
+		}
+	}
+	a.callError(gen, "Could not stop session", scope, valid, func(ctx context.Context) error {
 		return b.Abort(ctx, id)
-	})
+	}, retry, nil, nil)
 }
 
 func (a *App) sendKeys(keys string) {
 	if a.backend == nil || a.activeID.Peek() == "" {
 		return
 	}
-	gen, id := a.connGen, a.activeID.Peek()
+	a.sendKeysTo(a.activeID.Peek(), keys)
+}
+
+func (a *App) sendKeysTo(id, keys string) {
 	b := a.backend
-	a.callError(gen, func(ctx context.Context) error {
+	if b == nil || id == "" {
+		return
+	}
+	gen := a.connGen
+	ss := a.sessionSeq
+	scope := "keys:" + id
+	valid := func() bool {
+		return a.sessionSeq == ss && a.activeID.Peek() == id && a.threads[id] != nil
+	}
+	retry := func() {
+		if a.live(gen) && valid() {
+			a.sendKeysTo(id, keys)
+		}
+	}
+	a.callError(gen, "Could not send keys", scope, valid, func(ctx context.Context) error {
 		return b.SendKeys(ctx, id, keys)
-	})
+	}, retry, nil, nil)
 }
 
 func (a *App) approvalSignal(id string) *ui.Signal[string] {
@@ -424,10 +505,24 @@ func (a *App) resolveApproval(req *protocol.ApprovalRequest, dec protocol.Resolv
 		return
 	}
 	gen := a.connGen
+	ss := a.sessionSeq
 	reqID := req.ID
+	sid := req.SessionID
 	b := a.backend
+	scope := "approval:" + reqID
+	valid := func() bool {
+		if a.sessionSeq != ss {
+			return false
+		}
+		return sid == "" || a.activeID.Peek() == sid
+	}
+	retry := func() {
+		if a.live(gen) && valid() {
+			a.resolveApproval(req, dec)
+		}
+	}
 	a.approvalSignal(reqID).Set("")
-	a.callError(gen, func(ctx context.Context) error {
+	a.callError(gen, "Could not resolve approval", scope, valid, func(ctx context.Context) error {
 		return b.ResolveApproval(ctx, reqID, dec)
-	})
+	}, retry, nil, nil)
 }

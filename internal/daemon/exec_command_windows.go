@@ -18,8 +18,11 @@ func buildAgentCommand(res resolvedExec, args []string) (*exec.Cmd, error) {
 		}
 		cmd := exec.Command(res.CommandPath)
 		cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: line}
+		configureNoConsole(cmd)
 		return cmd, nil
 	}
 	full := append(append([]string{}, res.PrefixArgs...), args...)
-	return exec.Command(res.CommandPath, full...), nil
+	cmd := exec.Command(res.CommandPath, full...)
+	configureNoConsole(cmd)
+	return cmd, nil
 }

@@ -405,8 +405,32 @@ func (a *App) sheetPaneOr(def inspectorPane) inspectorPane {
 	return def
 }
 
+// actionErrorStrip renders the persistent core-operation error notice.
+func (a *App) actionErrorStrip() {
+	ui.Show(func() bool { return a.actionErr.Get() != "" }, func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center),
+			s.Padding(4, 10), s.Background(popoverColor),
+			s.BorderWidth(0, 0, 1, 0), s.BorderColor(borderColor)).Children(func() {
+			ui.Icon(iconAlert).Style(s.Width(12), s.Height(12), s.TextColor(dangerColor))
+			ui.Text(a.actionErr).Style(s.FontSize(11), s.TextColor(s.Palette.Danger),
+				s.Grow(1), s.MinWidth(0), s.Wrap(true))
+			ui.Show(a.actionCanRetry.Get, func() {
+				ghostPillButton("Retry").OnClick(func() {
+					if retry := a.actionRetry; retry != nil {
+						a.clearActionError()
+						retry()
+					}
+				})
+			})
+			iconButton(iconClose, "Dismiss error").Tooltip("Dismiss").
+				OnClick(a.clearActionError)
+		})
+	})
+}
+
 func (a *App) chatPane() {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		a.actionErrorStrip()
 		// A save that failed after a live connect: one thin amber strip
 		// the user can dismiss — it takes no space when empty.
 		ui.Show(func() bool { return a.persistErr.Get() != "" }, func() {

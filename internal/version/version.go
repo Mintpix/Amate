@@ -4,4 +4,4 @@
 package version
 
 // Number is the semantic version shown by Amate and its tooling.
-const Number = "0.2.4"
+const Number = "0.2.5"

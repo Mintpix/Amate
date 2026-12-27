@@ -88,6 +88,7 @@ func (a *App) dirLoad(path string) {
 	a.dirPath.Set("")
 	a.dirParent.Set("")
 	a.dirEntries.Set(nil)
+	a.dirTarget = path
 	var res protocol.FSDirsResponse
 	var err error
 	done := make(chan struct{})
@@ -97,7 +98,11 @@ func (a *App) dirLoad(path string) {
 	}, func() bool { return seq == a.dirSeq && a.dirOpen.Peek() }, func() {
 		a.dirLoading.Set(false)
 		if err != nil || res.Path == "" {
-			a.dirErr.Set("Could not read this folder")
+			msg := "Could not read this folder"
+			if err != nil {
+				msg += ": " + err.Error()
+			}
+			a.dirErr.Set(msg)
 			a.dirReady.Set(false)
 			return
 		}
@@ -217,7 +222,8 @@ func (a *App) directoryBrowserDialog() {
 							name, p := names[i], paths[i]
 							ghostPillButton(name).Label("Folder " + name).OnClick(func() { a.dirNavigate(p) })
 							if i < len(names)-1 {
-								ui.Text("/").Style(smallMuted)
+								sep := hostPathSeparator(a.dirPath.Get())
+								ui.Text(sep).Style(smallMuted)
 							}
 						}
 					})
@@ -239,7 +245,12 @@ func (a *App) directoryBrowserDialog() {
 		// Filter box.
 		ui.TextInput(a.dirFilter).Placeholder("Filter folders…").Label("Filter folders")
 		ui.Show(func() bool { return a.dirErr.Get() != "" }, func() {
-			ui.Text(a.dirErr).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Text(a.dirErr).Style(s.FontSize(12), s.TextColor(s.Palette.Danger),
+					s.Grow(1), s.MinWidth(0), s.Wrap(true))
+				ghostPillButton("Retry").Disabled(func() bool { return a.dirLoading.Get() }).
+					OnClick(func() { a.dirLoad(a.dirTarget) })
+			})
 		})
 		ui.Box().Style(s.Width(s.Fill), s.Radius(6),
 			s.Dynamic(func() s.Attr { return s.Of(s.Height(dialogListHeight())) }),

@@ -22,6 +22,15 @@ func hostPathBreadcrumbs(p string) (names, paths []string) {
 	return hostpath.Breadcrumbs(p)
 }
 
+// hostPathSeparator returns the display/join separator for the host
+// path syntax (backslash on Windows, slash elsewhere).
+func hostPathSeparator(p string) string {
+	if hostpath.IsWindows(p) {
+		return `\`
+	}
+	return "/"
+}
+
 // endpointIdentity canonicalizes a daemon endpoint into a stable,
 // credential-free host identity. Userinfo, query and fragment are
 // dropped; scheme, host:port and any base path are lowercased/trimmed.

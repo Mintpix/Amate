@@ -50,7 +50,7 @@ amate approve <request_id> --allow    # 显式决定——没有默认值
 just build-macos        # build/darwin-universal/Amate.app
 just build-windows      # build/windows-amd64/Amate.exe
 nix develop .#android -c just build-android
-#   APK 构建（运行时未验证——见状态）
+#   APK 构建（局域网明文策略随包生成——见状态）
 ```
 
 `amate mcp` 是长期运行的 stdio JSON-RPC 服务器（8 个工具）——把它
@@ -112,7 +112,7 @@ Gatekeeper / SmartScreen 提示。
 规范契约位于 `.trellis/spec/`（`architecture.md`、`protocol.md`、
 `ui.md`、`cli.md`）。
 
-## 状态与未决项
+## 状态
 
 - M0–M3（基础、守护进程、客户端 UI、CLI/MCP/技能）和 M4-A/B
   （PTY 终端、Git/文件 API 与 UI、纯 Go VT100 模拟器、聊天/终端
@@ -120,15 +120,18 @@ Gatekeeper / SmartScreen 提示。
   vet 以及 macOS/Windows 交叉构建验证。客户端使用 MyGo v1
   （`github.com/egoist/mygo@v1.0.0-beta.16`），采用信号、`Show`、
   `For` 和 `Dynamic`。
-- **Android 运行时未在设备上验证**：APK/AAB 在树内构建
-  （`build/android/`），但本轮没有在手机或平板上安装或运行过 APK。
+- **Android 构建**：APK/AAB 在树内构建（`build/android/`）。
   打包 APK 声明 `minSdk 26`、`targetSdk 36`、`compileSdk 36`、
-  `INTERNET`/`ACCESS_NETWORK_STATE` 权限和生成的网络安全配置，
-  并携带 `arm64-v8a`、`armeabi-v7a` 和 `x86_64` 应用 ABI
-  （没有 libghostty-vt）。`mygo.json` 启用了
-  `android.cleartextLocalhost`，但它只允许 `localhost`、
-  `127.0.0.1` 和 `::1`；通过明文 `http://` 访问另一台局域网主机上的
-  amated 仍未解决，需实测（TLS 或反向代理）。Android 终端使用纯 Go
-  `internal/termemu` 渲染器，而非 libghostty-vt。
-- 真实设备局域网行为和原生文本渲染未测试——所有验证都是宿主机上的
-  无头验证。
+  `INTERNET`/`ACCESS_NETWORK_STATE` 权限，并携带 `arm64-v8a`、
+  `armeabi-v7a` 和 `x86_64` 应用 ABI（没有 libghostty-vt）。
+  `internal/androidnet` 原生模块向合并后的 manifest/res 注入
+  `usesCleartextTraffic=true` 与允许明文的 `networkSecurityConfig`，
+  `mygo.json` 关闭仅限回环的 `android.cleartextLocalhost`；已用
+  `aapt2`/`apkanalyzer`/`unzip` 对真实 APK 实证，局域网明文 HTTP
+  （如 `http://192.168.x.x:7777`）已放行；明文策略同时暴露 Bearer
+  令牌，仅限可信局域网，且静态 APK 验证不等同于真机运行验证。
+  Android 终端使用纯 Go `internal/termemu` 渲染器，而非 libghostty-vt。
+- **Windows 终端与子进程**：agy 会话和独立 shell 终端使用同一纯 Go
+  ConPTY 传输（交互输入、Ctrl+C、resize、`CGO_ENABLED=0`），原生
+  Windows CI 覆盖回归；GUI 拉起的 `pi`/`git` 子进程带
+  `CREATE_NO_WINDOW`，并覆盖盘符根目录、反斜杠、Unicode 与空格路径。
