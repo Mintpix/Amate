@@ -272,9 +272,14 @@ func newConPTYStartupInfo(hpc uintptr) (windows.StartupInfoEx, func(), error) {
 		attrList.Delete()
 		return windows.StartupInfoEx{}, func() {}, fmt.Errorf("UpdateProcThreadAttribute failed: %w", callErr)
 	}
+	// Ask CreateProcess to skip copying the parent's standard handles.
+	// Without STARTF_USESTDHANDLES and null handles, a console child
+	// whose parent has redirected stdio (CI, IDE, pipe) can inherit
+	// those pipes instead of the pseudoconsole console handles.
 	si := windows.StartupInfoEx{
 		StartupInfo: windows.StartupInfo{
-			Cb: uint32(unsafe.Sizeof(windows.StartupInfoEx{})),
+			Cb:    uint32(unsafe.Sizeof(windows.StartupInfoEx{})),
+			Flags: windows.STARTF_USESTDHANDLES,
 		},
 		ProcThreadAttributeList: attrList.List(),
 	}
