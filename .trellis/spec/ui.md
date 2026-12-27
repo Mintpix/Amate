@@ -193,7 +193,15 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   本地成功解决立即记录，随后到达的 `approval.resolved` 按
   `RequestID` 幂等，绝不重复追加；选择/拒绝/取消都必须留下记录。
 - **状态与工具卡**：`StatusRunning` 显示实时状态条
-  （等待首 token、流式回复、思考中、工具执行），Thinking 卡片
+  （等待首 token、流式回复、思考中、工具执行），并实时展示 pi
+  `setStatus`/`notify` 进度（剥离 ANSI，按 `statusKey` 清除；空
+  `status` 的 `status.changed` 只更新 `Progress`，绝不改变生命周期
+  状态或让空闲会话误发 `steer`；空闲会话的启动进度以 `Idle`
+  状态条展示，不显示 `Running…`/`waiting for the first token`）。
+  pi 的 `message_end` 错误
+  （`stopReason=error`/`errorMessage`）立即结束 `StatusRunning` 并
+  展示完整错误卡片，`agent_end` 也立即落定并展示完整回复，绝不
+  无限停在 `waiting for the first token`。Thinking 卡片
   流式时显示 `Thinking...`、结束后显示 `Thinking` 并可折叠。
   折叠工具卡用人类可读摘要（命令/路径/pattern，不直接吐原始
   JSON）；展开后的参数与输出在限高滚动容器内，保留 `Raw`
@@ -213,12 +221,17 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   点击平滑滚动到最新消息。
 - **适配器链路**：pi 的 `extension_ui_request`
   `select`/`confirm`/`input`/`editor` 与响应 JSON（`value`、
-  `confirmed`、`cancelled`）完整往返；agy `PreToolUse` 人工审批
+  `confirmed`、`cancelled`）完整往返；`notify`/`setStatus` 进度不影响
+  生命周期状态且空闲首条消息发送 `prompt`；`message_end` 错误与
+  `agent_end` 落定立即展示完整错误/回复；agy `PreToolUse` 人工审批
   携带 `ToolName` 与 `ToolArgs` 并支持 allow/deny/cancel。
-- **回归测试与截图**：`chat_qa_test.go`、`chat_extra_test.go` 以
+- **回归测试与截图**：`chat_qa_test.go`、`chat_more_test.go` 以
   真实 `ui.NewTester` 覆盖上述点击提交、自定义回答、取消留痕、
-  工具权限、运行状态、复制、多行发送与回到底部；适配器测试覆盖
-  pi stderr/秒退诊断、Windows `.cmd` shim RPC 与 agy 人工审批参数；
+  工具权限、运行状态与实时进度、异步 SSE 重连/replay、复制、多行
+  发送与回到底部；适配器测试覆盖 pi 启动通知不置 running/空闲 steer
+  退化、`message_end`/`agent_end`/仅错误/迟到 settled 与活跃 steer、
+  多 assistant 内容与空 `text_end`、stderr/秒退诊断、Windows `.cmd`
+  shim RPC 与 agy 人工审批参数；
   `TestRenderChatShotsV027` 与 `TestRenderFullShots`
   （`AMATE_SCREENSHOT_DIR` 驱动）渲染桌面、平板与手机关键状态。
 
@@ -313,7 +326,7 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
 - **Sidebar**：分组/平铺（`SidebarGrouped`）、显示 Needs You
   区块（`ShowNeedsYou`）与 `Reset split widths`（重置为 248/320）
   均即时生效、落盘并更新几何；宽度记忆仍走原有 `PaneWidths`。
-- **About**：显示 `Amate 0.2.8`（与 CLI/MCP 共享
+- **About**：显示 `Amate 0.2.9`（与 CLI/MCP 共享
   `internal/version.Number` 常量）、主机 OS/arch、经 `connHost`
   脱敏的 `Daemon: host:port — healthy` 状态与项目链接
   `https://github.com/Mintpix/Amate`；不展示任何令牌或完整 URL。
@@ -421,7 +434,7 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   `internal/androidnet` 原生模块向合并后的 manifest/res 注入
   `usesCleartextTraffic=true` 与允许明文的 `networkSecurityConfig`
   （`mygo.json` 关闭仅限回环的 `android.cleartextLocalhost`）。真实
-  `amate-0.2.8.apk` 已用 `apkanalyzer`/`unzip` 实证：manifest
+  `amate-0.2.9.apk` 已用 `apkanalyzer`/`unzip` 实证：manifest
   的 `<application>` 带 `android:usesCleartextTraffic="true"` 与
   `android:networkSecurityConfig="@xml/amate_network_security"`，
   且该资源含 `base-config cleartextTrafficPermitted="true"`，因此

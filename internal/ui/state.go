@@ -71,6 +71,10 @@ type SessionThread struct {
 	Pending     []*protocol.ApprovalRequest
 	Snapshot    string
 	SnapshotSeq int64
+	// Progress carries live informational extension UI status
+	// (pi setStatus/notify) for the Chatbox running strip. It is not
+	// lifecycle status and never makes an idle session running.
+	Progress string
 	// DiffOpen tracks which file patches are expanded.
 	DiffOpen map[string]bool
 
@@ -272,25 +276,35 @@ func (t *SessionThread) ApplyEvent(ev protocol.Event) {
 		t.SnapshotSeq = ev.Seq
 
 	case protocol.EventStatusChanged:
-		if ev.Status != "" {
-			t.Info.Status = ev.Status
-			if ev.Status == protocol.StatusNeedsYou {
-				t.Info.NeedsYouReason = ev.Detail
-			} else {
-				t.Info.NeedsYouReason = ""
-			}
-			t.Info.UpdatedAt = ev.Timestamp
-			// A status transition ends any streaming output.
-			t.finalizeStreaming()
+		if ev.Status == "" {
+			// Informational progress only: update the running-strip
+			// detail without touching lifecycle status.
+			t.Progress = ev.Detail
+			break
 		}
+		t.Info.Status = ev.Status
+		if ev.Status == protocol.StatusNeedsYou {
+			t.Info.NeedsYouReason = ev.Detail
+		} else {
+			t.Info.NeedsYouReason = ""
+		}
+		switch ev.Status {
+		case protocol.StatusDone, protocol.StatusError, protocol.StatusStopped, protocol.StatusIdle:
+			t.Progress = ""
+		}
+		t.Info.UpdatedAt = ev.Timestamp
+		// A status transition ends any streaming output.
+		t.finalizeStreaming()
 	case protocol.EventTurnDone:
 		t.finalizeStreaming()
+		t.Progress = ""
 		if t.Info.Status != protocol.StatusNeedsYou {
 			t.Info.Status = protocol.StatusDone
 			t.Info.NeedsYouReason = ""
 		}
 	case protocol.EventTurnError:
 		t.finalizeStreaming()
+		t.Progress = ""
 		t.Info.Status = protocol.StatusError
 		it := t.add(KindError, ev.Seq)
 		it.Text = ev.Detail

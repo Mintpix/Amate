@@ -388,26 +388,51 @@ cwd。会话 PTY 端点对非 PTY 代理返回 `ErrUnsupported`（400）。
 | --- | --- |
 | `SendPrompt(msg, steer)` | `{"type":"prompt"\|"steer","message":...}` |
 | `Abort` | `{"type":"abort"}` |
-| `agent_start` | `status.changed` → `running` |
+| `agent_start` | `status.changed` → `running`，并重新发布当前进度 |
 | `message_update.assistantMessageEvent` | `assistantMessageEvent` 映射（见下） |
+| `message_end`（assistant） | 权威 thinking/text + 错误/中止落定（见下） |
 | `tool_execution_start/update/end` | `tool.start`/`tool.update`/`tool.end` |
 | `extension_ui_request` 对话框方法 | `approval.requested`（见下） |
-| `extension_ui_request` 即发即忘方法 | 信息事件（见下） |
-| `agent_end` | 轮次记录，不表示会话落定 |
-| `agent_settled` | `turn.done` + `status.changed` → `done`（唯一落定标记） |
+| `extension_ui_request` 即发即忘方法 | 空 `status` 的 `status.changed` 进度（见下） |
+| `agent_end` | `willRetry` 保持运行；否则 `turn.done` + `status.changed` → `done` |
+| `agent_end`（此前已报错） | 不覆盖错误；保持 `error` |
+| `agent_settled` | 幂等兜底落定；已由 `agent_end` 落定时不重复 |
 | `agent_settled`（`aborted`） | `turn.error`，状态仍为 `done` |
+| `auto_retry_start/end` | 进度提示；失败时 `turn.error` + `error` |
 | `Close` | 关闭 stdin → SIGTERM → 等待 → SIGKILL |
 
 `assistantMessageEvent` 映射：`text_delta`→`text.delta`、
 `text_end`→`text.done`、`thinking_delta`→`thinking.delta`、
 `thinking_end`→`thinking.done`、`toolcall_end`→`tool.start`
-（携带 `id`/`name`/`args`）。
+（携带 `id`/`name`/`args`）；`text_start`/`thinking_start` 重置
+对应内容索引的完成标记，`error` 立即发出错误落定。空内容的
+`text_end`/`thinking_end` 不发出空 `text.done`/`thinking.done`，也
+不覆盖已有的流式 delta。
+
+`message_end` 只处理 `role=assistant`：按内容块索引跟踪已发出的
+`text_end`/`thinking_end`，仅对尚未发出的权威内容块提取并发出
+`text.done`/`thinking.done`（支持无 delta、仅 delta、多块和混合
+流式/权威内容）；`stopReason=="aborted"` 优先于普通错误处理，发出
+`turn.error` 后状态为 `done`；否则 `stopReason=="error"` 或
+`errorMessage` 非空时立即发出 `status.changed` → `error` 与完整
+`errorMessage` 的 `turn.error`，并锁定本回合已落定，后续
+`agent_end`/`agent_settled` 不得改写为 `done`。普通
+`stop`/`toolUse` 不落定。`agent_end.messages` 只兜底解析最后一条
+assistant 消息（早先回合的回复已经通过流事件交付，绝不重复），
+`willRetry=true` 时不落定。
 
 对话框方法只有 `select`/`confirm`/`input`/`editor`：适配器先注册
 待决请求，再发出 `approval.requested`，pi 阻塞等待携带匹配 `id`
 的 `extension_ui_response`；其余 `extension_ui_request` 方法
-（`notify`/`setStatus`/…）是即发即忘，只转成信息性
-`status.changed` 事件，不回复也不阻塞。`ResolveApproval` 写
+（`notify`/`setStatus`/`setWidget`/`setTitle` 等）是即发即忘，不回复也
+不阻塞，绝不改变会话生命周期状态。适配器把 `setStatus` 按
+`statusKey` 聚合、缺失/空 `statusText` 清除该键、剥离 ANSI 转义，
+把 `notify` 的 `message`（按 `notifyType` 标注 warning/error）与活跃
+状态合成为空 `status` 的 `status.changed` 进度事件；`setWidget`
+仅记录摘要。`agent_start` 时重新发布当前进度；回合落定后的迟到
+进度只更新适配器内部状态，不重新发出，避免覆盖 `done`/`error`。
+
+`ResolveApproval` 写
 `extension_ui_response`：`confirm` 用 `confirmed`，
 `select`/`input`/`editor` 用 `value`（可为空），取消用 `cancelled`；先交付
 给代理，成功后才发出 `approval.resolved`——写失败恢复待决项供
@@ -417,8 +442,17 @@ cwd。会话 PTY 端点对非 PTY 代理返回 `ErrUnsupported`（400）。
 
 RPC 模式没有会话头部记录；会话 id / 文件来自 `get_state`。运行中
 再次 `SendPrompt` 必须使用 `steer`（或显式 `follow_up`）——普通
-`prompt` 在流式进行中会被 pi 拒绝。`Abort` 发送 `abort` 并等待
-会话回到空闲（以 `agent_settled` 为准，而非仅 `agent_end`）。
+`prompt` 在流式进行中会被 pi 拒绝。适配器跟踪运行/启动中状态：
+空闲时收到 `steer` 会退化为 `prompt`（pi 在空闲时会把 `steer` 永久
+排队而不启动运行），真正运行或启动中的并发输入仍用 `steer`。
+新回合的 `turnSettled`/`turnFailed`/内容索引状态由 `agent_start`
+重置，不在 `SendPrompt` 发出命令前提前清除：上一回合迟到的
+`agent_settled` 不能落定下一回合，快速 `agent_end` 也不会留下过期的
+`runActive`；普通 `prompt`/`steer` 命令被拒绝时不改写当前活跃状态。
+`agent_start` 还会重新发布当前进度，避免启动阶段的 `notify`/
+`setStatus` 文本丢失。`Abort` 发送 `abort` 并等待会话回到空闲（以
+`agent_settled` 为准，而非仅 `agent_end`）；但正常回合完成由
+`agent_end` 立即落定，避免只依赖 `agent_settled` 而卡在 `running`。
 
 `prompt` 响应 `data.disposition == "handled"` 表示没有启动运行——
 适配器发出 `turn.done`（"prompt handled, no run started"），因此

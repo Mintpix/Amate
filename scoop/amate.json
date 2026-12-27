@@ -1,11 +1,11 @@
 {
-    "version": "0.2.8",
+    "version": "0.2.9",
     "description": "Amate — headless amated daemon, amate CLI and MyGo client for driving coding agents",
     "homepage": "https://github.com/Mintpix/Amate",
     "license": "MIT",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/Mintpix/Amate/releases/download/v0.2.8/amate-setup-0.2.8-amd64.exe",
+            "url": "https://github.com/Mintpix/Amate/releases/download/v0.2.9/amate-setup-0.2.9-amd64.exe",
             "hash": "03ce8bd156631092ba3917606639d05f88980c4970a1ac96346d686e42351161"
         }
     },

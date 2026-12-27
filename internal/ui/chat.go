@@ -472,7 +472,11 @@ func (a *App) runningStatusStrip() {
 	ui.Show(func() bool {
 		a.threadsVer.Get()
 		id := a.activeID.Get()
-		return id != "" && a.threadRunning(id)
+		if id == "" {
+			return false
+		}
+		th := a.threads[id]
+		return th != nil && (th.Info.Status == protocol.StatusRunning || th.Progress != "")
 	}, func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center),
 			s.Padding(6, 10), s.Radius(8), s.Background(raisedColor),
@@ -497,6 +501,23 @@ func (a *App) runningStatusParts() (label, detail string) {
 	if th == nil {
 		return "Running…", ""
 	}
+	if th.Info.Status != protocol.StatusRunning {
+		// Startup setStatus/notify progress may exist before the first
+		// message; show it honestly without claiming the agent runs.
+		return "Idle", th.Progress
+	}
+	label, detail = a.activityStatusParts(th)
+	if th.Progress != "" {
+		if detail == "Waiting for the first token" || detail == "" {
+			detail = th.Progress
+		} else {
+			detail = th.Progress + " · " + detail
+		}
+	}
+	return label, detail
+}
+
+func (a *App) activityStatusParts(th *SessionThread) (label, detail string) {
 	if th.openThinking != nil && th.openThinking.Streaming {
 		return "Thinking…", "Streaming reasoning"
 	}

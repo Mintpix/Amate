@@ -140,6 +140,18 @@ func fakePiRPCMain() {
 		delete(m, "t")
 		emit(m)
 	}
+	if os.Getenv("GO_AMATE_FAKE_PI_STARTUP") == "1" {
+		emitEvent(map[string]any{"t": "extension_ui_request", "method": "notify",
+			"message": "Advisor restored: test", "notifyType": "info"})
+		emitEvent(map[string]any{"t": "extension_ui_request", "method": "setStatus",
+			"statusKey": "pi-lens-lsp", "statusText": "\x1b[38;2;135;144;149mLSP ✗\x1b[39m"})
+		emitEvent(map[string]any{"t": "extension_ui_request", "method": "setStatus",
+			"statusKey": "sync"})
+		emitEvent(map[string]any{"t": "extension_ui_request", "method": "setWidget",
+			"widgetKey": "sync:attention"})
+		emitEvent(map[string]any{"t": "extension_ui_request", "method": "setStatus",
+			"statusKey": "magpie", "statusText": "magpie worker"})
+	}
 
 	sc := bufio.NewScanner(os.Stdin)
 	sc.Buffer(make([]byte, 0, 1<<20), 64<<20)
@@ -176,6 +188,131 @@ func fakePiRPCMain() {
 						`"data":{"disposition":"handled","disposition":[]}}`+"\n",
 					cmd.ID, cmd.Type)
 				out.Flush()
+				continue
+			}
+			switch cmd.Message {
+			case "late_settle":
+				resp(cmd.ID, cmd.Type, map[string]any{"disposition": "started"})
+				emitEvent(map[string]any{"t": "agent_start"})
+				emitEvent(map[string]any{"t": "message_start", "message": map[string]any{"role": "assistant"}})
+				emitEvent(map[string]any{"t": "message_update", "assistantMessageEvent": map[string]any{
+					"type": "text_end", "contentIndex": 0, "content": "first reply"}})
+				emitEvent(map[string]any{"t": "message_end", "message": map[string]any{
+					"role": "assistant", "stopReason": "stop",
+					"content": []any{map[string]any{"type": "text", "text": "first reply"}}}})
+				emitEvent(map[string]any{"t": "agent_end", "messages": []any{}, "willRetry": false})
+				time.Sleep(150 * time.Millisecond)
+				emitEvent(map[string]any{"t": "agent_settled", "aborted": false})
+				continue
+			case "active_steer_start":
+				resp(cmd.ID, cmd.Type, map[string]any{"disposition": "started"})
+				emitEvent(map[string]any{"t": "agent_start"})
+				continue
+			case "steer-now":
+				resp(cmd.ID, cmd.Type, map[string]any{"disposition": "queued"})
+				emitEvent(map[string]any{"t": "message_start", "message": map[string]any{"role": "assistant"}})
+				emitEvent(map[string]any{"t": "message_update", "assistantMessageEvent": map[string]any{
+					"type": "text_end", "contentIndex": 0, "content": "steer via " + cmd.Type}})
+				emitEvent(map[string]any{"t": "message_end", "message": map[string]any{
+					"role": "assistant", "stopReason": "stop",
+					"content": []any{map[string]any{"type": "text", "text": "steer via " + cmd.Type}}}})
+				emitEvent(map[string]any{"t": "agent_end", "messages": []any{}, "willRetry": false})
+				emitEvent(map[string]any{"t": "agent_settled", "aborted": false})
+				continue
+			case "empty_text_end":
+				resp(cmd.ID, cmd.Type, map[string]any{"disposition": "started"})
+				emitEvent(map[string]any{"t": "agent_start"})
+				emitEvent(map[string]any{"t": "message_start", "message": map[string]any{"role": "assistant"}})
+				emitEvent(map[string]any{"t": "message_update", "assistantMessageEvent": map[string]any{
+					"type": "text_delta", "contentIndex": 0, "delta": "streamed "}})
+				emitEvent(map[string]any{"t": "message_update", "assistantMessageEvent": map[string]any{
+					"type": "text_end", "contentIndex": 0, "content": ""}})
+				emitEvent(map[string]any{"t": "message_end", "message": map[string]any{
+					"role": "assistant", "stopReason": "stop",
+					"content": []any{map[string]any{"type": "text", "text": "streamed final"}}}})
+				emitEvent(map[string]any{"t": "agent_end", "messages": []any{}, "willRetry": false})
+				emitEvent(map[string]any{"t": "agent_settled", "aborted": false})
+				continue
+			case "multi_tool_turn":
+				resp(cmd.ID, cmd.Type, map[string]any{"disposition": "started"})
+				emitEvent(map[string]any{"t": "agent_start"})
+				emitEvent(map[string]any{"t": "message_start", "message": map[string]any{"role": "assistant"}})
+				emitEvent(map[string]any{"t": "message_update", "assistantMessageEvent": map[string]any{
+					"type": "text_end", "contentIndex": 0, "content": "first reply"}})
+				firstMsg := map[string]any{
+					"role": "assistant", "stopReason": "toolUse",
+					"content": []any{map[string]any{"type": "text", "text": "first reply"}},
+				}
+				emitEvent(map[string]any{"t": "message_end", "message": firstMsg})
+				emitEvent(map[string]any{"t": "turn_end", "message": firstMsg})
+				emitEvent(map[string]any{"t": "message_start", "message": map[string]any{"role": "assistant"}})
+				emitEvent(map[string]any{"t": "message_update", "assistantMessageEvent": map[string]any{
+					"type": "text_delta", "contentIndex": 1, "delta": "partial second"}})
+				secondMsg := map[string]any{
+					"role": "assistant", "stopReason": "stop",
+					"content": []any{
+						map[string]any{"type": "thinking", "thinking": "second thought"},
+						map[string]any{"type": "text", "text": "second authoritative"},
+					},
+				}
+				emitEvent(map[string]any{"t": "agent_end", "messages": []any{firstMsg, secondMsg}, "willRetry": false})
+				emitEvent(map[string]any{"t": "agent_settled", "aborted": false})
+				continue
+			case "simple":
+				resp(cmd.ID, cmd.Type, map[string]any{"disposition": "started"})
+				emitEvent(map[string]any{"t": "agent_start"})
+				emitEvent(map[string]any{"t": "message_start", "message": map[string]any{"role": "assistant"}})
+				emitEvent(map[string]any{"t": "message_update", "assistantMessageEvent": map[string]any{
+					"type": "text_end", "contentIndex": 0, "content": "reply via " + cmd.Type}})
+				emitEvent(map[string]any{"t": "message_end", "message": map[string]any{
+					"role": "assistant", "stopReason": "stop",
+					"content": []any{map[string]any{"type": "text", "text": "reply via " + cmd.Type}}}})
+				emitEvent(map[string]any{"t": "agent_end", "messages": []any{}, "willRetry": false})
+				emitEvent(map[string]any{"t": "agent_settled", "aborted": false})
+				continue
+			case "message_end_only":
+				resp(cmd.ID, cmd.Type, map[string]any{"disposition": "started"})
+				emitEvent(map[string]any{"t": "agent_start"})
+				emitEvent(map[string]any{"t": "message_start", "message": map[string]any{"role": "assistant"}})
+				emitEvent(map[string]any{"t": "message_update", "assistantMessageEvent": map[string]any{
+					"type": "text_delta", "contentIndex": 1, "delta": "partial "}})
+				emitEvent(map[string]any{"t": "message_end", "message": map[string]any{
+					"role": "assistant", "stopReason": "stop",
+					"content": []any{
+						map[string]any{"type": "thinking", "thinking": "deep thought"},
+						map[string]any{"type": "text", "text": "Authoritative reply"},
+						map[string]any{"type": "text", "text": "Second block"},
+					}}})
+				emitEvent(map[string]any{"t": "agent_end", "messages": []any{}, "willRetry": false})
+				emitEvent(map[string]any{"t": "agent_settled", "aborted": false})
+				continue
+			case "error_only":
+				resp(cmd.ID, cmd.Type, map[string]any{"disposition": "started"})
+				emitEvent(map[string]any{"t": "agent_start"})
+				emitEvent(map[string]any{"t": "message_start", "message": map[string]any{"role": "assistant"}})
+				emitEvent(map[string]any{"t": "message_end", "message": map[string]any{
+					"role": "assistant", "stopReason": "error",
+					"errorMessage": "Error only, no agent_end"}})
+				continue
+			case "message_end_error":
+				resp(cmd.ID, cmd.Type, map[string]any{"disposition": "started"})
+				emitEvent(map[string]any{"t": "agent_start"})
+				emitEvent(map[string]any{"t": "message_start", "message": map[string]any{"role": "assistant"}})
+				emitEvent(map[string]any{"t": "message_end", "message": map[string]any{
+					"role": "assistant", "stopReason": "error",
+					"errorMessage": "API rate limit exceeded: 429 too many requests",
+					"content":      []any{}}})
+				emitEvent(map[string]any{"t": "agent_end", "messages": []any{}, "willRetry": false})
+				emitEvent(map[string]any{"t": "agent_settled", "aborted": false})
+				emitEvent(map[string]any{"t": "queue_update", "steering": []string{}, "followUp": []string{}})
+				continue
+			case "agent_end_only":
+				resp(cmd.ID, cmd.Type, map[string]any{"disposition": "started"})
+				emitEvent(map[string]any{"t": "agent_start"})
+				emitEvent(map[string]any{"t": "message_start", "message": map[string]any{"role": "assistant"}})
+				emitEvent(map[string]any{"t": "message_update", "assistantMessageEvent": map[string]any{
+					"type": "text_end", "contentIndex": 0, "content": "Reply via agent_end"}})
+				emitEvent(map[string]any{"t": "agent_end", "messages": []any{}, "willRetry": false})
 				continue
 			}
 			resp(cmd.ID, cmd.Type, map[string]any{"disposition": "started"})
@@ -237,6 +374,15 @@ func fakePiConfig(t *testing.T) PiConfig {
 	}
 }
 
+// startupPiConfig emits real-pi-shaped fire-and-forget extension UI
+// notifications before reading commands.
+func startupPiConfig(t *testing.T) PiConfig {
+	t.Helper()
+	cfg := fakePiConfig(t)
+	cfg.Env = append(cfg.Env, "GO_AMATE_FAKE_PI_STARTUP=1")
+	return cfg
+}
+
 // dialogPiConfig spawns the fake pi that exercises all extension UI
 // dialog kinds in order.
 func dialogPiConfig(t *testing.T) PiConfig {
@@ -287,13 +433,13 @@ func (c *collectSink) waitFor(t *testing.T, pred func(protocol.Event) bool, what
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		c.mu.Lock()
-		for _, e := range c.evs {
+		snapshot := append([]protocol.Event(nil), c.evs...)
+		c.mu.Unlock()
+		for _, e := range snapshot {
 			if pred(e) {
-				c.mu.Unlock()
 				return e
 			}
 		}
-		c.mu.Unlock()
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatalf("timed out waiting for %s; events: %v", what, c.types())
@@ -301,7 +447,9 @@ func (c *collectSink) waitFor(t *testing.T, pred func(protocol.Event) bool, what
 }
 
 func (c *collectSink) types() []string {
-	var out []string
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]string, 0, len(c.evs))
 	for _, e := range c.evs {
 		out = append(out, string(e.Type))
 	}
@@ -658,5 +806,351 @@ func TestPiCloseWaitsForProcessExit(t *testing.T) {
 	case <-pa.waited:
 	default:
 		t.Fatal("Close returned before cmd.Wait() completed")
+	}
+}
+
+// Real pi 1.12 emits fire-and-forget extension UI notifications
+// (notify/setStatus/setWidget) during startup. They must feed live
+// progress without marking an idle session running, and an idle first
+// message must go out as `prompt`, never a queued `steer`.
+func TestPiStartupUIProgressDoesNotMarkRunningAndIdleSteerUsesPrompt(t *testing.T) {
+	cs := &collectSink{}
+	a := NewPiAdapter("sess-startup", startupPiConfig(t), cs.sink)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := a.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close(ctx)
+
+	ev := cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventStatusChanged && e.Status == "" &&
+			strings.Contains(e.Detail, "Advisor restored: test") &&
+			strings.Contains(e.Detail, "LSP ✗") &&
+			strings.Contains(e.Detail, "magpie worker")
+	}, "startup progress", 5*time.Second)
+	if strings.ContainsRune(ev.Detail, 0x1b) {
+		t.Fatalf("ANSI escape leaked into progress: %q", ev.Detail)
+	}
+	for _, e := range cs.ofType(protocol.EventStatusChanged) {
+		if e.Status != "" {
+			t.Fatalf("startup notification changed lifecycle status: %+v", e)
+		}
+	}
+
+	// Sending with steer=true on an idle adapter must fall back to
+	// prompt; the fake echoes the actual command type in its reply.
+	if err := a.SendPrompt(ctx, "simple", true); err != nil {
+		t.Fatal(err)
+	}
+	cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventTextDone && e.Text == "reply via prompt"
+	}, "prompt fallback reply", 5*time.Second)
+	for _, e := range cs.ofType(protocol.EventTextDone) {
+		if strings.Contains(e.Text, "reply via steer") {
+			t.Fatalf("idle steer was sent as steer: %+v", e)
+		}
+	}
+	cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventStatusChanged && e.Status == protocol.StatusDone
+	}, "done status", 5*time.Second)
+}
+
+func TestPiFireAndForgetProgressKeyedClear(t *testing.T) {
+	cs := &collectSink{}
+	a := NewPiAdapter("sess-progress", PiConfig{}, cs.sink).(*piAdapter)
+	for _, rec := range []string{
+		`{"type":"extension_ui_request","method":"setStatus","statusKey":"a","statusText":"\u001b[31mAlpha\u001b[0m"}`,
+		`{"type":"extension_ui_request","method":"setStatus","statusKey":"b","statusText":"Beta"}`,
+		`{"type":"extension_ui_request","method":"notify","message":"Heads up","notifyType":"warning"}`,
+		`{"type":"extension_ui_request","method":"setWidget","widgetKey":"w"}`,
+		`{"type":"extension_ui_request","method":"setStatus","statusKey":"a"}`,
+	} {
+		a.handleRecord([]byte(rec))
+	}
+	var details []string
+	for _, e := range cs.ofType(protocol.EventStatusChanged) {
+		if e.Status != "" {
+			t.Fatalf("fire-and-forget emitted lifecycle status: %+v", e)
+		}
+		details = append(details, e.Detail)
+	}
+	if len(details) == 0 {
+		t.Fatal("no progress details emitted")
+	}
+	last := details[len(details)-1]
+	if strings.Contains(last, "Alpha") || strings.ContainsRune(last, 0x1b) {
+		t.Fatalf("keyed clear/ANSI handling wrong: %q", last)
+	}
+	if !strings.Contains(last, "warning: Heads up") || !strings.Contains(last, "Beta") {
+		t.Fatalf("progress missing notify/Beta: %q", last)
+	}
+	if !strings.Contains(details[0], "Alpha") {
+		t.Fatalf("initial ANSI status missing Alpha: %q", details[0])
+	}
+}
+
+// Real-pi end-of-turn chronology: message_end carries authoritative
+// content / stopReason errors, agent_end settles when no later error
+// occurred, and a settled error must not be overwritten by a trailing
+// agent_end/agent_settled.
+func TestPiMessageEndAgentEndAndErrorLifecycle(t *testing.T) {
+	cs := &collectSink{}
+	a := NewPiAdapter("sess-lifecycle", fakePiConfig(t), cs.sink)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := a.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close(ctx)
+	pa := a.(*piAdapter)
+	barrier := func() {
+		t.Helper()
+		if _, err := pa.command(ctx, map[string]any{"type": "get_state"}); err != nil {
+			t.Fatalf("get_state barrier: %v", err)
+		}
+	}
+
+	countStatus := func(st protocol.SessionStatus) int {
+		n := 0
+		for _, e := range cs.ofType(protocol.EventStatusChanged) {
+			if e.Status == st {
+				n++
+			}
+		}
+		return n
+	}
+
+	if err := a.SendPrompt(ctx, "message_end_only", false); err != nil {
+		t.Fatal(err)
+	}
+	cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventTextDone && e.Text == "Authoritative reply\n\nSecond block"
+	}, "authoritative text", 5*time.Second)
+	cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventThinkingDone && e.Thinking == "deep thought"
+	}, "authoritative thinking", 5*time.Second)
+	cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventTurnDone
+	}, "turn done from agent_end", 5*time.Second)
+	cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventStatusChanged && e.Status == protocol.StatusDone
+	}, "done from agent_end", 5*time.Second)
+	barrier()
+	if n := len(cs.ofType(protocol.EventTurnDone)); n != 1 {
+		t.Fatalf("turn.done count = %d, want 1 (agent_end + agent_settled dedup)", n)
+	}
+	if n := countStatus(protocol.StatusDone); n != 1 {
+		t.Fatalf("done status count = %d, want 1", n)
+	}
+	if n := len(cs.ofType(protocol.EventTurnError)); n != 0 {
+		t.Fatalf("unexpected turn.error: %+v", cs.ofType(protocol.EventTurnError))
+	}
+
+	doneBefore := len(cs.ofType(protocol.EventTurnDone))
+	statusDoneBefore := countStatus(protocol.StatusDone)
+	if err := a.SendPrompt(ctx, "message_end_error", false); err != nil {
+		t.Fatal(err)
+	}
+	errEv := cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventTurnError && strings.Contains(e.Detail, "API rate limit exceeded: 429")
+	}, "message_end error", 5*time.Second)
+	if !errEv.IsError {
+		t.Fatalf("turn error IsError=false: %+v", errEv)
+	}
+	cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventStatusChanged && e.Status == protocol.StatusError
+	}, "error status", 5*time.Second)
+	barrier()
+	if n := len(cs.ofType(protocol.EventTurnDone)); n != doneBefore {
+		t.Fatalf("error turn emitted turn.done: %d -> %d", doneBefore, n)
+	}
+	if n := countStatus(protocol.StatusDone); n != statusDoneBefore {
+		t.Fatalf("error turn emitted done status: %d -> %d", statusDoneBefore, n)
+	}
+
+	if err := a.SendPrompt(ctx, "agent_end_only", false); err != nil {
+		t.Fatal(err)
+	}
+	cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventTextDone && e.Text == "Reply via agent_end"
+	}, "agent_end reply", 5*time.Second)
+	cs.waitFor(t, func(e protocol.Event) bool {
+		return len(cs.ofType(protocol.EventTurnDone)) == doneBefore+1
+	}, "agent_end-only turn.done", 5*time.Second)
+	cs.waitFor(t, func(e protocol.Event) bool {
+		return countStatus(protocol.StatusDone) == statusDoneBefore+1
+	}, "agent_end-only done status", 5*time.Second)
+}
+
+// A trailing agent_settled from the previous turn must not settle the
+// next prompt while its prompt command is still in flight.
+func TestPiLateSettledDoesNotSettleNextPrompt(t *testing.T) {
+	cs := &collectSink{}
+	a := NewPiAdapter("sess-late", fakePiConfig(t), cs.sink)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := a.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close(ctx)
+
+	if err := a.SendPrompt(ctx, "late_settle", false); err != nil {
+		t.Fatal(err)
+	}
+	cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventTextDone && e.Text == "first reply"
+	}, "first reply", 5*time.Second)
+	cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventTurnDone
+	}, "first done", 5*time.Second)
+	if err := a.SendPrompt(ctx, "simple", false); err != nil {
+		t.Fatal(err)
+	}
+	cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventTextDone && e.Text == "reply via prompt"
+	}, "second reply", 5*time.Second)
+	if _, err := a.(*piAdapter).command(ctx, map[string]any{"type": "get_state"}); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(cs.ofType(protocol.EventTurnDone)); n != 2 {
+		t.Fatalf("turn.done count = %d, want 2 (late settled must not settle next prompt): %+v",
+			n, cs.ofType(protocol.EventTurnDone))
+	}
+	var doneStatuses int
+	for _, e := range cs.ofType(protocol.EventStatusChanged) {
+		if e.Status == protocol.StatusDone {
+			doneStatuses++
+		}
+	}
+	if doneStatuses != 2 {
+		t.Fatalf("status done count = %d, want 2", doneStatuses)
+	}
+}
+
+// Genuine steering while a run is active must still go out as steer.
+func TestPiActiveSteerKeepsSteer(t *testing.T) {
+	cs := &collectSink{}
+	a := NewPiAdapter("sess-steer", fakePiConfig(t), cs.sink)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := a.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close(ctx)
+
+	if err := a.SendPrompt(ctx, "active_steer_start", false); err != nil {
+		t.Fatal(err)
+	}
+	cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventStatusChanged && e.Status == protocol.StatusRunning
+	}, "running", 5*time.Second)
+	if err := a.SendPrompt(ctx, "steer-now", true); err != nil {
+		t.Fatal(err)
+	}
+	cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventTextDone && e.Text == "steer via steer"
+	}, "steer reply", 5*time.Second)
+	cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventTurnDone
+	}, "steer done", 5*time.Second)
+}
+
+// Error-only turn: a message_end error settles the run immediately even
+// when pi never sends agent_end or agent_settled.
+func TestPiErrorOnlyMessageEndSettlesWithoutAgentEnd(t *testing.T) {
+	cs := &collectSink{}
+	a := NewPiAdapter("sess-error-only", fakePiConfig(t), cs.sink)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := a.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close(ctx)
+
+	if err := a.SendPrompt(ctx, "error_only", false); err != nil {
+		t.Fatal(err)
+	}
+	cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventTurnError &&
+			strings.Contains(e.Detail, "Error only, no agent_end")
+	}, "error only", 5*time.Second)
+	cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventStatusChanged && e.Status == protocol.StatusError
+	}, "error status", 5*time.Second)
+	if _, err := a.(*piAdapter).command(ctx, map[string]any{"type": "get_state"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := cs.ofType(protocol.EventTurnDone); len(got) != 0 {
+		t.Fatalf("error-only turn emitted done: %+v", got)
+	}
+	if got := cs.ofType(protocol.EventStatusChanged); len(got) == 0 {
+		t.Fatal("no status events")
+	} else {
+		last := got[len(got)-1]
+		if last.Status != protocol.StatusError {
+			t.Fatalf("last status = %q, want error", last.Status)
+		}
+	}
+}
+
+// Multi-message tool turns must not duplicate earlier assistant content
+// and empty text_end must not erase valid deltas/message_end content.
+func TestPiMultiAssistantContentAndEmptyTextEnd(t *testing.T) {
+	cs := &collectSink{}
+	a := NewPiAdapter("sess-multi", fakePiConfig(t), cs.sink)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := a.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close(ctx)
+
+	if err := a.SendPrompt(ctx, "multi_tool_turn", false); err != nil {
+		t.Fatal(err)
+	}
+	cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventTextDone && e.Text == "second authoritative"
+	}, "second authoritative", 5*time.Second)
+	cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventThinkingDone && e.Thinking == "second thought"
+	}, "second thinking", 5*time.Second)
+	cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventTurnDone
+	}, "multi done", 5*time.Second)
+	if _, err := a.(*piAdapter).command(ctx, map[string]any{"type": "get_state"}); err != nil {
+		t.Fatal(err)
+	}
+	var firstCount, laterCount int
+	for _, e := range cs.ofType(protocol.EventTextDone) {
+		switch e.Text {
+		case "first reply":
+			firstCount++
+		case "second authoritative":
+			laterCount++
+		}
+	}
+	if firstCount != 1 || laterCount != 1 {
+		t.Fatalf("text.done duplicates: first=%d later=%d all=%+v",
+			firstCount, laterCount, cs.ofType(protocol.EventTextDone))
+	}
+
+	doneBefore := len(cs.ofType(protocol.EventTurnDone))
+	if err := a.SendPrompt(ctx, "empty_text_end", false); err != nil {
+		t.Fatal(err)
+	}
+	cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventTextDone && e.Text == "streamed final"
+	}, "streamed final", 5*time.Second)
+	cs.waitFor(t, func(e protocol.Event) bool {
+		return len(cs.ofType(protocol.EventTurnDone)) == doneBefore+1
+	}, "empty text end done", 5*time.Second)
+	if _, err := a.(*piAdapter).command(ctx, map[string]any{"type": "get_state"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range cs.ofType(protocol.EventTextDone) {
+		if e.Text == "" {
+			t.Fatal("empty text_end emitted an empty text.done")
+		}
 	}
 }

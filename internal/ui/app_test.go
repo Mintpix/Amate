@@ -33,14 +33,15 @@ type mockBackend struct {
 	snapGate   chan struct{}
 	snapCalled chan struct{}
 
-	prompts    []string
-	aborts     []string
-	keys       []string
-	resolved   []resolvedDec
-	healthErr  error
-	promptErr  error
-	deleteErr  error
-	promptGate chan struct{}
+	prompts      []string
+	promptSteers []bool
+	aborts       []string
+	keys         []string
+	resolved     []resolvedDec
+	healthErr    error
+	promptErr    error
+	deleteErr    error
+	promptGate   chan struct{}
 
 	eventsAfter        []int64
 	streamAfter        []int64
@@ -55,6 +56,7 @@ type mockBackend struct {
 	streamCtxs         []context.Context
 	eventsCalls        int
 	streamOnly         map[string][]protocol.Event
+	streamLive         map[string]chan protocol.Event
 	diffGate           *paneGate
 
 	gitStatus      protocol.GitStatus
@@ -126,6 +128,7 @@ type resolvedDec struct {
 func newMock() *mockBackend {
 	return &mockBackend{
 		events:      map[string][]protocol.Event{},
+		streamLive:  map[string]chan protocol.Event{},
 		briefs:      map[string]protocol.Brief{},
 		fileTrees:   map[string]protocol.FileTreeResponse{},
 		fileReads:   map[string]protocol.FileReadResponse{},
@@ -257,27 +260,46 @@ func (m *mockBackend) StreamEvents(ctx context.Context, id string, afterSeq int6
 		m.mu.Unlock()
 		return afterSeq, err
 	}
+	src := append([]protocol.Event(nil), m.events[id]...)
+	if s2, ok := m.streamOnly[id]; ok {
+		src = append([]protocol.Event(nil), s2...)
+	}
+	streamErr := m.streamErr
+	live := m.streamLive[id]
 	m.mu.Unlock()
 	last := afterSeq
-	src := m.events[id]
-	if s2, ok := m.streamOnly[id]; ok {
-		src = s2
-	}
 	for _, e := range src {
 		if e.Seq > afterSeq {
 			onEvent(e)
 			last = e.Seq
 		}
 	}
-	if m.streamErr != nil {
-		return last, m.streamErr
+	if streamErr != nil {
+		return last, streamErr
 	}
-	<-ctx.Done()
-	return last, ctx.Err()
+	if live == nil {
+		<-ctx.Done()
+		return last, ctx.Err()
+	}
+	for {
+		select {
+		case ev, ok := <-live:
+			if !ok {
+				return last, errors.New("stream closed")
+			}
+			if ev.Seq > last {
+				onEvent(ev)
+				last = ev.Seq
+			}
+		case <-ctx.Done():
+			return last, ctx.Err()
+		}
+	}
 }
 func (m *mockBackend) SendPrompt(ctx context.Context, id, message string, steer bool) error {
 	m.mu.Lock()
 	m.prompts = append(m.prompts, id+":"+message)
+	m.promptSteers = append(m.promptSteers, steer)
 	gate := m.promptGate
 	m.mu.Unlock()
 	if gate != nil {

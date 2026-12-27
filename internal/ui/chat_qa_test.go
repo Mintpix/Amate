@@ -316,6 +316,197 @@ func TestAnsweredRecordRunningStatusAndSteerHint(t *testing.T) {
 	}
 }
 
+func TestStartupProgressDoesNotMakeIdleSessionSteer(t *testing.T) {
+	a, m := seedApp(t)
+	tt := newTester(t, a.View, 1280, 800)
+	tt.Frame()
+	selectSession(t, tt, a, "s-1")
+	th := a.threads["s-1"]
+	if th.Info.Status != protocol.StatusIdle {
+		t.Fatalf("seed status = %s", th.Info.Status)
+	}
+	th.ApplyEvent(protocol.Event{
+		Seq: 10, SessionID: "s-1", Type: protocol.EventStatusChanged,
+		Detail: "Advisor restored: test · LSP ✗ · magpie worker",
+	})
+	a.syncThreadByID("s-1")
+	tt.Frame()
+	if th.Info.Status != protocol.StatusIdle {
+		t.Fatalf("progress event changed status to %s", th.Info.Status)
+	}
+	if !textsHave(tt, "Advisor restored: test · LSP ✗ · magpie worker") {
+		t.Fatalf("idle progress missing from status strip: %q", tt.Texts())
+	}
+	if label, _ := a.runningStatusParts(); label != "Idle" {
+		t.Fatalf("idle progress label = %q, want Idle", label)
+	}
+	if textsHave(tt, "Running…") || textsHave(tt, "Waiting for the first token") {
+		t.Fatalf("idle session rendered running strip: %q", tt.Texts())
+	}
+	typeInto(t, tt, "Message", "hello")
+	click(t, tt, "Send")
+	waitUI(t, tt, func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return len(m.prompts) == 1 && len(m.promptSteers) == 1
+	})
+	m.mu.Lock()
+	steer := m.promptSteers[0]
+	m.mu.Unlock()
+	if steer {
+		t.Fatal("idle session sent first message as steer")
+	}
+}
+
+// Async replay/SSE regression: startup progress on idle must not steer,
+// live progress must render while a text bubble streams, reconnect replays
+// completion events, and an error turn must end running with full detail.
+func TestAsyncStartupProgressLiveCompletionErrorAndReplay(t *testing.T) {
+	a, m := seedApp(t)
+	a.SetAsync(true)
+	live1 := make(chan protocol.Event, 8)
+	m.mu.Lock()
+	m.events["s-1"] = []protocol.Event{{
+		Seq: 1, SessionID: "s-1", Type: protocol.EventStatusChanged,
+		Detail: "Startup restored: test · LSP ✗",
+	}}
+	m.streamLive["s-1"] = live1
+	m.mu.Unlock()
+	tt := newTester(t, a.View, 1280, 800)
+	tt.Frame()
+	selectSession(t, tt, a, "s-1")
+	waitUI(t, tt, func() bool {
+		return a.threads["s-1"].LastSeq() >= 1 &&
+			textsHave(tt, "Startup restored: test · LSP ✗") &&
+			!textsHave(tt, "Waiting for the first token")
+	})
+	if a.threads["s-1"].Info.Status != protocol.StatusIdle {
+		t.Fatalf("startup progress changed status to %s", a.threads["s-1"].Info.Status)
+	}
+	typeInto(t, tt, "Message", "first async prompt")
+	click(t, tt, "Send")
+	waitUI(t, tt, func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return len(m.prompts) == 1 && len(m.promptSteers) == 1
+	})
+	m.mu.Lock()
+	firstSteer := m.promptSteers[0]
+	m.mu.Unlock()
+	if firstSteer {
+		t.Fatal("async idle session sent first message as steer")
+	}
+
+	live1 <- protocol.Event{Seq: 2, SessionID: "s-1", Type: protocol.EventStatusChanged, Status: protocol.StatusRunning}
+	live1 <- protocol.Event{Seq: 3, SessionID: "s-1", Type: protocol.EventStatusChanged, Detail: "LSP ✗ · magpie worker"}
+	live1 <- protocol.Event{Seq: 4, SessionID: "s-1", Type: protocol.EventTextDelta, Delta: "partial reply"}
+	waitUI(t, tt, func() bool {
+		th := a.threads["s-1"]
+		return th.LastSeq() >= 4 && th.Info.Status == protocol.StatusRunning &&
+			textsHave(tt, "LSP ✗ · magpie worker") &&
+			textsHave(tt, "Streaming response") && textsHave(tt, "partial reply")
+	})
+
+	// Disconnect, persist the final events server-side, and reconnect.
+	live2 := make(chan protocol.Event, 8)
+	m.mu.Lock()
+	m.events["s-1"] = append(m.events["s-1"],
+		protocol.Event{Seq: 5, SessionID: "s-1", Type: protocol.EventTextDone, Text: "final reply"},
+		protocol.Event{Seq: 6, SessionID: "s-1", Type: protocol.EventTurnDone},
+		protocol.Event{Seq: 7, SessionID: "s-1", Type: protocol.EventStatusChanged, Status: protocol.StatusDone},
+	)
+	m.streamLive["s-1"] = live2
+	m.mu.Unlock()
+	close(live1)
+	waitUI(t, tt, func() bool {
+		th := a.threads["s-1"]
+		return th.LastSeq() >= 7 && th.Info.Status == protocol.StatusDone &&
+			textsHave(tt, "final reply") && !textsHave(tt, "partial reply") &&
+			!textsHave(tt, "Streaming response") && !textsHave(tt, "stream closed")
+	})
+	if th := a.threads["s-1"]; th.Progress != "" {
+		t.Fatalf("done status kept progress %q", th.Progress)
+	}
+	m.mu.Lock()
+	afters := append([]int64(nil), m.streamAfter...)
+	m.mu.Unlock()
+	replayed := false
+	for _, seq := range afters {
+		if seq >= 4 {
+			replayed = true
+		}
+	}
+	if !replayed || len(afters) < 2 {
+		t.Fatalf("reconnect after_seq values = %v, want replay after >=4", afters)
+	}
+
+	// Second turn: full error must end running immediately.
+	typeInto(t, tt, "Message", "second async prompt")
+	click(t, tt, "Send")
+	waitUI(t, tt, func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return len(m.prompts) == 2 && len(m.promptSteers) == 2
+	})
+	m.mu.Lock()
+	secondSteer := m.promptSteers[1]
+	m.mu.Unlock()
+	if secondSteer {
+		t.Fatal("done session sent next message as steer")
+	}
+	live2 <- protocol.Event{Seq: 8, SessionID: "s-1", Type: protocol.EventStatusChanged, Status: protocol.StatusRunning}
+	live2 <- protocol.Event{Seq: 9, SessionID: "s-1", Type: protocol.EventStatusChanged, Detail: "LSP ✗ · retrying"}
+	live2 <- protocol.Event{Seq: 10, SessionID: "s-1", Type: protocol.EventTurnError, IsError: true,
+		Detail: "API rate limit exceeded: 429 too many requests"}
+	live2 <- protocol.Event{Seq: 11, SessionID: "s-1", Type: protocol.EventStatusChanged, Status: protocol.StatusError}
+	waitUI(t, tt, func() bool {
+		th := a.threads["s-1"]
+		return th.LastSeq() >= 11 && th.Info.Status == protocol.StatusError &&
+			th.Progress == "" &&
+			textsHave(tt, "API rate limit exceeded: 429 too many requests") &&
+			!textsHave(tt, "Running…") && !textsHave(tt, "Waiting for the first token") &&
+			!textsHave(tt, "LSP ✗ · retrying")
+	})
+}
+
+func TestRunningStatusStripShowsLiveProgress(t *testing.T) {
+	a, _ := seedApp(t)
+	tt := newTester(t, a.View, 1280, 800)
+	tt.Frame()
+	selectSession(t, tt, a, "s-2")
+	th := a.threads["s-2"]
+	waitUI(t, tt, func() bool {
+		return textsHave(tt, "Running…") && textsHave(tt, "Waiting for the first token")
+	})
+	th.ApplyEvent(protocol.Event{
+		Seq: 20, SessionID: "s-2", Type: protocol.EventStatusChanged,
+		Detail: "LSP ✗ · magpie worker",
+	})
+	a.syncThreadByID("s-2")
+	tt.Frame()
+	if th.Info.Status != protocol.StatusRunning {
+		t.Fatalf("progress changed running status to %s", th.Info.Status)
+	}
+	if !textsHave(tt, "LSP ✗ · magpie worker") {
+		t.Fatalf("live progress missing from running strip: %q", tt.Texts())
+	}
+	if textsHave(tt, "Waiting for the first token") {
+		t.Fatalf("waiting placeholder still rendered with progress: %q", tt.Texts())
+	}
+	th.ApplyEvent(protocol.Event{
+		Seq: 21, SessionID: "s-2", Type: protocol.EventStatusChanged,
+		Status: protocol.StatusDone,
+	})
+	a.syncThreadByID("s-2")
+	tt.Frame()
+	if th.Progress != "" {
+		t.Fatalf("done status kept stale progress %q", th.Progress)
+	}
+	if textsHave(tt, "LSP ✗ · magpie worker") {
+		t.Fatalf("progress still rendered after done: %q", tt.Texts())
+	}
+}
+
 func TestRunningStatusReflectsThinkingAndToolActivity(t *testing.T) {
 	a, _ := seedApp(t)
 	tt := newTester(t, a.View, 1280, 800)

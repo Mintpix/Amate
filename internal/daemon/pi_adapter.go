@@ -52,6 +52,20 @@ type piAdapter struct {
 	launch  string   // resolved executable + args for diagnostics
 	stderr  string   // bounded stderr captured from the child
 
+	// Informational extension UI state (setStatus/notify). These
+	// never change session lifecycle status; they only feed the live
+	// progress detail shown in the Chatbox running strip.
+	statusOrder    []string
+	statusText     map[string]string
+	lastNotify     string
+	lastProgress   string
+	runActive      bool
+	promptStarting bool
+	turnSettled    bool
+	turnFailed     bool
+	textDone       map[int]bool
+	thinkingDone   map[int]bool
+
 	cmd      *exec.Cmd
 	done     chan struct{} // closed when stdout reaches EOF (command waiters)
 	diagDone chan struct{} // closed after cmd.Wait, stderr drain and exit diagnostics
@@ -337,6 +351,12 @@ func (a *piAdapter) finishExit(waitErr error) {
 	closed := a.closed
 	exited := a.exited
 	a.exited = true
+	a.runActive = false
+	a.promptStarting = false
+	a.turnSettled = true
+	if !closed && !exited {
+		a.turnFailed = true
+	}
 	launch := a.launch
 	stderr := strings.TrimRight(a.stderr, "\r\n")
 	a.mu.Unlock()
@@ -400,25 +420,21 @@ func (a *piAdapter) handleRecord(line []byte) {
 			ch <- rpcResponse{Success: rec.Success, Error: rec.Err, Data: rec.Data}
 		}
 	case "agent_start":
-		a.emit(protocol.Event{Type: protocol.EventStatusChanged, Status: protocol.StatusRunning})
+		a.handleAgentStart()
+	case "agent_end":
+		a.handleAgentEnd(line)
 	case "agent_settled":
-		var settled struct {
-			Aborted bool `json:"aborted"`
-		}
-		if err := json.Unmarshal(line, &settled); err != nil {
-			// End the turn as an error rather than reporting a bogus
-			// clean finish for an unparseable record.
-			a.note(fmt.Sprintf("agent_settled parse: %v", err))
-			a.emit(protocol.Event{Type: protocol.EventTurnError,
-				Detail: "unparseable agent_settled", IsError: true})
-			return
-		}
-		et := protocol.EventTurnDone
-		if settled.Aborted {
-			et = protocol.EventTurnError
-		}
-		a.emit(protocol.Event{Type: et, Detail: "agent settled", IsError: settled.Aborted})
-		a.emit(protocol.Event{Type: protocol.EventStatusChanged, Status: protocol.StatusDone})
+		a.handleAgentSettled(line)
+	case "message_start":
+		a.handleMessageStart(line)
+	case "message_end":
+		a.handleMessageEnd(line)
+	case "turn_end":
+		a.handleTurnEnd(line)
+	case "auto_retry_start":
+		a.handleAutoRetryStart(line)
+	case "auto_retry_end":
+		a.handleAutoRetryEnd(line)
 	case "message_update":
 		a.handleMessageUpdate(line)
 	case "tool_execution_start":
@@ -463,9 +479,9 @@ func (a *piAdapter) handleRecord(line []byte) {
 	case "extension_ui_request":
 		a.handleUIRequest(line)
 	default:
-		// turn_start/turn_end/message_start/message_end, compaction,
-		// retry, queue events: recorded for Snapshot() but not mapped
-		// to chat events in M1.
+		// turn_start/compaction/queue/extension_error and other
+		// bookkeeping records: recorded for Snapshot() but not mapped
+		// to chat events.
 		var t struct {
 			Type string `json:"type"`
 		}
@@ -475,14 +491,354 @@ func (a *piAdapter) handleRecord(line []byte) {
 	}
 }
 
+func (a *piAdapter) resetAssistantStateLocked() {
+	a.textDone = map[int]bool{}
+	a.thinkingDone = map[int]bool{}
+}
+
+func (a *piAdapter) handleAgentStart() {
+	a.mu.Lock()
+	a.runActive = true
+	a.promptStarting = false
+	a.turnSettled = false
+	a.turnFailed = false
+	a.resetAssistantStateLocked()
+	detail := a.progressDetailLocked()
+	if detail != "" {
+		a.lastProgress = detail
+	}
+	a.mu.Unlock()
+	a.emit(protocol.Event{Type: protocol.EventStatusChanged, Status: protocol.StatusRunning})
+	if detail != "" {
+		// Re-publish active setStatus/notify details after a status
+		// reset so the running strip never falls back to a bare
+		// "waiting for the first token" while pi has live progress.
+		a.emit(protocol.Event{Type: protocol.EventStatusChanged, Detail: detail})
+	}
+}
+
+func (a *piAdapter) settleDone(detail string) {
+	a.mu.Lock()
+	if a.turnSettled || a.turnFailed {
+		a.mu.Unlock()
+		return
+	}
+	a.turnSettled = true
+	a.runActive = false
+	a.promptStarting = false
+	a.mu.Unlock()
+	a.emit(protocol.Event{Type: protocol.EventTurnDone, Detail: detail})
+	a.emit(protocol.Event{Type: protocol.EventStatusChanged, Status: protocol.StatusDone})
+}
+
+func (a *piAdapter) emitTurnError(detail string) {
+	detail = strings.TrimSpace(detail)
+	if detail == "" {
+		detail = "agent turn failed"
+	}
+	a.mu.Lock()
+	if a.turnFailed || a.turnSettled {
+		a.mu.Unlock()
+		return
+	}
+	a.turnFailed = true
+	a.turnSettled = true
+	a.runActive = false
+	a.promptStarting = false
+	a.mu.Unlock()
+	a.emit(protocol.Event{Type: protocol.EventStatusChanged,
+		Status: protocol.StatusError, Detail: detail})
+	a.emit(protocol.Event{Type: protocol.EventTurnError, Detail: detail, IsError: true})
+}
+
+func (a *piAdapter) emitAbortedTurn(detail string) {
+	detail = strings.TrimSpace(detail)
+	if detail == "" {
+		detail = "pi turn aborted"
+	}
+	a.mu.Lock()
+	if a.turnFailed || a.turnSettled {
+		a.mu.Unlock()
+		return
+	}
+	a.turnFailed = true
+	a.turnSettled = true
+	a.runActive = false
+	a.promptStarting = false
+	a.mu.Unlock()
+	a.emit(protocol.Event{Type: protocol.EventTurnError, Detail: detail, IsError: true})
+	a.emit(protocol.Event{Type: protocol.EventStatusChanged, Status: protocol.StatusDone})
+}
+
+func (a *piAdapter) handleAgentSettled(line []byte) {
+	var settled struct {
+		Aborted bool `json:"aborted"`
+	}
+	if err := json.Unmarshal(line, &settled); err != nil {
+		// End the turn as an error rather than reporting a bogus
+		// clean finish for an unparseable record.
+		a.note(fmt.Sprintf("agent_settled parse: %v", err))
+		a.emitTurnError("unparseable agent_settled")
+		return
+	}
+	a.mu.Lock()
+	done := a.turnSettled || a.turnFailed
+	a.mu.Unlock()
+	if done {
+		return
+	}
+	if settled.Aborted {
+		a.emitAbortedTurn("agent settled")
+		return
+	}
+	a.settleDone("agent settled")
+}
+
+func (a *piAdapter) handleAgentEnd(line []byte) {
+	a.mu.Lock()
+	done := a.turnSettled || a.turnFailed
+	a.mu.Unlock()
+	if done {
+		return
+	}
+	var rec struct {
+		WillRetry bool            `json:"willRetry"`
+		Messages  json.RawMessage `json:"messages"`
+	}
+	if err := json.Unmarshal(line, &rec); err != nil {
+		a.note(fmt.Sprintf("agent_end parse: %v", err))
+		a.settleDone("agent end")
+		return
+	}
+	if len(rec.Messages) > 0 {
+		var msgs []json.RawMessage
+		if err := json.Unmarshal(rec.Messages, &msgs); err != nil {
+			a.note(fmt.Sprintf("agent_end messages parse: %v", err))
+		} else {
+			// Only the last assistant message is a fallback source:
+			// earlier turn replies were already delivered through
+			// message_update/message_end and must not be duplicated.
+			var lastAssistant json.RawMessage
+			for _, raw := range msgs {
+				var role struct {
+					Role string `json:"role"`
+				}
+				if json.Unmarshal(raw, &role) == nil && role.Role == "assistant" {
+					lastAssistant = raw
+				}
+			}
+			if len(lastAssistant) > 0 {
+				a.handleAssistantMessage(lastAssistant)
+			}
+		}
+	}
+	a.mu.Lock()
+	failed := a.turnFailed
+	settled := a.turnSettled
+	a.mu.Unlock()
+	if failed || settled {
+		return
+	}
+	if rec.WillRetry {
+		// pi will automatically retry; keep the turn open instead of
+		// reporting a bogus done. auto_retry_* publishes progress.
+		a.note("agent_end willRetry")
+		return
+	}
+	a.settleDone("agent end")
+}
+
+func (a *piAdapter) handleMessageStart(line []byte) {
+	var rec struct {
+		Message struct {
+			Role string `json:"role"`
+		} `json:"message"`
+	}
+	if err := json.Unmarshal(line, &rec); err != nil {
+		return
+	}
+	if rec.Message.Role == "assistant" {
+		a.mu.Lock()
+		a.resetAssistantStateLocked()
+		a.mu.Unlock()
+	}
+}
+
+func (a *piAdapter) handleMessageEnd(line []byte) {
+	var rec struct {
+		Message json.RawMessage `json:"message"`
+	}
+	if err := json.Unmarshal(line, &rec); err != nil {
+		a.note(fmt.Sprintf("message_end parse: %v", err))
+		return
+	}
+	if len(rec.Message) == 0 {
+		return
+	}
+	a.handleAssistantMessage(rec.Message)
+}
+
+func (a *piAdapter) handleTurnEnd(line []byte) {
+	var rec struct {
+		Message json.RawMessage `json:"message"`
+	}
+	if err := json.Unmarshal(line, &rec); err != nil {
+		return
+	}
+	if len(rec.Message) > 0 {
+		a.handleAssistantMessage(rec.Message)
+	}
+}
+
+type assistantBlock struct {
+	Index    int
+	Kind     string
+	Text     string
+	Thinking string
+}
+
+func assistantBlocks(raw json.RawMessage) []assistantBlock {
+	if len(raw) == 0 {
+		return nil
+	}
+	var plain string
+	if err := json.Unmarshal(raw, &plain); err == nil {
+		if plain == "" {
+			return nil
+		}
+		return []assistantBlock{{Index: 0, Kind: "text", Text: plain}}
+	}
+	var blocks []struct {
+		Type     string `json:"type"`
+		Text     string `json:"text"`
+		Thinking string `json:"thinking"`
+	}
+	if err := json.Unmarshal(raw, &blocks); err != nil {
+		return nil
+	}
+	out := make([]assistantBlock, 0, len(blocks))
+	for i, b := range blocks {
+		switch b.Type {
+		case "text":
+			out = append(out, assistantBlock{Index: i, Kind: "text", Text: b.Text})
+		case "thinking":
+			out = append(out, assistantBlock{Index: i, Kind: "thinking", Thinking: b.Thinking})
+		}
+	}
+	return out
+}
+
+func (a *piAdapter) handleAssistantMessage(raw json.RawMessage) {
+	var msg struct {
+		Role         string          `json:"role"`
+		Content      json.RawMessage `json:"content"`
+		StopReason   string          `json:"stopReason"`
+		ErrorMessage string          `json:"errorMessage"`
+	}
+	if err := json.Unmarshal(raw, &msg); err != nil {
+		a.note(fmt.Sprintf("assistant message parse: %v", err))
+		return
+	}
+	if msg.Role != "assistant" {
+		return
+	}
+	var texts, thoughts []string
+	a.mu.Lock()
+	if a.textDone == nil {
+		a.textDone = map[int]bool{}
+	}
+	if a.thinkingDone == nil {
+		a.thinkingDone = map[int]bool{}
+	}
+	for _, b := range assistantBlocks(msg.Content) {
+		switch b.Kind {
+		case "text":
+			if b.Text != "" && !a.textDone[b.Index] {
+				texts = append(texts, b.Text)
+				a.textDone[b.Index] = true
+			}
+		case "thinking":
+			if b.Thinking != "" && !a.thinkingDone[b.Index] {
+				thoughts = append(thoughts, b.Thinking)
+				a.thinkingDone[b.Index] = true
+			}
+		}
+	}
+	a.mu.Unlock()
+	if len(thoughts) > 0 {
+		a.emit(protocol.Event{Type: protocol.EventThinkingDone,
+			Thinking: strings.Join(thoughts, "\n\n")})
+	}
+	if len(texts) > 0 {
+		a.emit(protocol.Event{Type: protocol.EventTextDone,
+			Text: strings.Join(texts, "\n\n")})
+	}
+	stop := strings.ToLower(strings.TrimSpace(msg.StopReason))
+	errText := strings.TrimSpace(msg.ErrorMessage)
+	if stop == "aborted" {
+		a.emitAbortedTurn(errText)
+		return
+	}
+	if stop == "error" || errText != "" {
+		if errText == "" {
+			errText = "pi assistant error (stopReason=error)"
+		}
+		a.emitTurnError(errText)
+	}
+}
+
+func (a *piAdapter) handleAutoRetryStart(line []byte) {
+	var rec struct {
+		Attempt      int    `json:"attempt"`
+		MaxAttempts  int    `json:"maxAttempts"`
+		DelayMs      int    `json:"delayMs"`
+		ErrorMessage string `json:"errorMessage"`
+	}
+	if err := json.Unmarshal(line, &rec); err != nil {
+		a.note(fmt.Sprintf("auto_retry_start parse: %v", err))
+		return
+	}
+	detail := fmt.Sprintf("Retrying (%d/%d)", rec.Attempt, rec.MaxAttempts)
+	if rec.DelayMs > 0 {
+		detail = fmt.Sprintf("%s in %.1fs", detail, float64(rec.DelayMs)/1000)
+	}
+	if msg := stripANSI(rec.ErrorMessage); msg != "" {
+		detail += ": " + msg
+	}
+	a.applyNotify(detail)
+}
+
+func (a *piAdapter) handleAutoRetryEnd(line []byte) {
+	var rec struct {
+		Success    bool   `json:"success"`
+		FinalError string `json:"finalError"`
+	}
+	if err := json.Unmarshal(line, &rec); err != nil {
+		a.note(fmt.Sprintf("auto_retry_end parse: %v", err))
+		return
+	}
+	if rec.Success {
+		a.applyNotify("Retry succeeded")
+		return
+	}
+	detail := stripANSI(rec.FinalError)
+	if detail == "" {
+		detail = "pi retry failed"
+	}
+	a.emitTurnError(detail)
+}
+
 func (a *piAdapter) handleMessageUpdate(line []byte) {
 	var rec struct {
 		AssistantMessageEvent struct {
 			Type         string          `json:"type"`
+			Reason       string          `json:"reason"`
+			Message      string          `json:"message"`
 			Delta        string          `json:"delta"`
 			Content      string          `json:"content"`
 			ContentIndex int             `json:"contentIndex"`
 			ToolCall     json.RawMessage `json:"toolCall"`
+			Error        json.RawMessage `json:"error"`
 			ID           string          `json:"id"`
 			ToolName     string          `json:"toolName"`
 		} `json:"assistantMessageEvent"`
@@ -492,14 +848,63 @@ func (a *piAdapter) handleMessageUpdate(line []byte) {
 	}
 	e := rec.AssistantMessageEvent
 	switch e.Type {
+	case "text_start":
+		a.mu.Lock()
+		if a.textDone != nil {
+			delete(a.textDone, e.ContentIndex)
+		}
+		a.mu.Unlock()
 	case "text_delta":
 		a.emit(protocol.Event{Type: protocol.EventTextDelta, Delta: e.Delta})
 	case "text_end":
+		if e.Content == "" {
+			return
+		}
+		a.mu.Lock()
+		if a.textDone == nil {
+			a.textDone = map[int]bool{}
+		}
+		a.textDone[e.ContentIndex] = true
+		a.mu.Unlock()
 		a.emit(protocol.Event{Type: protocol.EventTextDone, Text: e.Content})
+	case "thinking_start":
+		a.mu.Lock()
+		if a.thinkingDone != nil {
+			delete(a.thinkingDone, e.ContentIndex)
+		}
+		a.mu.Unlock()
 	case "thinking_delta":
 		a.emit(protocol.Event{Type: protocol.EventThinkingDelta, Delta: e.Delta})
 	case "thinking_end":
+		if e.Content == "" {
+			return
+		}
+		a.mu.Lock()
+		if a.thinkingDone == nil {
+			a.thinkingDone = map[int]bool{}
+		}
+		a.thinkingDone[e.ContentIndex] = true
+		a.mu.Unlock()
 		a.emit(protocol.Event{Type: protocol.EventThinkingDone, Thinking: e.Content})
+	case "error":
+		var msg struct {
+			ErrorMessage string `json:"errorMessage"`
+			Message      string `json:"message"`
+			Error        string `json:"error"`
+		}
+		detail := firstOf(e.Message, e.Reason)
+		if len(e.Error) > 0 {
+			var s string
+			if json.Unmarshal(e.Error, &s) == nil {
+				detail = s
+			} else if json.Unmarshal(e.Error, &msg) == nil {
+				detail = firstOf(msg.ErrorMessage, msg.Message, msg.Error)
+			}
+			if detail == "" {
+				detail = string(e.Error)
+			}
+		}
+		a.emitTurnError(detail)
 	case "toolcall_end":
 		var tc struct {
 			ID   string          `json:"id"`
@@ -515,26 +920,180 @@ func (a *piAdapter) handleMessageUpdate(line []byte) {
 	}
 }
 
+func stripANSI(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		if s[i] == 0x1b {
+			i++
+			if i < len(s) && s[i] == '[' {
+				i++
+				for i < len(s) && s[i] >= 0x20 && s[i] <= 0x3f {
+					i++
+				}
+				if i < len(s) && s[i] >= 0x40 && s[i] <= 0x7e {
+					i++
+				}
+			} else if i < len(s) && s[i] == ']' {
+				i++
+				for i < len(s) && s[i] != '\a' && (s[i] != 0x1b || i+1 >= len(s) || s[i+1] != '\\') {
+					i++
+				}
+				if i < len(s) && s[i] == '\a' {
+					i++
+				} else if i+1 < len(s) && s[i] == 0x1b {
+					i += 2
+				}
+			} else if i < len(s) {
+				i++
+			}
+			continue
+		}
+		if s[i] == '\n' || s[i] == '\r' || s[i] == '\t' {
+			b.WriteByte(' ')
+			i++
+			continue
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	return strings.Join(strings.Fields(b.String()), " ")
+}
+
+func clipProgress(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max]) + "…"
+}
+
+func removeStatusKey(order []string, key string) []string {
+	for i, k := range order {
+		if k == key {
+			return append(order[:i], order[i+1:]...)
+		}
+	}
+	return order
+}
+
+func (a *piAdapter) progressDetailLocked() string {
+	parts := make([]string, 0, len(a.statusOrder)+1)
+	if a.lastNotify != "" {
+		parts = append(parts, a.lastNotify)
+	}
+	for _, k := range a.statusOrder {
+		if v := a.statusText[k]; v != "" {
+			parts = append(parts, v)
+		}
+	}
+	if len(parts) > 6 {
+		parts = parts[:6]
+	}
+	return clipProgress(strings.Join(parts, " · "), 360)
+}
+
+func (a *piAdapter) takeProgressEmitLocked(force bool) (string, bool) {
+	detail := a.progressDetailLocked()
+	if !force && detail == a.lastProgress {
+		return "", false
+	}
+	a.lastProgress = detail
+	return detail, true
+}
+
+func (a *piAdapter) publishProgress(detail string) {
+	a.mu.Lock()
+	// Extension status updates can trail agent_end/agent_settled by a
+	// few milliseconds. Keep them in adapter state for the next run,
+	// but never resurrect progress after a turn has settled.
+	quiet := a.turnSettled && !a.runActive && !a.promptStarting
+	a.mu.Unlock()
+	if quiet {
+		return
+	}
+	a.emit(protocol.Event{Type: protocol.EventStatusChanged, Detail: detail})
+}
+
+func (a *piAdapter) applyStatus(key, raw string) {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		key = "status"
+	}
+	text := stripANSI(raw)
+	a.mu.Lock()
+	if a.statusText == nil {
+		a.statusText = map[string]string{}
+	}
+	if text == "" {
+		if _, ok := a.statusText[key]; ok {
+			delete(a.statusText, key)
+			a.statusOrder = removeStatusKey(a.statusOrder, key)
+		}
+	} else {
+		if _, ok := a.statusText[key]; !ok {
+			a.statusOrder = append(a.statusOrder, key)
+		}
+		a.statusText[key] = text
+	}
+	detail, ok := a.takeProgressEmitLocked(false)
+	a.mu.Unlock()
+	if ok {
+		a.publishProgress(detail)
+	}
+}
+
+func (a *piAdapter) applyNotify(text string) {
+	text = stripANSI(text)
+	if text == "" {
+		return
+	}
+	a.mu.Lock()
+	a.lastNotify = text
+	detail, ok := a.takeProgressEmitLocked(false)
+	a.mu.Unlock()
+	if ok {
+		a.publishProgress(detail)
+	}
+}
+
 var dialogMethods = map[string]bool{
 	"select": true, "confirm": true, "input": true, "editor": true,
 }
 
 func (a *piAdapter) handleUIRequest(line []byte) {
 	var req struct {
-		ID      string   `json:"id"`
-		Method  string   `json:"method"`
-		Title   string   `json:"title"`
-		Message string   `json:"message"`
-		Options []string `json:"options"`
+		ID          string   `json:"id"`
+		Method      string   `json:"method"`
+		Title       string   `json:"title"`
+		Message     string   `json:"message"`
+		Options     []string `json:"options"`
+		StatusKey   string   `json:"statusKey"`
+		StatusText  string   `json:"statusText"`
+		NotifyType  string   `json:"notifyType"`
+		WidgetKey   string   `json:"widgetKey"`
+		WidgetLines []string `json:"widgetLines"`
 	}
 	if err := json.Unmarshal(line, &req); err != nil {
 		return
 	}
 	if !dialogMethods[req.Method] {
 		// Fire-and-forget: notify/setStatus/setWidget/setTitle/...
-		a.emit(protocol.Event{Type: protocol.EventStatusChanged,
-			Status: protocol.StatusRunning,
-			Detail: fmt.Sprintf("pi ui %s: %s", req.Method, firstOf(req.Title, req.Message))})
+		// Informational only — never mutate session lifecycle status.
+		switch req.Method {
+		case "notify":
+			msg := stripANSI(req.Message)
+			typ := strings.ToLower(strings.TrimSpace(req.NotifyType))
+			if msg != "" && (typ == "warning" || typ == "error") {
+				msg = typ + ": " + msg
+			}
+			a.applyNotify(msg)
+		case "setStatus":
+			a.applyStatus(req.StatusKey, req.StatusText)
+		case "setWidget":
+			a.note("pi ui setWidget " + req.WidgetKey)
+		default:
+			a.note("pi ui " + req.Method)
+		}
 		return
 	}
 
@@ -575,28 +1134,74 @@ func firstOf(v ...string) string {
 // starting a run — emit turn.done so callers don't wait on
 // agent_settled that will never come.
 func (a *piAdapter) SendPrompt(ctx context.Context, message string, steer bool) error {
+	a.mu.Lock()
+	// pi queues `steer` on an idle session forever (it waits for a run
+	// to steer), so a stale running hint must never turn the first
+	// message into a steer. Genuine steers while a prompt starts or a
+	// run is active keep their steer semantics.
+	idle := !a.runActive && !a.promptStarting
+	if steer && idle {
+		steer = false
+	}
+	newPrompt := !steer && idle
+	var detail string
+	var emitProgress bool
+	if newPrompt {
+		// Do NOT clear turnSettled/turnFailed here: a trailing
+		// agent_settled from the previous run may still arrive before
+		// the new agent_start. agent_start owns the new run reset.
+		a.lastNotify = ""
+		a.promptStarting = true
+		a.resetAssistantStateLocked()
+		detail, emitProgress = a.takeProgressEmitLocked(false)
+	}
+	a.mu.Unlock()
+	if emitProgress {
+		a.publishProgress(detail)
+	}
 	cmd := "prompt"
 	if steer {
 		cmd = "steer"
 	}
 	resp, err := a.command(ctx, map[string]any{"type": cmd, "message": message})
 	if err != nil {
+		if newPrompt {
+			a.mu.Lock()
+			if a.promptStarting {
+				a.promptStarting = false
+			}
+			a.mu.Unlock()
+		}
 		return err
 	}
 	a.emit(protocol.Event{Type: protocol.EventUserMessage, Text: message})
-	if len(resp.Data) > 0 {
-		var data struct {
-			Disposition string `json:"disposition"`
-		}
-		// Only a fully parsed response drives the "handled" shortcut;
-		// a malformed body must not consume a partially parsed field.
-		if err := json.Unmarshal(resp.Data, &data); err != nil {
-			a.note(fmt.Sprintf("prompt response parse: %v", err))
-		} else if data.Disposition == "handled" {
-			a.emit(protocol.Event{Type: protocol.EventTurnDone,
-				Detail: "prompt handled, no run started"})
-		}
+	if len(resp.Data) == 0 {
+		return nil
 	}
+	var data struct {
+		Disposition string `json:"disposition"`
+	}
+	// Only a fully parsed response drives the "handled" shortcut;
+	// a malformed body must not consume a partially parsed field.
+	if err := json.Unmarshal(resp.Data, &data); err != nil {
+		a.note(fmt.Sprintf("prompt response parse: %v", err))
+		return nil
+	}
+	if data.Disposition != "handled" {
+		return nil
+	}
+	a.mu.Lock()
+	active := a.runActive
+	if newPrompt && !active {
+		a.turnSettled = true
+		a.promptStarting = false
+	}
+	a.mu.Unlock()
+	if active {
+		return nil
+	}
+	a.emit(protocol.Event{Type: protocol.EventTurnDone,
+		Detail: "prompt handled, no run started"})
 	return nil
 }
 
