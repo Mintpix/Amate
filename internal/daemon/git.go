@@ -697,7 +697,7 @@ func GitDiscard(ctx context.Context, cwd string, paths []string) error {
 	if err != nil {
 		return err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }() // best-effort release
 
 	type discardOp struct {
 		path    string

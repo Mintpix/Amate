@@ -80,22 +80,6 @@ func discardKey(staged bool, path string) string {
 	return "worktree\x00" + path
 }
 
-func (a *App) gitRefresh(sid string) {
-	if a.activeID.Peek() != sid {
-		return
-	}
-	tv := a.threadView(sid)
-	if tv.Git.Busy.Peek() || tv.Git.Writing.Peek() {
-		return
-	}
-	tv.Git.Busy.Set(true)
-	tv.Git.Err.Set("")
-	tv.Git.Patch.Set(nil)
-	tv.Git.ConfirmDiscard.Set("")
-	a.gitDiffSeq++
-	a.loadPane(paneGit)
-}
-
 func (a *App) gitSelect(sid string, staged bool, path string) {
 	tv := a.threadView(sid)
 	tv.Git.SelectedPath.Set(path)
@@ -460,11 +444,6 @@ func gitMarkColor(status string) s.Attr {
 	default:
 		return s.TextColor(warningColor)
 	}
-}
-
-// gitCounts renders "+N −N", omitting a zero side as Condr does.
-func gitCounts(f protocol.GitFileEntry) string {
-	return diffCounts(f.Added, f.Removed)
 }
 
 // diffCounts renders "+N −N", omitting a zero side as Condr does.

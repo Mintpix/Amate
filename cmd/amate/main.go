@@ -19,6 +19,47 @@ import (
 
 const version = "0.2.0"
 
+// outWriter wraps a sink so every print helper records the FIRST
+// write error; a dispatch boundary then turns a failed output write
+// into a nonzero exit instead of silently dropping output.
+type outWriter struct {
+	w   io.Writer
+	err error
+}
+
+// Write implements io.Writer (e.g. the MCP stdio server) so every
+// sink reaches the same first-error record.
+func (o *outWriter) Write(p []byte) (int, error) {
+	if o.err != nil {
+		return 0, o.err
+	}
+	n, err := o.w.Write(p)
+	if err != nil {
+		o.err = err
+	}
+	return n, err
+}
+
+func (o *outWriter) printf(format string, a ...any) {
+	o.print(fmt.Sprintf(format, a...))
+}
+
+func (o *outWriter) println(a ...any) {
+	o.print(fmt.Sprintln(a...))
+}
+
+func (o *outWriter) print(a ...any) {
+	o.write(fmt.Sprint(a...))
+}
+
+// write records only the FIRST sink error; later prints short-circuit.
+func (o *outWriter) write(s string) {
+	if o.err != nil {
+		return
+	}
+	_, o.err = o.w.Write([]byte(s))
+}
+
 // run executes args as an amate invocation, writing to out, and returns
 // the process exit code. Separated from main for tests.
 func run(args []string, out io.Writer) int {
@@ -28,8 +69,10 @@ func run(args []string, out io.Writer) int {
 // runIO is run with injectable stdin/stderr — tests drive subcommands
 // that read '-' without touching real stdio.
 func runIO(args []string, in io.Reader, out, errw io.Writer) int {
+	ow := &outWriter{w: out}
+	ew := &outWriter{w: errw}
 	if len(args) == 0 {
-		cliUsage(errw)
+		cliUsage(ew)
 		return 2
 	}
 	// Shared connection flags may appear before the command verb:
@@ -41,37 +84,46 @@ func runIO(args []string, in io.Reader, out, errw io.Writer) int {
 	shared, rest := splitShared(args)
 	if len(rest) == 0 {
 		// Bare shared flags with no command: usage.
-		cliUsage(errw)
+		cliUsage(ew)
 		return 2
 	}
 	args = append(rest[:1:1], append(shared, rest[1:]...)...)
+	var rc int
 	switch args[0] {
 	case "version", "--version", "-version":
-		fmt.Fprintf(out, "amate %s\n", version)
-		return 0
+		ow.printf("amate %s\n", version)
+		rc = 0
 	case "doctor":
-		return doctor(out)
+		rc = doctor(ow)
 	case "hook":
-		return hookForwarder(in, out)
+		// The hook contract always exits 0, including on a broken
+		// output pipe — never upgraded by the boundary check below.
+		return hookForwarder(in, ow)
 	case "help", "--help", "-help":
-		cliUsage(out)
-		return 0
+		cliUsage(ow)
+		rc = 0
 	case "session", "brief", "needs-you", "approve", "mcp", "skill":
-		return runCLI(args, cliEnv{in: in, out: out, errw: errw})
+		rc = runCLI(args, cliEnv{in: in, out: ow, errw: ew})
 	default:
-		fmt.Fprintf(errw, "amate: unknown command %q\n", args[0])
-		cliUsage(errw)
-		return 2
+		ew.printf("amate: unknown command %q\n", args[0])
+		cliUsage(ew)
+		rc = 2
 	}
+	// A successful command whose output could not be written still
+	// reports failure to the shell.
+	if rc == 0 && (ow.err != nil || ew.err != nil) {
+		rc = 1
+	}
+	return rc
 }
 
 // usage is kept for flag.Usage (prints to stderr on bad flags).
-func usage(out io.Writer) { cliUsage(out) }
+func usage(out io.Writer) { cliUsage(&outWriter{w: out}) }
 
 // doctor checks the tools Amate builds and works with. Missing optional
 // tools are reported but do not fail the check; a missing go toolchain
 // does, since nothing builds without it.
-func doctor(out io.Writer) int {
+func doctor(out *outWriter) int {
 	checks := []struct {
 		name     string
 		required bool
@@ -86,16 +138,16 @@ func doctor(out io.Writer) int {
 		path, err := exec.LookPath(c.name)
 		switch {
 		case err != nil && c.required:
-			fmt.Fprintf(out, "✗ %-4s MISSING (required)\n", c.name)
+			out.printf("✗ %-4s MISSING (required)\n", c.name)
 			rc = 1
 		case err != nil:
-			fmt.Fprintf(out, "- %-4s not found (optional in M0)\n", c.name)
+			out.printf("- %-4s not found (optional in M0)\n", c.name)
 		default:
-			fmt.Fprintf(out, "✓ %-4s %s\n", c.name, path)
+			out.printf("✓ %-4s %s\n", c.name, path)
 		}
 	}
 	if rc == 0 {
-		fmt.Fprintln(out, "doctor: ok")
+		out.println("doctor: ok")
 	}
 	return rc
 }
@@ -120,14 +172,21 @@ func doctor(out io.Writer) int {
 // or a daemon result that is not a valid decision object all degrade
 // to an explicit deny. Other events degrade to "{}" so the agent
 // continues without injected steps.
-func hookForwarder(in io.Reader, out io.Writer) int {
+func hookForwarder(in io.Reader, out *outWriter) int {
 	daemonURL := os.Getenv("AMATE_DAEMON_URL")
 	sessionID := os.Getenv("AMATE_SESSION_ID")
 	token := os.Getenv("AMATE_TOKEN")
 
 	payload, err := io.ReadAll(in)
-	if err != nil || len(bytes.TrimSpace(payload)) == 0 {
-		fmt.Fprint(out, "{}\n")
+	if err != nil {
+		// Read was interrupted mid-event: we cannot know whether
+		// this was a PreToolUse, so fail closed (deny) — never
+		// emit "{}" for a partial event.
+		out.printf("%s\n", `{"decision":"deny","reason":"hook input read failed"}`)
+		return 0
+	}
+	if len(bytes.TrimSpace(payload)) == 0 {
+		out.print("{}\n")
 		return 0
 	}
 
@@ -135,18 +194,24 @@ func hookForwarder(in io.Reader, out io.Writer) int {
 	var head struct {
 		Event string `json:"hookEventName"`
 	}
-	json.Unmarshal(payload, &head)
-	isPreTool := head.Event == "PreToolUse"
+	parseOK := json.Unmarshal(payload, &head) == nil
+	isPreTool := head.Event == "PreToolUse" || !parseOK
 
 	writeFailClosed := func(reason string) int {
 		if isPreTool {
 			res, _ := json.Marshal(map[string]any{
 				"decision": "deny", "reason": reason})
-			fmt.Fprintf(out, "%s\n", res)
+			out.printf("%s\n", res)
 		} else {
-			fmt.Fprint(out, "{}\n")
+			out.print("{}\n")
 		}
 		return 0 // exit 0: a nonzero exit would fail the hook OPEN
+	}
+
+	if !parseOK {
+		// Cannot read the event name — it may be a PreToolUse. Fail
+		// closed (deny) BEFORE forwarding anything to the daemon.
+		return writeFailClosed("unparseable hook payload")
 	}
 
 	if daemonURL == "" {
@@ -178,7 +243,7 @@ func hookForwarder(in io.Reader, out io.Writer) int {
 	if err != nil {
 		return writeFailClosed("daemon unreachable: " + err.Error())
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // best-effort release
 	resBody, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return writeFailClosed(err.Error())
@@ -187,10 +252,10 @@ func hookForwarder(in io.Reader, out io.Writer) int {
 		return writeFailClosed(fmt.Sprintf("daemon status %d", resp.StatusCode))
 	}
 	resBody = bytes.TrimSpace(resBody)
-	if !validHookResult(resBody, isPreTool) {
+	if !validHookResult(resBody, head.Event == "PreToolUse") {
 		return writeFailClosed("daemon returned an invalid hook result")
 	}
-	fmt.Fprintf(out, "%s\n", resBody)
+	out.printf("%s\n", resBody)
 	return 0
 }
 

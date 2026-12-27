@@ -169,7 +169,7 @@ func (t *transcriptTailer) readNew() {
 		}
 		return
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }() // best-effort release
 
 	if _, err := f.Seek(t.offset, io.SeekStart); err != nil {
 		return

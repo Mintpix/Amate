@@ -99,7 +99,7 @@ func run(ctx context.Context, args []string, stderr *log.Logger) error {
 			// request) can outlast the grace window — force-close
 			// rather than fail the shutdown.
 			stderr.Printf("graceful shutdown incomplete (%v); forcing close", err)
-			httpSrv.Close()
+			_ = httpSrv.Close() // shutdown already failed; a close error adds nothing
 		}
 		if err := <-serveDone; err != nil && err != http.ErrServerClosed {
 			return err

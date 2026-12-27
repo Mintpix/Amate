@@ -1058,13 +1058,3 @@ func (a *App) agentBadge(k protocol.AgentKind) string {
 	}
 	return "[pi]"
 }
-
-// activeWorkspace returns the selected session's terminal workspace,
-// creating it lazily on the UI thread.
-func (a *App) activeWorkspace() *TerminalWorkspace {
-	id := a.activeID.Peek()
-	if id == "" {
-		return nil
-	}
-	return a.terminalWorkspace(id)
-}

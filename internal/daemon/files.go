@@ -158,7 +158,7 @@ func countWorkspaceLines(rootDir, rel string) (int, bool) {
 	if err != nil {
 		return 0, false
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }() // best-effort release
 	info, err := root.Lstat(clean)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > 4<<20 {
 		return 0, false
@@ -167,7 +167,7 @@ func countWorkspaceLines(rootDir, rel string) (int, bool) {
 	if err != nil {
 		return 0, false
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }() // best-effort release
 	if fst, err := f.Stat(); err != nil || !fst.Mode().IsRegular() || fst.Size() > 4<<20 {
 		return 0, false
 	}
@@ -296,12 +296,12 @@ func ListFiles(root, rel string) (protocol.FileTreeResponse, error) {
 	if err != nil {
 		return res, err
 	}
-	defer osRoot.Close()
+	defer func() { _ = osRoot.Close() }() // best-effort release
 	dirFile, _, err := openDirInRoot(osRoot, dirRealRel)
 	if err != nil {
 		return res, err
 	}
-	defer dirFile.Close()
+	defer func() { _ = dirFile.Close() }() // best-effort release
 	ents, err := dirFile.ReadDir(-1)
 	if err != nil {
 		return res, err
@@ -456,7 +456,7 @@ func ReadFile(root, rel string, maxBytes int64) (protocol.FileReadResponse, erro
 	if err != nil {
 		return res, err
 	}
-	defer osRoot.Close()
+	defer func() { _ = osRoot.Close() }() // best-effort release
 	// Open the already-validated symlink-resolved relative path
 	// through os.Root, non-blocking, then verify the opened
 	// descriptor is a regular file. This rejects FIFOs without
@@ -465,7 +465,7 @@ func ReadFile(root, rel string, maxBytes int64) (protocol.FileReadResponse, erro
 	if err != nil {
 		return res, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }() // best-effort release
 	res.Size = fst.Size()
 	res.Truncated = fst.Size() > maxBytes
 

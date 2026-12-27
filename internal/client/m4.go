@@ -199,7 +199,7 @@ func (c *Client) streamChunks(ctx context.Context, path string, afterSeq int64, 
 	if err != nil {
 		return afterSeq, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // best-effort release
 	if resp.StatusCode >= 400 {
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return afterSeq, fmt.Errorf("GET %s: %d: %s", path, resp.StatusCode, strings.TrimSpace(string(raw)))

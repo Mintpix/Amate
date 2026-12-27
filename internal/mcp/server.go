@@ -250,7 +250,13 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage) (any, *rp
 		if !isJSONObject(p.Arguments) {
 			return nil, &rpcError{Code: codeInvalidParams, Message: "arguments must be an object"}
 		}
-		json.Unmarshal(p.Arguments, &args) // isJSONObject guarantees success
+		if err := json.Unmarshal(p.Arguments, &args); err != nil {
+			// isJSONObject already accepted the bytes, so a failure
+			// here means a params shape we cannot honor — report it
+			// instead of serving an empty args map.
+			return nil, &rpcError{Code: codeInvalidParams,
+				Message: fmt.Sprintf("invalid arguments: %v", err)}
+		}
 	}
 	payload, err := fn(ctx, args)
 	if err != nil {

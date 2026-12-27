@@ -27,8 +27,8 @@ import (
 // cliEnv is the injectable environment of a subcommand invocation.
 type cliEnv struct {
 	in   io.Reader
-	out  io.Writer
-	errw io.Writer
+	out  *outWriter
+	errw *outWriter
 }
 
 // splitShared extracts only the SHARED flags (--url, --token,
@@ -89,14 +89,14 @@ func runCLI(args []string, env cliEnv) int {
 	case "skill":
 		return runSkill(shared, rest, env)
 	default:
-		fmt.Fprintf(env.errw, "amate: unknown command %q\n\n", args[0])
+		env.errw.printf("amate: unknown command %q\n\n", args[0])
 		cliUsage(env.errw)
 		return 2
 	}
 }
 
-func cliUsage(w io.Writer) {
-	fmt.Fprintln(w, `Usage: amate <command> [options]
+func cliUsage(w *outWriter) {
+	w.println(`Usage: amate <command> [options]
 
 Daemon commands (connect via --url/--token or AMATE_DAEMON_URL/AMATE_TOKEN):
   session list [--json]
@@ -227,7 +227,7 @@ func emit(env cliEnv, asJSON bool, v any, human func()) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(env.out, "%s\n", data)
+		env.out.printf("%s\n", data)
 		return nil
 	}
 	human()
@@ -239,13 +239,13 @@ func emit(env cliEnv, asJSON bool, v any, human func()) error {
 func waitSettled(ctx context.Context, c *client.Client, env cliEnv, id string, timeoutMS int64, asJSON bool) (protocol.WaitResponse, int) {
 	res, err := c.Wait(ctx, id, timeoutMS)
 	if err != nil {
-		fmt.Fprintf(env.errw, "amate: wait: %v\n", err)
+		env.errw.printf("amate: wait: %v\n", err)
 		return res, 1
 	}
 	if e := emit(env, asJSON, res, func() {
-		fmt.Fprintf(env.out, "%s: %s\n", res.SessionID, res.Status)
+		env.out.printf("%s: %s\n", res.SessionID, res.Status)
 	}); e != nil {
-		fmt.Fprintf(env.errw, "amate: %v\n", e)
+		env.errw.printf("amate: %v\n", e)
 		return res, 1
 	}
 	if !res.Settled {
@@ -258,7 +258,7 @@ func waitSettled(ctx context.Context, c *client.Client, env cliEnv, id string, t
 
 func runSession(shared, args []string, env cliEnv) int {
 	if len(args) == 0 {
-		fmt.Fprintln(env.errw, "amate session: missing subcommand")
+		env.errw.println("amate session: missing subcommand")
 		cliUsage(env.errw)
 		return 2
 	}
@@ -279,7 +279,7 @@ func runSession(shared, args []string, env cliEnv) int {
 	case "stop":
 		return cmdSessionStop(leaf(args[1:]), env)
 	default:
-		fmt.Fprintf(env.errw, "amate session: unknown subcommand %q\n", args[0])
+		env.errw.printf("amate session: unknown subcommand %q\n", args[0])
 		return 2
 	}
 }
@@ -359,7 +359,7 @@ func (fs *flagSet) conn() *client.Client {
 // commands. Returns the exit code to propagate, or -1 when fine.
 func requireNoPositional(pos []string, env cliEnv, cmdName string) int {
 	if len(pos) != 0 {
-		fmt.Fprintf(env.errw, "%s: unexpected args %v\n", cmdName, pos)
+		env.errw.printf("%s: unexpected args %v\n", cmdName, pos)
 		return 2
 	}
 	return -1
@@ -369,7 +369,7 @@ func cmdSessionList(args []string, env cliEnv) int {
 	fs := newFlagSet()
 	pos, err := fs.Parse(args)
 	if err != nil {
-		fmt.Fprintf(env.errw, "amate session list: %v\n", err)
+		env.errw.printf("amate session list: %v\n", err)
 		return 2
 	}
 	if rc := requireNoPositional(pos, env, "amate session list"); rc >= 0 {
@@ -378,7 +378,7 @@ func cmdSessionList(args []string, env cliEnv) int {
 	c := fs.conn()
 	list, err := c.ListSessions(context.Background())
 	if err != nil {
-		fmt.Fprintf(env.errw, "amate session list: %v\n", err)
+		env.errw.printf("amate session list: %v\n", err)
 		return 1
 	}
 	return emitOK(env, *fs.json, list, func() {
@@ -387,8 +387,7 @@ func cmdSessionList(args []string, env cliEnv) int {
 			if s.Branch != "" {
 				branch = " ⎇ " + s.Branch
 			}
-			fmt.Fprintf(env.out, "%s  %-3s  %-9s %s%s\n",
-				s.ID, s.Agent, s.Status, s.Name, branch)
+			env.out.printf("%s  %-3s  %-9s %s%s\n", s.ID, s.Agent, s.Status, s.Name, branch)
 		}
 	})
 }
@@ -413,18 +412,18 @@ func cmdSessionSpawn(args []string, env cliEnv) int {
 	fs.String("timeout", &timeout)
 	pos, err := fs.Parse(args)
 	if err != nil {
-		fmt.Fprintf(env.errw, "amate session spawn: %v\n", err)
+		env.errw.printf("amate session spawn: %v\n", err)
 		return 2
 	}
 	if len(pos) != 0 {
-		fmt.Fprintf(env.errw, "amate session spawn: unexpected args %v\n", pos)
+		env.errw.printf("amate session spawn: unexpected args %v\n", pos)
 		return 2
 	}
 	// Validate BEFORE any side effect.
 	switch protocol.AgentKind(agent) {
 	case protocol.AgentPi, protocol.AgentAgy:
 	default:
-		fmt.Fprintf(env.errw, "amate session spawn: --agent must be pi|agy, got %q\n", agent)
+		env.errw.printf("amate session spawn: --agent must be pi|agy, got %q\n", agent)
 		return 2
 	}
 	// An explicitly provided --approval= is NOT the enum: ""
@@ -436,23 +435,23 @@ func cmdSessionSpawn(args []string, env cliEnv) int {
 	case approval == "manual":
 		mode = protocol.ApprovalManual
 	default:
-		fmt.Fprintf(env.errw, "amate session spawn: --approval must be auto|manual, got %q\n", approval)
+		env.errw.printf("amate session spawn: --approval must be auto|manual, got %q\n", approval)
 		return 2
 	}
 	timeoutMS, err := parseTimeout(timeout)
 	if err != nil {
-		fmt.Fprintf(env.errw, "amate session spawn: --timeout: %v\n", err)
+		env.errw.printf("amate session spawn: --timeout: %v\n", err)
 		return 2
 	}
 	promptText, err := readText(prompt, env.in)
 	if err != nil {
-		fmt.Fprintf(env.errw, "amate session spawn: %v\n", err)
+		env.errw.printf("amate session spawn: %v\n", err)
 		return 2
 	}
 	// An explicitly provided but empty prompt is an error BEFORE
 	// creating the session — a typo must not leave an orphan.
 	if fs.seen["prompt"] && strings.TrimSpace(promptText) == "" {
-		fmt.Fprintln(env.errw, "amate session spawn: --prompt is empty")
+		env.errw.println("amate session spawn: --prompt is empty")
 		return 2
 	}
 	// AMATE_SESSION_ID inherits the parent ONLY when --parent was
@@ -474,32 +473,32 @@ func cmdSessionSpawn(args []string, env cliEnv) int {
 		ParentSessionID: parent,
 	})
 	if err != nil {
-		fmt.Fprintf(env.errw, "amate session spawn: %v\n", err)
+		env.errw.printf("amate session spawn: %v\n", err)
 		return 1
 	}
 	// Human output prints the id immediately so failures stay
 	// traceable; JSON emits ONE combined document at the end.
 	if !*fs.json {
-		fmt.Fprintf(env.out, "%s\n", info.ID)
+		env.out.printf("%s\n", info.ID)
 	}
 	if promptText != "" {
 		if err := c.SendPrompt(ctx, info.ID, promptText, false); err != nil {
 			// The created session ID ALWAYS lands on stderr — even
 			// in --json mode, so failures stay traceable.
-			fmt.Fprintf(env.errw, "amate session spawn: session %s: prompt: %v\n", info.ID, err)
+			env.errw.printf("amate session spawn: session %s: prompt: %v\n", info.ID, err)
 			return 1
 		}
 	}
 	if wait {
 		wres, werr := c.Wait(ctx, info.ID, timeoutMS)
 		if werr != nil {
-			fmt.Fprintf(env.errw, "amate session spawn: session %s: wait: %v\n", info.ID, werr)
+			env.errw.printf("amate session spawn: session %s: wait: %v\n", info.ID, werr)
 			return 1
 		}
 		if e := emit(env, *fs.json,
 			map[string]any{"session": info, "wait": wres},
-			func() { fmt.Fprintf(env.out, "%s: %s\n", wres.SessionID, wres.Status) }); e != nil {
-			fmt.Fprintf(env.errw, "amate session spawn: %v\n", e)
+			func() { env.out.printf("%s: %s\n", wres.SessionID, wres.Status) }); e != nil {
+			env.errw.printf("amate session spawn: %v\n", e)
 			return 1
 		}
 		if !wres.Settled {
@@ -508,7 +507,7 @@ func cmdSessionSpawn(args []string, env cliEnv) int {
 		return 0
 	}
 	if e := emit(env, *fs.json, info, func() {}); e != nil {
-		fmt.Fprintf(env.errw, "amate session spawn: %v\n", e)
+		env.errw.printf("amate session spawn: %v\n", e)
 		return 1
 	}
 	return 0
@@ -525,48 +524,48 @@ func cmdSessionSend(args []string, env cliEnv) int {
 	fs.String("timeout", &timeout)
 	pos, err := fs.Parse(args)
 	if err != nil {
-		fmt.Fprintf(env.errw, "amate session send: %v\n", err)
+		env.errw.printf("amate session send: %v\n", err)
 		return 2
 	}
 	if len(pos) < 1 || len(pos) > 2 {
-		fmt.Fprintln(env.errw, "amate session send: want <id> <prompt|->")
+		env.errw.println("amate session send: want <id> <prompt|->")
 		return 2
 	}
 	id := pos[0]
 	if len(pos) != 2 {
-		fmt.Fprintln(env.errw, "amate session send: missing prompt")
+		env.errw.println("amate session send: missing prompt")
 		return 2
 	}
 	timeoutMS, err := parseTimeout(timeout)
 	if err != nil {
-		fmt.Fprintf(env.errw, "amate session send: --timeout: %v\n", err)
+		env.errw.printf("amate session send: --timeout: %v\n", err)
 		return 2
 	}
 	text, err := readText(pos[1], env.in)
 	if err != nil {
-		fmt.Fprintf(env.errw, "amate session send: %v\n", err)
+		env.errw.printf("amate session send: %v\n", err)
 		return 2
 	}
 	if strings.TrimSpace(text) == "" {
-		fmt.Fprintln(env.errw, "amate session send: empty prompt")
+		env.errw.println("amate session send: empty prompt")
 		return 2
 	}
 	c := fs.conn()
 	ctx := context.Background()
 	if err := c.SendPrompt(ctx, id, text, steer); err != nil {
-		fmt.Fprintf(env.errw, "amate session send: %v\n", err)
+		env.errw.printf("amate session send: %v\n", err)
 		return 1
 	}
 	if wait {
 		wres, werr := c.Wait(ctx, id, timeoutMS)
 		if werr != nil {
-			fmt.Fprintf(env.errw, "amate session send: wait: %v\n", werr)
+			env.errw.printf("amate session send: wait: %v\n", werr)
 			return 1
 		}
 		if e := emit(env, *fs.json,
 			map[string]any{"sent": true, "session_id": id, "wait": wres},
-			func() { fmt.Fprintf(env.out, "%s: %s\n", wres.SessionID, wres.Status) }); e != nil {
-			fmt.Fprintf(env.errw, "amate session send: %v\n", e)
+			func() { env.out.printf("%s: %s\n", wres.SessionID, wres.Status) }); e != nil {
+			env.errw.printf("amate session send: %v\n", e)
 			return 1
 		}
 		if !wres.Settled {
@@ -575,7 +574,7 @@ func cmdSessionSend(args []string, env cliEnv) int {
 		return 0
 	}
 	return emitOK(env, *fs.json, map[string]any{"sent": true, "session_id": id}, func() {
-		fmt.Fprintf(env.out, "sent %s\n", id)
+		env.out.printf("sent %s\n", id)
 	})
 }
 
@@ -585,16 +584,16 @@ func cmdSessionWait(args []string, env cliEnv) int {
 	fs.String("timeout", &timeout)
 	pos, err := fs.Parse(args)
 	if err != nil {
-		fmt.Fprintf(env.errw, "amate session wait: %v\n", err)
+		env.errw.printf("amate session wait: %v\n", err)
 		return 2
 	}
 	if len(pos) != 1 {
-		fmt.Fprintln(env.errw, "amate session wait: want <id>")
+		env.errw.println("amate session wait: want <id>")
 		return 2
 	}
 	timeoutMS, err := parseTimeout(timeout)
 	if err != nil {
-		fmt.Fprintf(env.errw, "amate session wait: --timeout: %v\n", err)
+		env.errw.printf("amate session wait: --timeout: %v\n", err)
 		return 2
 	}
 	c := fs.conn()
@@ -609,11 +608,11 @@ func cmdSessionRead(args []string, env cliEnv) int {
 	fs.String("after-seq", &afterSeqStr)
 	pos, err := fs.Parse(args)
 	if err != nil {
-		fmt.Fprintf(env.errw, "amate session read: %v\n", err)
+		env.errw.printf("amate session read: %v\n", err)
 		return 2
 	}
 	if len(pos) != 1 {
-		fmt.Fprintln(env.errw, "amate session read: want <id>")
+		env.errw.println("amate session read: want <id>")
 		return 2
 	}
 	if mode == "" {
@@ -621,7 +620,7 @@ func cmdSessionRead(args []string, env cliEnv) int {
 	}
 	afterSeq, err := parseInt64(afterSeqStr, "after-seq")
 	if err != nil {
-		fmt.Fprintf(env.errw, "amate session read: %v\n", err)
+		env.errw.printf("amate session read: %v\n", err)
 		return 2
 	}
 	c := fs.conn()
@@ -631,40 +630,40 @@ func cmdSessionRead(args []string, env cliEnv) int {
 	case "summary":
 		sum, err := c.SummarizeSession(ctx, id, afterSeq)
 		if err != nil {
-			fmt.Fprintf(env.errw, "amate session read: %v\n", err)
+			env.errw.printf("amate session read: %v\n", err)
 			return 1
 		}
 		return emitOK(env, *fs.json, sum, func() {
-			fmt.Fprint(env.out, client.FormatSummary(sum))
+			env.out.print(client.FormatSummary(sum))
 		})
 	case "diff":
 		d, err := c.Diff(ctx, id)
 		if err != nil {
-			fmt.Fprintf(env.errw, "amate session read: %v\n", err)
+			env.errw.printf("amate session read: %v\n", err)
 			return 1
 		}
 		return emitOK(env, *fs.json, d, func() {
-			fmt.Fprintf(env.out, "%s (branch %s)\n", d.Cwd, d.Branch)
+			env.out.printf("%s (branch %s)\n", d.Cwd, d.Branch)
 			if !d.IsRepo {
-				fmt.Fprintln(env.out, "not a git repository")
+				env.out.println("not a git repository")
 				return
 			}
 			state := "dirty"
 			if d.Clean {
 				state = "clean"
 			}
-			fmt.Fprintf(env.out, "%s — %d files\n", state, len(d.Files))
+			env.out.printf("%s — %d files\n", state, len(d.Files))
 			for _, f := range d.Files {
-				fmt.Fprintf(env.out, "  %s %s +%d/-%d\n", f.Status, f.Path, f.Added, f.Removed)
+				env.out.printf("  %s %s +%d/-%d\n", f.Status, f.Path, f.Added, f.Removed)
 				if f.Patch != "" {
-					fmt.Fprintf(env.out, "%s\n", f.Patch)
+					env.out.printf("%s\n", f.Patch)
 				}
 			}
 		})
 	case "full":
 		res, err := c.Events(ctx, id, afterSeq)
 		if err != nil {
-			fmt.Fprintf(env.errw, "amate session read: %v\n", err)
+			env.errw.printf("amate session read: %v\n", err)
 			return 1
 		}
 		if *fs.json {
@@ -672,11 +671,11 @@ func cmdSessionRead(args []string, env cliEnv) int {
 		}
 		for _, ev := range res.Events {
 			data, _ := json.Marshal(ev)
-			fmt.Fprintf(env.out, "%s\n", data)
+			env.out.printf("%s\n", data)
 		}
 		return 0
 	default:
-		fmt.Fprintf(env.errw, "amate session read: --mode must be summary|diff|full, got %q\n", mode)
+		env.errw.printf("amate session read: --mode must be summary|diff|full, got %q\n", mode)
 		return 2
 	}
 }
@@ -685,20 +684,20 @@ func cmdSessionStop(args []string, env cliEnv) int {
 	fs := newFlagSet()
 	pos, err := fs.Parse(args)
 	if err != nil {
-		fmt.Fprintf(env.errw, "amate session stop: %v\n", err)
+		env.errw.printf("amate session stop: %v\n", err)
 		return 2
 	}
 	if len(pos) != 1 {
-		fmt.Fprintln(env.errw, "amate session stop: want <id>")
+		env.errw.println("amate session stop: want <id>")
 		return 2
 	}
 	c := fs.conn()
 	if err := c.DeleteSession(context.Background(), pos[0]); err != nil {
-		fmt.Fprintf(env.errw, "amate session stop: %v\n", err)
+		env.errw.printf("amate session stop: %v\n", err)
 		return 1
 	}
 	return emitOK(env, *fs.json, map[string]string{"stopped": pos[0]}, func() {
-		fmt.Fprintf(env.out, "stopped %s\n", pos[0])
+		env.out.printf("stopped %s\n", pos[0])
 	})
 }
 
@@ -706,7 +705,7 @@ func cmdSessionStop(args []string, env cliEnv) int {
 
 func runBrief(shared, args []string, env cliEnv) int {
 	if len(args) == 0 {
-		fmt.Fprintln(env.errw, "amate brief: missing subcommand")
+		env.errw.println("amate brief: missing subcommand")
 		return 2
 	}
 	leaf := func(operand []string) []string {
@@ -720,7 +719,7 @@ func runBrief(shared, args []string, env cliEnv) int {
 	case "list":
 		return cmdBriefList(leaf(args[1:]), env)
 	default:
-		fmt.Fprintf(env.errw, "amate brief: unknown subcommand %q\n", args[0])
+		env.errw.printf("amate brief: unknown subcommand %q\n", args[0])
 		return 2
 	}
 }
@@ -739,19 +738,19 @@ func cmdBriefSave(args []string, env cliEnv) int {
 	fs.Repeat("criteria", &criteria)
 	pos, err := fs.Parse(args)
 	if err != nil {
-		fmt.Fprintf(env.errw, "amate brief save: %v\n", err)
+		env.errw.printf("amate brief save: %v\n", err)
 		return 2
 	}
 	if len(pos) != 0 {
-		fmt.Fprintf(env.errw, "amate brief save: unexpected args %v\n", pos)
+		env.errw.printf("amate brief save: unexpected args %v\n", pos)
 		return 2
 	}
 	if title == "" {
-		fmt.Fprintln(env.errw, "amate brief save: --title is required")
+		env.errw.println("amate brief save: --title is required")
 		return 2
 	}
 	if plan != "" && planFile != "" {
-		fmt.Fprintln(env.errw, "amate brief save: --plan and --plan-file are mutually exclusive")
+		env.errw.println("amate brief save: --plan and --plan-file are mutually exclusive")
 		return 2
 	}
 	planText := plan
@@ -764,7 +763,7 @@ func cmdBriefSave(args []string, env cliEnv) int {
 			data, err = os.ReadFile(planFile)
 		}
 		if err != nil {
-			fmt.Fprintf(env.errw, "amate brief save: --plan-file: %v\n", err)
+			env.errw.printf("amate brief save: --plan-file: %v\n", err)
 			return 2
 		}
 		planText = string(data)
@@ -777,11 +776,11 @@ func cmdBriefSave(args []string, env cliEnv) int {
 		AcceptanceCriteria: criteria,
 	})
 	if err != nil {
-		fmt.Fprintf(env.errw, "amate brief save: %v\n", err)
+		env.errw.printf("amate brief save: %v\n", err)
 		return 1
 	}
 	return emitOK(env, *fs.json, b, func() {
-		fmt.Fprintf(env.out, "%s %s\n", b.ID, b.Title)
+		env.out.printf("%s %s\n", b.ID, b.Title)
 	})
 }
 
@@ -789,28 +788,28 @@ func cmdBriefGet(args []string, env cliEnv) int {
 	fs := newFlagSet()
 	pos, err := fs.Parse(args)
 	if err != nil {
-		fmt.Fprintf(env.errw, "amate brief get: %v\n", err)
+		env.errw.printf("amate brief get: %v\n", err)
 		return 2
 	}
 	if len(pos) != 1 {
-		fmt.Fprintln(env.errw, "amate brief get: want <id>")
+		env.errw.println("amate brief get: want <id>")
 		return 2
 	}
 	b, err := fs.conn().GetBrief(context.Background(), pos[0])
 	if err != nil {
-		fmt.Fprintf(env.errw, "amate brief get: %v\n", err)
+		env.errw.printf("amate brief get: %v\n", err)
 		return 1
 	}
 	return emitOK(env, *fs.json, b, func() {
-		fmt.Fprintf(env.out, "%s %s\n", b.ID, b.Title)
+		env.out.printf("%s %s\n", b.ID, b.Title)
 		if b.Goal != "" {
-			fmt.Fprintf(env.out, "goal: %s\n", b.Goal)
+			env.out.printf("goal: %s\n", b.Goal)
 		}
 		if b.PlanMarkdown != "" {
-			fmt.Fprintf(env.out, "%s\n", b.PlanMarkdown)
+			env.out.printf("%s\n", b.PlanMarkdown)
 		}
 		for i, crit := range b.AcceptanceCriteria {
-			fmt.Fprintf(env.out, "%d. %s\n", i+1, crit)
+			env.out.printf("%d. %s\n", i+1, crit)
 		}
 	})
 }
@@ -819,7 +818,7 @@ func cmdBriefList(args []string, env cliEnv) int {
 	fs := newFlagSet()
 	pos, err := fs.Parse(args)
 	if err != nil {
-		fmt.Fprintf(env.errw, "amate brief list: %v\n", err)
+		env.errw.printf("amate brief list: %v\n", err)
 		return 2
 	}
 	if rc := requireNoPositional(pos, env, "amate brief list"); rc >= 0 {
@@ -827,12 +826,12 @@ func cmdBriefList(args []string, env cliEnv) int {
 	}
 	list, err := fs.conn().ListBriefs(context.Background())
 	if err != nil {
-		fmt.Fprintf(env.errw, "amate brief list: %v\n", err)
+		env.errw.printf("amate brief list: %v\n", err)
 		return 1
 	}
 	return emitOK(env, *fs.json, list, func() {
 		for _, b := range list {
-			fmt.Fprintf(env.out, "%s  %s\n", b.ID, b.Title)
+			env.out.printf("%s  %s\n", b.ID, b.Title)
 		}
 	})
 }
@@ -843,7 +842,7 @@ func cmdNeedsYou(args []string, env cliEnv) int {
 	fs := newFlagSet()
 	pos, err := fs.Parse(args)
 	if err != nil {
-		fmt.Fprintf(env.errw, "amate needs-you: %v\n", err)
+		env.errw.printf("amate needs-you: %v\n", err)
 		return 2
 	}
 	if rc := requireNoPositional(pos, env, "amate needs-you"); rc >= 0 {
@@ -851,15 +850,15 @@ func cmdNeedsYou(args []string, env cliEnv) int {
 	}
 	items, err := fs.conn().NeedsYou(context.Background())
 	if err != nil {
-		fmt.Fprintf(env.errw, "amate needs-you: %v\n", err)
+		env.errw.printf("amate needs-you: %v\n", err)
 		return 1
 	}
 	return emitOK(env, *fs.json, items, func() {
 		for _, it := range items {
-			fmt.Fprintf(env.out, "%s  %-9s %s — %s\n", it.SessionID, it.Status, it.SessionName, it.Reason)
+			env.out.printf("%s  %-9s %s — %s\n", it.SessionID, it.Status, it.SessionName, it.Reason)
 			// The request id is what `amate approve` needs.
 			if it.Approval != nil {
-				fmt.Fprintf(env.out, "  approve %s (%s)\n", it.Approval.ID, it.Approval.Title)
+				env.out.printf("  approve %s (%s)\n", it.Approval.ID, it.Approval.Title)
 			}
 		}
 	})
@@ -878,29 +877,29 @@ func cmdApprove(args []string, env cliEnv) int {
 	fs.String("reason", &reason)
 	pos, err := fs.Parse(args)
 	if err != nil {
-		fmt.Fprintf(env.errw, "amate approve: %v\n", err)
+		env.errw.printf("amate approve: %v\n", err)
 		return 2
 	}
 	if len(pos) != 1 {
-		fmt.Fprintln(env.errw, "amate approve: want <request_id>")
+		env.errw.println("amate approve: want <request_id>")
 		return 2
 	}
 	if (allow && deny) || (allow && cancel) || (deny && cancel) {
-		fmt.Fprintln(env.errw, "amate approve: --allow/--deny/--cancel are mutually exclusive")
+		env.errw.println("amate approve: --allow/--deny/--cancel are mutually exclusive")
 		return 2
 	}
 	// --value is the SELECT/input answer and only combines with the
 	// allow path — a deny/cancel carrying --value (even explicitly
 	// empty) is contradictory.
 	if (deny || cancel) && fs.seen["value"] {
-		fmt.Fprintln(env.errw, "amate approve: --value only applies to --allow")
+		env.errw.println("amate approve: --value only applies to --allow")
 		return 2
 	}
 	// No accidental approvals: a decision flag or a non-blank
 	// --value is required — bare `amate approve <id>` or a blank
 	// --value is a usage error.
 	if !allow && !deny && !cancel && strings.TrimSpace(value) == "" {
-		fmt.Fprintln(env.errw, "amate approve: pass --allow, --deny, --cancel, or --value")
+		env.errw.println("amate approve: pass --allow, --deny, --cancel, or --value")
 		return 2
 	}
 	req := protocol.ResolveApprovalRequest{Value: value, Reason: reason}
@@ -913,11 +912,11 @@ func cmdApprove(args []string, env cliEnv) int {
 		req.Allow = true
 	}
 	if err := fs.conn().ResolveApproval(context.Background(), pos[0], req); err != nil {
-		fmt.Fprintf(env.errw, "amate approve: %v\n", err)
+		env.errw.printf("amate approve: %v\n", err)
 		return 1
 	}
 	return emitOK(env, *fs.json, map[string]string{"resolved": pos[0]}, func() {
-		fmt.Fprintf(env.out, "resolved %s\n", pos[0])
+		env.out.printf("resolved %s\n", pos[0])
 	})
 }
 
@@ -926,7 +925,7 @@ func cmdApprove(args []string, env cliEnv) int {
 // emitOK wraps emit with an error → exit code mapping.
 func emitOK(env cliEnv, asJSON bool, v any, human func()) int {
 	if err := emit(env, asJSON, v, human); err != nil {
-		fmt.Fprintf(env.errw, "amate: %v\n", err)
+		env.errw.printf("amate: %v\n", err)
 		return 1
 	}
 	return 0

@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"net/http"
 	"os"
 	"strconv"
@@ -129,7 +131,9 @@ func (s *Server) routes() {
 func (s *Server) writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
-	json.NewEncoder(w).Encode(v)
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		log.Printf("amated: encode response: %v", err)
+	}
 }
 
 func (s *Server) err(w http.ResponseWriter, code int, msg string) {
@@ -140,7 +144,7 @@ func (s *Server) decode(r *http.Request, v any) error {
 	if r.Body == nil {
 		return errors.New("empty body")
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }() // response body close is best-effort
 	return json.NewDecoder(r.Body).Decode(v)
 }
 
@@ -251,7 +255,9 @@ func (s *Server) sessionStream(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		for _, ev := range evs {
 			data, _ := json.Marshal(ev)
-			fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", ev.Seq, ev.Type, data)
+			if _, err := fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", ev.Seq, ev.Type, data); err != nil {
+				return // client gone
+			}
 		}
 		flusher.Flush()
 		return
@@ -264,6 +270,7 @@ func (s *Server) sessionStream(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 
 	last := s.afterSeq(r)
+	var writeErr error
 	drain := func() {
 		evs, err := s.mgr.Store().ReadEventsSince(id, last)
 		if err != nil {
@@ -272,7 +279,10 @@ func (s *Server) sessionStream(w http.ResponseWriter, r *http.Request) {
 		for _, ev := range evs {
 			last = ev.Seq
 			data, _ := json.Marshal(ev)
-			fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", ev.Seq, ev.Type, data)
+			if _, err := fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", ev.Seq, ev.Type, data); err != nil {
+				writeErr = err
+				return
+			}
 		}
 		flusher.Flush()
 	}
@@ -286,6 +296,10 @@ func (s *Server) sessionStream(w http.ResponseWriter, r *http.Request) {
 		// the last event can never be missed, even without a ping.
 		n := sub.Notify()
 		drain()
+		if writeErr != nil {
+			log.Printf("amated: session %s stream write: %v", id, writeErr)
+			return
+		}
 		select {
 		case <-n:
 			continue
@@ -293,7 +307,9 @@ func (s *Server) sessionStream(w http.ResponseWriter, r *http.Request) {
 			drain() // final tail: persist happens before doneCh closes
 			return
 		case <-ping.C:
-			fmt.Fprint(w, ": ping\n\n")
+			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
+				return // client gone
+			}
 			flusher.Flush()
 		case <-r.Context().Done():
 			return
@@ -390,7 +406,13 @@ func (s *Server) diff(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) waitSession(w http.ResponseWriter, r *http.Request) {
 	var req protocol.WaitRequest
-	s.decode(r, &req) // body optional
+	// An empty body means defaults; a malformed one is a 400.
+	if r.Body != nil {
+		if err := s.decode(r, &req); err != nil && err != io.EOF {
+			s.err(w, http.StatusBadRequest, "invalid wait request: "+err.Error())
+			return
+		}
+	}
 	ctx := r.Context()
 	if req.TimeoutMS > 0 {
 		var cancel context.CancelFunc

@@ -91,17 +91,17 @@ func writeFileAtomicMode(dir, name string, data []byte, mode os.FileMode) error 
 	}
 	tmpName := tmp.Name()
 	if err := tmp.Chmod(mode); err != nil {
-		tmp.Close()
-		os.Remove(tmpName)
+		_ = tmp.Close()
+		_ = os.Remove(tmpName) // discard the half-written temp file
 		return err
 	}
 	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		os.Remove(tmpName)
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
 		return err
 	}
 	if err := tmp.Close(); err != nil {
-		os.Remove(tmpName)
+		_ = os.Remove(tmpName)
 		return err
 	}
 	return os.Rename(tmpName, filepath.Join(dir, name))
@@ -117,7 +117,7 @@ func lastSeq(path string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }() // best-effort release
 
 	var max int64
 	sc := bufio.NewScanner(f)
@@ -226,7 +226,7 @@ func (s *Store) ReadEventsSince(sessionID string, afterSeq int64) ([]protocol.Ev
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }() // best-effort release
 
 	var out []protocol.Event
 	sc := bufio.NewScanner(f)

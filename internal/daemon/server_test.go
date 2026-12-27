@@ -234,6 +234,20 @@ func TestServerPiSessionEndToEnd(t *testing.T) {
 		t.Fatalf("wait response: %+v", wr)
 	}
 
+	// A malformed wait body is a 400, not silently defaulting.
+	waitReq, _ := http.NewRequest(http.MethodPost,
+		ts.URL+"/api/v1/sessions/"+info.ID+"/wait",
+		strings.NewReader("{not json"))
+	waitReq.Header.Set("Content-Type", "application/json")
+	badResp, err := ts.Client().Do(waitReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	badResp.Body.Close()
+	if badResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("malformed wait body: %d, want 400", badResp.StatusCode)
+	}
+
 	// Events endpoint replays everything.
 	var evs protocol.EventsResponse
 	if code := getJSON(t, ts.URL+"/api/v1/sessions/"+info.ID+"/events?after_seq=0", "", &evs); code != 200 {

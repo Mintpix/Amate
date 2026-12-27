@@ -26,6 +26,18 @@ func TestHelperPiRPC(t *testing.T) {
 	fakePiRPCMain()
 }
 
+// TestHelperPiSticky is not a test: with GO_AMATE_FAKE_PI_STICKY=1 it
+// closes stdout immediately (done fires) but keeps the process alive
+// for 30s unless SIGTERM/SIGKILL arrives — modeling a wedged agent
+// that must not make Close report success via stdout EOF alone.
+func TestHelperPiSticky(t *testing.T) {
+	if os.Getenv("GO_AMATE_FAKE_PI_STICKY") != "1" {
+		return
+	}
+	_ = os.Stdout.Close()
+	time.Sleep(30 * time.Second)
+}
+
 // fakePiRPCMain implements a deterministic pi RPC peer.
 func fakePiRPCMain() {
 	out := bufio.NewWriter(os.Stdout)
@@ -63,6 +75,27 @@ func fakePiRPCMain() {
 		}
 		switch cmd.Type {
 		case "prompt", "steer":
+			// Sentinel messages probe response-edge cases: "nodata"
+			// returns a response with no data key at all, "baddata"
+			// returns unparseable data bytes.
+			if cmd.Message == "nodata" {
+				emit(map[string]any{"id": cmd.ID, "type": "response",
+					"command": cmd.Type, "success": true})
+				continue
+			}
+			if cmd.Message == "baddata" {
+				// Valid JSON whose data decodes PARTIALLY: the first
+				// disposition key writes "handled" into the struct, the
+				// second errors — SendPrompt must still refuse the
+				// "handled" shortcut because the decode failed.
+				fmt.Fprintf(out,
+					`{"id":%q,"type":"response","command":%q,`+
+						`"success":true,`+
+						`"data":{"disposition":"handled","disposition":[]}}`+"\n",
+					cmd.ID, cmd.Type)
+				out.Flush()
+				continue
+			}
 			resp(cmd.ID, cmd.Type, map[string]any{"disposition": "started"})
 			// Scripted turn: thinking + text + a tool call + a dialog.
 			emitEvent(map[string]any{"t": "agent_start"})
@@ -119,6 +152,17 @@ func fakePiConfig(t *testing.T) PiConfig {
 		Binary: os.Args[0],
 		Args:   []string{"-test.run", "TestHelperPiRPC"},
 		Env:    []string{"GO_AMATE_FAKE_PI=1"},
+	}
+}
+
+// stickyPiConfig spawns the wedged fake pi that closes stdout early
+// but keeps running until signaled.
+func stickyPiConfig(t *testing.T) PiConfig {
+	t.Helper()
+	return PiConfig{
+		Binary: os.Args[0],
+		Args:   []string{"-test.run", "TestHelperPiSticky"},
+		Env:    []string{"GO_AMATE_FAKE_PI_STICKY=1"},
 	}
 }
 
@@ -308,4 +352,112 @@ func TestPiAdapterCloseIdempotent(t *testing.T) {
 		t.Fatal("prompt after close should fail")
 	}
 	fmt.Println("snapshot:", a.Snapshot())
+}
+
+// An agent_settled whose payload fails to parse (valid JSON, wrong
+// field types) must end the turn as an ERROR, never as a bogus
+// clean finish.
+func TestPiMalformedAgentSettledEmitsError(t *testing.T) {
+	cs := &collectSink{}
+	a := NewPiAdapter("s1", PiConfig{}, cs.sink).(*piAdapter)
+
+	// Outer record is valid JSON, but `aborted` has the wrong type,
+	// so the settled-branch unmarshal fails.
+	a.handleRecord([]byte(`{"type":"agent_settled","aborted":"bad"}`))
+
+	var found bool
+	for _, e := range cs.ofType(protocol.EventTurnError) {
+		found = true
+		if !e.IsError {
+			t.Fatalf("turn error IsError=false: %+v", e)
+		}
+	}
+	if !found {
+		t.Fatalf("no EventTurnError; events=%v", cs.types())
+	}
+	if got := cs.ofType(protocol.EventTurnDone); len(got) > 0 {
+		t.Fatalf("malformed agent_settled emitted EventTurnDone: %+v", got)
+	}
+}
+
+// Tool events whose payload fields have the wrong types are
+// skipped, not emitted with zero values.
+func TestPiMalformedToolEventSkipped(t *testing.T) {
+	cs := &collectSink{}
+	a := NewPiAdapter("s1", PiConfig{}, cs.sink).(*piAdapter)
+
+	for _, bad := range []string{
+		`{"type":"tool_execution_start","toolCallId":42}`,
+		`{"type":"tool_execution_update","toolCallId":42}`,
+		`{"type":"tool_execution_end","isError":"notabool"}`,
+	} {
+		a.handleRecord([]byte(bad))
+	}
+	for _, et := range []protocol.EventType{
+		protocol.EventToolStart, protocol.EventToolUpdate, protocol.EventToolEnd,
+	} {
+		if got := cs.ofType(et); len(got) > 0 {
+			t.Fatalf("malformed record emitted %v: %+v", et, got)
+		}
+	}
+}
+
+// Real SendPrompt against the fake pi: a response with NO data, and
+// one with unparseable data, must both complete without emitting the
+// "handled, no run started" turn-done shortcut.
+func TestPiSendPromptEdgeResponses(t *testing.T) {
+	cs := &collectSink{}
+	a := NewPiAdapter("sess-edge", fakePiConfig(t), cs.sink)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := a.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close(ctx)
+
+	for _, msg := range []string{"nodata", "baddata"} {
+		if err := a.SendPrompt(ctx, msg, false); err != nil {
+			t.Fatalf("SendPrompt(%q): %v", msg, err)
+		}
+	}
+	for _, e := range cs.ofType(protocol.EventTurnDone) {
+		if strings.Contains(e.Detail, "handled") {
+			t.Fatalf("edge response produced handled turn-done: %+v", e)
+		}
+	}
+}
+
+// Close must wait for real process exit (cmd.Wait), not merely for
+// stdout EOF: a wedged agent that closed stdout but stayed alive is
+// terminated via SIGTERM and Close returns only after Wait() ran.
+func TestPiCloseWaitsForProcessExit(t *testing.T) {
+	cs := &collectSink{}
+	a := NewPiAdapter("sess-sticky", stickyPiConfig(t), cs.sink)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := a.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	pa := a.(*piAdapter)
+	// Give readLoop a moment to observe the stdout EOF.
+	select {
+	case <-pa.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("readLoop did not observe stdout EOF")
+	}
+	select {
+	case <-pa.waited:
+		t.Fatal("waited closed before process actually exited")
+	default:
+	}
+	if err := a.Close(ctx); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	// Non-blocking check: Close must not have returned before
+	// cmd.Wait() produced real exit evidence.
+	select {
+	case <-pa.waited:
+	default:
+		t.Fatal("Close returned before cmd.Wait() completed")
+	}
 }

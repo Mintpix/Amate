@@ -477,7 +477,7 @@ func TestServerTerminalEndpoints(t *testing.T) {
 		t.Fatalf("data input code %d", code)
 	}
 	resp = openSSE(t, tbase+"/stream?after_seq="+itoa(last), "")
-	_, last = readTerminalSSE(t, resp, "echo: world", 10*time.Second)
+	_, _ = readTerminalSSE(t, resp, "echo: world", 10*time.Second)
 	resp.Body.Close()
 
 	// Invalid input and resize errors.

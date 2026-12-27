@@ -832,7 +832,7 @@ func deregisterHooks(cwd string) {
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) && reg.madeDir {
 			if ents, derr := os.ReadDir(dir); derr == nil && len(ents) == 0 {
-				os.Remove(dir)
+				_ = os.Remove(dir) // undo the dir we made; leftover is harmless
 			}
 		}
 		return
@@ -872,10 +872,15 @@ func deregisterHooks(cwd string) {
 		}
 		delete(doc, amateHookName)
 		if len(doc) == 0 && !reg.existed {
-			os.Remove(file)
+			// A failed remove leaves our merged hook LIVE in the
+			// workspace — that is a real defect, so log it.
+			if err := os.Remove(file); err != nil {
+				log.Printf("amated: unregister agy hook %s: %v "+
+					"(merged hook remains active)", file, err)
+			}
 			if reg.madeDir {
 				if ents, derr := os.ReadDir(dir); derr == nil && len(ents) == 0 {
-					os.Remove(dir)
+					_ = os.Remove(dir) // best-effort dir cleanup
 				}
 			}
 			return
@@ -886,7 +891,12 @@ func deregisterHooks(cwd string) {
 			if mode == 0 {
 				mode = 0o644
 			}
-			_ = writeFileAtomicMode(dir, "hooks.json", append(out, '\n'), mode)
+			// A failed restore-write leaves the merged hook LIVE.
+			if werr := writeFileAtomicMode(dir, "hooks.json",
+				append(out, '\n'), mode); werr != nil {
+				log.Printf("amated: restore %s: %v "+
+					"(merged hook remains active)", file, werr)
+			}
 		}
 		return
 	}
@@ -896,12 +906,20 @@ func deregisterHooks(cwd string) {
 		if mode == 0 {
 			mode = 0o644
 		}
-		_ = writeFileAtomicMode(dir, "hooks.json", reg.orig, mode)
+		// A failed restore-write leaves the merged hook LIVE.
+		if werr := writeFileAtomicMode(dir, "hooks.json", reg.orig, mode); werr != nil {
+			log.Printf("amated: restore %s: %v "+
+				"(merged hook remains active)", file, werr)
+		}
 	} else {
-		os.Remove(file)
+		// A failed remove leaves the merged hook LIVE — log it.
+		if err := os.Remove(file); err != nil {
+			log.Printf("amated: unregister agy hook %s: %v "+
+				"(merged hook remains active)", file, err)
+		}
 		if reg.madeDir {
 			if ents, derr := os.ReadDir(dir); derr == nil && len(ents) == 0 {
-				os.Remove(dir)
+				_ = os.Remove(dir) // best-effort dir cleanup
 			}
 		}
 	}

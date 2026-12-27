@@ -182,9 +182,10 @@ func (m *Manager) broadcast(sid string, ev protocol.Event) {
 		} else {
 			ms.info.Status = stored.Status
 			ms.info.UpdatedAt = stored.Timestamp
-			if stored.Status == protocol.StatusNeedsYou {
+			switch stored.Status {
+			case protocol.StatusNeedsYou:
 				ms.info.NeedsYouReason = stored.Detail
-			} else if stored.Status == protocol.StatusRunning {
+			case protocol.StatusRunning:
 				ms.turnSettled = ""
 				ms.info.NeedsYouReason = ""
 			}
@@ -346,7 +347,7 @@ func (m *Manager) CreateSession(ctx context.Context, req protocol.CreateSessionR
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
-		rt.Close(ctx)
+		_ = rt.Close(ctx) // shutdown teardown; a close error cannot undo it
 		return protocol.SessionInfo{}, errors.New("manager closed")
 	}
 	m.sessions[id] = ms
@@ -359,7 +360,7 @@ func (m *Manager) CreateSession(ctx context.Context, req protocol.CreateSessionR
 		// drop the live record and subscriber map so nothing dangles.
 		m.broadcast(id, protocol.Event{Type: protocol.EventStatusChanged,
 			Status: protocol.StatusError, Detail: "start: " + err.Error()})
-		rt.Close(ctx)
+		_ = rt.Close(ctx) // start already failed; close error is secondary
 		m.mu.Lock()
 		if m.sessions[id] == ms {
 			delete(m.sessions, id)
@@ -655,7 +656,9 @@ func (m *Manager) Close(ctx context.Context) {
 		wg.Add(1)
 		go func(ms *managedSession) {
 			defer wg.Done()
-			ms.runtime.Close(ctx)
+			if err := ms.runtime.Close(ctx); err != nil {
+				log.Printf("amated: close runtime %s: %v", ms.info.ID, err)
+			}
 			// Persist terminal state, then release waiters and streams.
 			ms.evMu.Lock()
 			ms.info.Status = protocol.StatusStopped

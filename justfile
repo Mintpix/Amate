@@ -12,6 +12,10 @@ doctor:
 test:
     go test ./...
 
+# Lint the whole module with golangci-lint (v2 config).
+lint:
+    golangci-lint run ./...
+
 # Run the headless daemon in the foreground.
 daemon *args:
     go run ./cmd/amated {{ args }}

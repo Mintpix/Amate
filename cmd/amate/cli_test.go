@@ -488,3 +488,39 @@ func TestCLIErrorPaths(t *testing.T) {
 		t.Fatalf("unreachable rc=%d err=%q", rc, errw.String())
 	}
 }
+
+// A successful `session list --json` whose stdout write fails returns
+// 1 at the runIO boundary instead of a silent success.
+func TestSessionListJSONFailedStdoutWrite(t *testing.T) {
+	d := newCLIDaemon(t)
+	var errw strings.Builder
+	rc := runIO([]string{"session", "list", "--json", "--url", d.URL},
+		strings.NewReader(""), failWriter{}, &errw)
+	if rc != 1 {
+		t.Fatalf("session list --json with broken stdout: rc=%d, want 1", rc)
+	}
+}
+
+// A failed STDERR write must not mask the usage-error exit code 2
+// (the boundary only upgrades rc==0 → 1).
+func TestFailedStderrWritePreservesUsageError(t *testing.T) {
+	var out strings.Builder
+	rc := runIO([]string{"bogus-cmd"}, strings.NewReader(""),
+		&out, failWriter{})
+	if rc != 2 {
+		t.Fatalf("unknown cmd with broken stderr: rc=%d, want 2", rc)
+	}
+}
+
+// Pending wait keeps exit code 3 even when the settle-status write
+// fails (3 must not be overwritten by the boundary check).
+func TestFailedWritePreservesPendingWait(t *testing.T) {
+	d := newCLIDaemon(t)
+	d.waitRes = protocol.WaitResponse{SessionID: "s-1", Status: protocol.StatusRunning, Settled: false}
+	var errw strings.Builder
+	rc := runIO([]string{"session", "wait", "s-1", "--timeout", "50", "--url", d.URL},
+		strings.NewReader(""), failWriter{}, &errw)
+	if rc != 3 {
+		t.Fatalf("pending wait with broken stdout: rc=%d, want 3", rc)
+	}
+}

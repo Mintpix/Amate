@@ -281,8 +281,7 @@ func TestTerminalHubLifecycle(t *testing.T) {
 	}
 
 	// Initial banner arrives on the sequenced stream.
-	_, last, _ := streamText(s, 0)
-	_, last = waitStreamText(t, s, 0, "shell ready")
+	_, last := waitStreamText(t, s, 0, "shell ready")
 	if last == 0 {
 		t.Fatal("no chunk seq assigned")
 	}

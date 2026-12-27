@@ -18,7 +18,6 @@ var (
 	condrSelectedDark = s.Hex("#ffffff17")
 	condrBorderDark   = s.Hex("#ffffff18")
 	condrInputDark    = s.Hex("#ffffff24")
-	condrOverlayDark  = s.Hex("#0000008c")
 	condrTextDark     = s.Hex("#eeeeef")
 	condrMutedDark    = s.Hex("#949699") // mix(bg, text, 0.60): ≈6.4:1 on bg, ≈4.9:1 on popover
 	condrAccentDark   = s.Hex("#58a6ff")
@@ -32,7 +31,6 @@ var (
 	condrSelectedLight = s.Hex("#00000012")
 	condrBorderLight   = s.Hex("#00000017")
 	condrInputLight    = s.Hex("#00000026")
-	condrOverlayLight  = s.Hex("#0000004d")
 	condrTextLight     = s.Hex("#1b1b1e")
 	condrMutedLight    = s.Hex("#69696b") // mix(bg, text, 0.66): ≈5.4:1 on white
 	condrAccentLight   = s.Hex("#0969da")
@@ -50,9 +48,6 @@ var (
 	hoverColor    = s.LightDark(condrHoverLight, condrHoverDark)
 	selectedColor = s.LightDark(condrSelectedLight, condrSelectedDark)
 	borderColor   = s.LightDark(condrBorderLight, condrBorderDark)
-	inputBorder   = s.LightDark(condrInputLight, condrInputDark)
-	overlayColor  = s.LightDark(condrOverlayLight, condrOverlayDark)
-	ringColor     = s.LightDark(condrRingLight, condrRingDark)
 )
 
 // Condr-derived state colors in each mode's range.
@@ -60,7 +55,6 @@ var (
 	dangerColor  = s.LightDark(s.Hex("#cf222e"), s.Hex("#ff7b72"))
 	warningColor = s.LightDark(s.Hex("#8a5c00"), s.Hex("#d29922"))
 	successColor = s.LightDark(s.Hex("#116329"), s.Hex("#3fb950"))
-	accentColor  = s.LightDark(condrAccentLight, condrAccentDark)
 
 	// inputBorderColor tracks Condr's input.border (#ffffff24 /
 	// #00000026); deepTerminalBg/terminalFg pair the Condr terminal

@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -67,7 +69,7 @@ func hookOut(t *testing.T, stdin, url, sid, token string) (int, string) {
 	t.Setenv("AMATE_SESSION_ID", sid)
 	t.Setenv("AMATE_TOKEN", token)
 	var out strings.Builder
-	rc := hookForwarder(strings.NewReader(stdin), &out)
+	rc := hookForwarder(strings.NewReader(stdin), &outWriter{w: &out})
 	return rc, out.String()
 }
 
@@ -78,6 +80,79 @@ func TestHookEmptyStdin(t *testing.T) {
 	rc, out := hookOut(t, "", "http://x", "s1", "")
 	if rc != 0 || strings.TrimSpace(out) != "{}" {
 		t.Fatalf("rc=%d out=%q", rc, out)
+	}
+}
+
+// An unparseable payload cannot prove it is NOT a PreToolUse, so it
+// must fail closed toward an explicit deny rather than "{}" (which
+// agy reads as allow).
+func TestHookUnparseablePayloadDenies(t *testing.T) {
+	rc, out := hookOut(t, "{not json", "http://127.0.0.1:1", "s1", "")
+	if rc != 0 || !strings.Contains(out, `"decision":"deny"`) {
+		t.Fatalf("rc=%d out=%q, want rc=0 + deny", rc, out)
+	}
+}
+
+// A read that delivers a partial PreToolUse then errors must deny
+// immediately — no "{}" and no request reaches the daemon.
+func TestHookPartialReadThenErrorDenies(t *testing.T) {
+	var forwarded atomic.Bool
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		forwarded.Store(true)
+		io.WriteString(w, `{}`)
+	}))
+	defer ts.Close()
+
+	t.Setenv("AMATE_DAEMON_URL", ts.URL)
+	t.Setenv("AMATE_SESSION_ID", "s1")
+	var out strings.Builder
+	rc := hookForwarder(io.MultiReader(
+		strings.NewReader(`{"hookEventName":"PreToolUse"`),
+		failReader{}), &outWriter{w: &out})
+	if rc != 0 {
+		t.Fatalf("rc=%d, want 0", rc)
+	}
+	if !strings.Contains(out.String(), `"decision":"deny"`) {
+		t.Fatalf("out=%q, want deny", out.String())
+	}
+	if forwarded.Load() {
+		t.Fatal("request reached daemon despite read failure")
+	}
+}
+
+// failReader always errors mid-stream (an interrupted stdin read).
+type failReader struct{}
+
+func (failReader) Read([]byte) (int, error) {
+	return 0, errors.New("read interrupted")
+}
+
+// A successful command whose stdout write fails reports 1 to the
+// shell instead of a silent success.
+func TestRunIOFailedOutputWrite(t *testing.T) {
+	var errw strings.Builder
+	rc := runIO([]string{"version"}, strings.NewReader(""),
+		failWriter{}, &errw)
+	if rc != 1 {
+		t.Fatalf("version with failing stdout: rc=%d, want 1", rc)
+	}
+}
+
+// failWriter fails every Write — a broken stdout pipe.
+type failWriter struct{}
+
+func (failWriter) Write([]byte) (int, error) {
+	return 0, errors.New("broken pipe")
+}
+
+// The hook contract keeps exit 0 even when the deny/{} write itself
+// fails — agy must never see a nonzero exit from a broken pipe.
+func TestHookFailedWriteStillZero(t *testing.T) {
+	t.Setenv("AMATE_DAEMON_URL", "http://127.0.0.1:1")
+	t.Setenv("AMATE_SESSION_ID", "s1")
+	rc := runIO([]string{"hook"}, strings.NewReader(preTool), failWriter{}, failWriter{})
+	if rc != 0 {
+		t.Fatalf("hook with broken stdout: rc=%d, want 0", rc)
 	}
 }
 

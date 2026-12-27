@@ -242,9 +242,8 @@ func TestAgyHookLifecycle(t *testing.T) {
 	}, "tool.start", 5*time.Second)
 
 	// PostToolUse with error → tool.end is_error.
-	res, err = agy.HandleHook(ctx, "PostToolUse", json.RawMessage(
-		`{"toolCall":{"id":"t1","name":"run_command"},"error":"exit 1"}`))
-	if err != nil {
+	if _, err = agy.HandleHook(ctx, "PostToolUse", json.RawMessage(
+		`{"toolCall":{"id":"t1","name":"run_command"},"error":"exit 1"}`)); err != nil {
 		t.Fatal(err)
 	}
 	cs.waitFor(t, func(e protocol.Event) bool {
@@ -252,8 +251,7 @@ func TestAgyHookLifecycle(t *testing.T) {
 	}, "tool.end error", 5*time.Second)
 
 	// Stop → synchronous transcript poll + turn.done + done.
-	res, err = agy.HandleHook(ctx, "Stop", json.RawMessage(`{"terminationReason":"NO_TOOL_CALL"}`))
-	if err != nil {
+	if _, err = agy.HandleHook(ctx, "Stop", json.RawMessage(`{"terminationReason":"NO_TOOL_CALL"}`)); err != nil {
 		t.Fatal(err)
 	}
 	cs.waitFor(t, func(e protocol.Event) bool {

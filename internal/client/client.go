@@ -90,7 +90,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, reqBody, out a
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // best-effort release
 
 	if resp.StatusCode >= 400 {
 		var er protocol.ErrorResponse
@@ -220,7 +220,7 @@ func (c *Client) Wait(ctx context.Context, id string, timeoutMS int64) (protocol
 	if err != nil {
 		return protocol.WaitResponse{}, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // best-effort release
 	if resp.StatusCode >= 400 {
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
 		return protocol.WaitResponse{}, fmt.Errorf("POST %s: %d: %s", path, resp.StatusCode, strings.TrimSpace(string(raw)))
@@ -289,7 +289,7 @@ func (c *Client) StreamEvents(ctx context.Context, id string, afterSeq int64, on
 	if err != nil {
 		return afterSeq, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // best-effort release
 
 	if resp.StatusCode >= 400 {
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))

@@ -49,9 +49,10 @@ type piAdapter struct {
 	idSeq   int
 	lines   []string // recent event summaries for Snapshot()
 
-	cmd   *exec.Cmd
-	done  chan struct{} // closed when the read loop exits
-	waitE error         // process wait result
+	cmd    *exec.Cmd
+	done   chan struct{} // closed when the stdout read loop exits
+	waited chan struct{} // closed after cmd.Wait() returns
+	waitE  error         // process wait result
 }
 
 type rpcResponse struct {
@@ -74,6 +75,7 @@ func NewPiAdapter(sessionID string, cfg PiConfig, sink EventSink) SessionRuntime
 		pending: map[string]chan rpcResponse{},
 		uiPend:  map[string]*pendingUI{},
 		done:    make(chan struct{}),
+		waited:  make(chan struct{}),
 	}
 }
 
@@ -131,9 +133,13 @@ func (a *piAdapter) Start(ctx context.Context) error {
 	a.cmd = cmd
 	a.stdin = stdin
 	a.mu.Unlock()
-	go a.readLoop(stdout)
 	go func() {
+		// StdoutPipe docs require the read to finish before Wait;
+		// run both in ONE goroutine so no trailing RPC record can
+		// be dropped by a racing Wait.
+		a.readLoop(stdout)
 		a.waitE = cmd.Wait()
+		close(a.waited)
 	}()
 	return nil
 }
@@ -253,6 +259,8 @@ func (a *piAdapter) handleRecord(line []byte) {
 		Data    json.RawMessage `json:"data"`
 	}
 	if err := json.Unmarshal(line, &rec); err != nil {
+		// Outer envelope failed: not necessarily a turn record at
+		// all — log and skip without ending the turn.
 		a.note(fmt.Sprintf("unparsed record: %s", truncate(string(line), 120)))
 		return
 	}
@@ -270,7 +278,14 @@ func (a *piAdapter) handleRecord(line []byte) {
 		var settled struct {
 			Aborted bool `json:"aborted"`
 		}
-		json.Unmarshal(line, &settled)
+		if err := json.Unmarshal(line, &settled); err != nil {
+			// End the turn as an error rather than reporting a bogus
+			// clean finish for an unparseable record.
+			a.note(fmt.Sprintf("agent_settled parse: %v", err))
+			a.emit(protocol.Event{Type: protocol.EventTurnError,
+				Detail: "unparseable agent_settled", IsError: true})
+			return
+		}
 		et := protocol.EventTurnDone
 		if settled.Aborted {
 			et = protocol.EventTurnError
@@ -285,7 +300,10 @@ func (a *piAdapter) handleRecord(line []byte) {
 			ToolName   string          `json:"toolName"`
 			Args       json.RawMessage `json:"args"`
 		}
-		json.Unmarshal(line, &e)
+		if err := json.Unmarshal(line, &e); err != nil {
+			a.note(fmt.Sprintf("tool_execution_start parse: %v", err))
+			return
+		}
 		a.emit(protocol.Event{Type: protocol.EventToolStart,
 			ToolCallID: e.ToolCallID, ToolName: e.ToolName, ToolArgs: e.Args})
 	case "tool_execution_update":
@@ -294,7 +312,10 @@ func (a *piAdapter) handleRecord(line []byte) {
 			ToolName   string          `json:"toolName"`
 			Partial    json.RawMessage `json:"partialResult"`
 		}
-		json.Unmarshal(line, &e)
+		if err := json.Unmarshal(line, &e); err != nil {
+			a.note(fmt.Sprintf("tool_execution_update parse: %v", err))
+			return
+		}
 		a.emit(protocol.Event{Type: protocol.EventToolUpdate,
 			ToolCallID: e.ToolCallID, ToolName: e.ToolName,
 			ToolResult: string(e.Partial)})
@@ -305,7 +326,10 @@ func (a *piAdapter) handleRecord(line []byte) {
 			Result     json.RawMessage `json:"result"`
 			IsError    bool            `json:"isError"`
 		}
-		json.Unmarshal(line, &e)
+		if err := json.Unmarshal(line, &e); err != nil {
+			a.note(fmt.Sprintf("tool_execution_end parse: %v", err))
+			return
+		}
 		a.emit(protocol.Event{Type: protocol.EventToolEnd,
 			ToolCallID: e.ToolCallID, ToolName: e.ToolName,
 			ToolResult: string(e.Result), IsError: e.IsError})
@@ -355,7 +379,10 @@ func (a *piAdapter) handleMessageUpdate(line []byte) {
 			Name string          `json:"name"`
 			Args json.RawMessage `json:"args"`
 		}
-		json.Unmarshal(e.ToolCall, &tc)
+		if err := json.Unmarshal(e.ToolCall, &tc); err != nil {
+			a.note(fmt.Sprintf("toolCall parse: %v", err))
+			return
+		}
 		a.emit(protocol.Event{Type: protocol.EventToolStart,
 			ToolCallID: tc.ID, ToolName: tc.Name, ToolArgs: tc.Args})
 	}
@@ -430,13 +457,18 @@ func (a *piAdapter) SendPrompt(ctx context.Context, message string, steer bool) 
 		return err
 	}
 	a.emit(protocol.Event{Type: protocol.EventUserMessage, Text: message})
-	var data struct {
-		Disposition string `json:"disposition"`
-	}
-	json.Unmarshal(resp.Data, &data)
-	if data.Disposition == "handled" {
-		a.emit(protocol.Event{Type: protocol.EventTurnDone,
-			Detail: "prompt handled, no run started"})
+	if len(resp.Data) > 0 {
+		var data struct {
+			Disposition string `json:"disposition"`
+		}
+		// Only a fully parsed response drives the "handled" shortcut;
+		// a malformed body must not consume a partially parsed field.
+		if err := json.Unmarshal(resp.Data, &data); err != nil {
+			a.note(fmt.Sprintf("prompt response parse: %v", err))
+		} else if data.Disposition == "handled" {
+			a.emit(protocol.Event{Type: protocol.EventTurnDone,
+				Detail: "prompt handled, no run started"})
+		}
 	}
 	return nil
 }
@@ -517,9 +549,13 @@ func (a *piAdapter) Close(ctx context.Context) error {
 		return nil
 	}
 	if stdin != nil {
-		stdin.Close()
+		_ = stdin.Close() // best-effort shutdown of the agent pipe
 	}
-	cmd.Process.Signal(syscall.SIGTERM)
+	// An already-exited agent (ErrProcessDone) is fine; a real signal
+	// failure still falls through to the bounded wait and Kill below.
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		a.note(fmt.Sprintf("SIGTERM: %v", err))
+	}
 
 	deadline := 5 * time.Second
 	if d, ok := ctx.Deadline(); ok {
@@ -528,11 +564,21 @@ func (a *piAdapter) Close(ctx context.Context) error {
 		}
 	}
 	select {
-	case <-a.done:
+	case <-a.waited:
 		return nil
 	case <-time.After(deadline):
-		cmd.Process.Kill()
-		<-a.done
-		return nil
+		if err := cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			return fmt.Errorf("kill pi process: %w", err)
+		}
+		// A killed (or already-reaped) process can still take a
+		// moment for Wait() to return; wait bounded again for real
+		// exit evidence instead of blocking forever. Still no
+		// confirmation → report the unconfirmed exit honestly.
+		select {
+		case <-a.waited:
+			return nil
+		case <-time.After(2 * time.Second):
+			return errors.New("pi process did not exit after SIGKILL within 2s")
+		}
 	}
 }
