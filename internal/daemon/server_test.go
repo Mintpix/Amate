@@ -286,6 +286,7 @@ func TestServerPiSessionEndToEnd(t *testing.T) {
 }
 
 func TestServerAgySessionAndHook(t *testing.T) {
+	requireAgyPTY(t)
 	ts, _ := testServer(t, "")
 
 	resp, body := post(t, ts.URL+"/api/v1/sessions", "", map[string]any{

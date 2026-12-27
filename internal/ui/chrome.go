@@ -5,6 +5,7 @@ package ui
 import (
 	"fmt"
 
+	"amate/internal/config"
 	"amate/internal/protocol"
 
 	s "github.com/egoist/mygo/style"
@@ -155,6 +156,71 @@ func (a *App) View() {
 	ui.Watch(func() ui.Size { return c.Size().Get() }, func(sz, _ ui.Size) {
 		a.winSize.Set(sz)
 	})
+	// Persist appearance and split sizes as they change; notify the
+	// host for the native window appearance. The initial fire of each
+	// Watch just reasserts the already-loaded values, so persistence
+	// writes skip it — a corrupt/blank config would otherwise be
+	// overwritten with defaults before the user touches anything.
+	darkSeen := false
+	ui.Watch(a.darkMode.Get, func(dark, _ bool) {
+		if darkSeen {
+			a.cfgSave(func(s *config.Store) error {
+				return s.SetTheme(map[bool]string{true: "dark", false: "light"}[dark])
+			})
+		}
+		darkSeen = true
+		if a.onThemeChange != nil {
+			a.onThemeChange(dark)
+		}
+	})
+	// Settings page controls: segmented indexes mirror the signals.
+	themeSelSeen := false
+	ui.Watch(a.themeSel.Get, func(sel, _ int) {
+		if themeSelSeen {
+			a.darkMode.Set(sel == 0)
+		}
+		themeSelSeen = true
+	})
+	darkToSelSeen := false
+	ui.Watch(a.darkMode.Get, func(dark, _ bool) {
+		want := 0
+		if !dark {
+			want = 1
+		}
+		if darkToSelSeen && a.themeSel.Peek() != want {
+			a.themeSel.Set(want)
+		}
+		darkToSelSeen = true
+	})
+	fontSelSeen := false
+	ui.Watch(a.fontSel.Get, func(sel, _ int) {
+		if fontSelSeen {
+			a.fontSizeSel.Set(float32(13 + sel))
+		}
+		fontSelSeen = true
+	})
+	fontSeen := false
+	ui.Watch(a.fontSizeSel.Get, func(fs, _ float32) {
+		if fontSeen {
+			a.cfgSave(func(s *config.Store) error { return s.SetFontSize(fs) })
+		}
+		fontSeen = true
+		c.SetZoom(fs / 14)
+	})
+	sideSeen := false
+	ui.Watch(a.sidebarWidth.Get, func(_, _ float32) {
+		if sideSeen {
+			a.cfgSave(func(s *config.Store) error { return s.SetPaneWidths(a.sidebarWidth.Peek(), a.inspWidth.Peek()) })
+		}
+		sideSeen = true
+	})
+	inspSeen := false
+	ui.Watch(a.inspWidth.Get, func(_, _ float32) {
+		if inspSeen {
+			a.cfgSave(func(s *config.Store) error { return s.SetPaneWidths(a.sidebarWidth.Peek(), a.inspWidth.Peek()) })
+		}
+		inspSeen = true
+	})
 	// The Condr-derived themes; the mode toggle swaps them live.
 	ui.Watch(a.darkMode.Get, func(dark, _ bool) {
 		if dark {
@@ -209,7 +275,22 @@ func (a *App) narrowView() {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		a.narrowTopBar()
 		ui.Box().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
-			a.chatPane()
+			ui.DynamicOn(a.settingsOpen.Get, func(open bool) {
+				if open {
+					a.settingsView()
+					return
+				}
+				ui.DynamicOn(a.connState.Get, func(st string) {
+					switch st {
+					case "setup":
+						a.firstRunCard()
+					case "offline":
+						a.offlineCard()
+					default:
+						a.chatPane()
+					}
+				})
+			})
 		})
 	})
 	mobileDrawer(a)
@@ -280,6 +361,19 @@ func (a *App) sheetPaneOr(def inspectorPane) inspectorPane {
 
 func (a *App) chatPane() {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		// A save that failed after a live connect: one thin amber strip
+		// the user can dismiss — it takes no space when empty.
+		ui.Show(func() bool { return a.persistErr.Get() != "" }, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center),
+				s.Padding(4, 10), s.Background(popoverColor),
+				s.BorderWidth(0, 0, 1, 0), s.BorderColor(borderColor)).Children(func() {
+				ui.Icon(iconAlert).Style(s.Width(12), s.Height(12), s.TextColor(warningColor))
+				ui.Text(a.persistErr).Style(s.FontSize(11), s.TextColor(s.Palette.Warning),
+					s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
+				iconButton(iconClose, "Dismiss notice").Tooltip("Dismiss").
+					OnClick(func() { a.persistErr.Set("") })
+			})
+		})
 		ui.DynamicOn(a.activeID.Get, func(id string) {
 			if id == "" {
 				a.chatBody()

@@ -3,29 +3,181 @@
 package ui
 
 import (
+	"context"
+	"errors"
+	"net"
 	"net/url"
+	"os"
 	"strings"
 
 	"amate/internal/client"
+	"amate/internal/config"
 
 	"github.com/egoist/mygo/ui"
 )
 
+// connectIntent says why a dial happens — it decides what a successful
+// Health does to the persisted host list:
+//
+//	intentTransient — env/test backend: never writes the config.
+//	intentHost      — dial an already-saved host (startup re-connect,
+//	                  picking a host in Settings, Offline Retry):
+//	                  only re-selects it on success.
+//	intentSave      — the user asked to add/save this host (first-run
+//	                  "Connect & Save"): upsert + activate on success.
+type connectIntent int
+
+const (
+	intentTransient connectIntent = iota
+	intentHost
+	intentSave
+	// intentLocal dials the built-in Local (This Machine) host — the
+	// desktop's in-process daemon. Never written to the config.
+	intentLocal
+)
+
+// localHostName is the display name of the built-in desktop host.
+const localHostName = "Local (This Machine)"
+
+// connectReq is an immutable dial request: every field is captured at
+// the moment the user acts, so a half-typed edit in the form can never
+// leak into an in-flight or retried connect.
+type connectReq struct {
+	intent connectIntent
+	hostID string // saved host id for intentHost / upsert id for intentSave
+	name   string
+	url    string
+	token  string
+}
+
+// Connect dials the form's URL as a save-intent connect (the buttons
+// that submit the connect/first-run form).
 func (a *App) Connect() {
 	if a.closed {
 		return
 	}
-	url := strings.TrimSpace(a.daemonURLIn.Peek())
-	if url == "" {
+	u := strings.TrimSpace(a.daemonURLIn.Peek())
+	if u == "" {
 		a.connErr.Set("daemon URL is required")
+		a.onboardErr.Set("Daemon URL is required")
 		return
 	}
-	// An explicitly cleared token means "no bearer token"; it must not
-	// resurrect the previous daemon's credential for a different URL.
-	token := strings.TrimSpace(a.tokenIn.Peek())
-	a.connURL, a.connToken = url, token
-	a.endpointIn.Set(url)
-	a.begin(client.New(url, token))
+	if bad := badHostURL(u); bad != "" {
+		a.connErr.Set(bad)
+		a.onboardErr.Set(bad)
+		return
+	}
+	a.connectAs(connectReq{
+		intent: intentSave,
+		// The connect dialog / first-run form is not the Settings host
+		// editor: never carry an editHostID from an abandoned edit.
+		hostID: "",
+		name:   strings.TrimSpace(a.hostNameIn.Peek()),
+		url:    u,
+		token:  strings.TrimSpace(a.tokenIn.Peek()),
+	})
+}
+
+// badHostURL rejects URLs carrying userinfo, query or fragment — a
+// saved host URL is a clean http(s) base only. Returns "", or a short
+// reason for the form.
+func badHostURL(u string) string {
+	p := u
+	if !strings.Contains(p, "://") {
+		p = "http://" + p
+	}
+	parsed, err := url.Parse(p)
+	if err != nil || parsed.Hostname() == "" {
+		return "Invalid daemon URL"
+	}
+	if parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return "URL must be a plain host address (no userinfo/query)"
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return "URL must be http or https"
+	}
+	return ""
+}
+
+// connectLocal dials the built-in Local (This Machine) host — the
+// desktop's in-process daemon. Transient: it never lands in the
+// config; a saved remote stays the user's selected host for next run.
+func (a *App) connectLocal() {
+	if !a.localAvailable() || a.closed {
+		return
+	}
+	// Already connected to Local: activating it again is a true no-op.
+	if a.isConnectedURL(a.localURL) {
+		return
+	}
+	a.closeSettings()
+	a.connectAs(connectReq{
+		intent: intentLocal,
+		name:   localHostName,
+		url:    a.localURL,
+		token:  a.localToken,
+	})
+}
+
+// isConnectedURL reports whether url is the currently healthy
+// connection — the single source of truth for the Active marker and
+// the Local status dot. Call it inside reactive bindings/Show.
+func (a *App) isConnectedURL(u string) bool {
+	return u != "" && a.connState.Get() == "online" && a.connectedURL.Get() == u
+}
+
+// RetryHost re-dials the last request's endpoint with its own
+// identity — the Offline card's Retry button. It cannot be polluted
+// by edits to the form or a different host being typed meanwhile.
+func (a *App) RetryHost() {
+	req := a.lastReq
+	if req.url == "" {
+		return
+	}
+	a.connectAs(req)
+}
+
+// connectAs starts a dial for an immutable request.
+func (a *App) connectAs(req connectReq) {
+	if req.url == "" {
+		return
+	}
+	a.lastReq = req
+	a.connURL, a.connToken = req.url, req.token
+	a.connectedURL.Set("")
+	a.endpointIn.Set(req.url)
+	a.hostName.Set(firstNonEmpty(req.name, connHost(req.url)))
+	a.connState.Set("connecting")
+	a.offlineDetail.Set(false) // new dial re-folds the error details
+	a.beginWith(client.New(req.url, req.token), req)
+}
+
+// connSummary renders a short human-readable reason for a failed
+// dial: "Cannot reach host:port" — never the raw Go socket text.
+func connSummary(rawurl string) string {
+	return "Cannot reach " + connHost(rawurl)
+}
+
+// safeDetail returns a short dial-failure reason safe to display —
+// never the raw error string, which can echo the URL (with userinfo)
+// or the token.
+func safeDetail(err error) string {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "dial timed out"
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return "host not found"
+	}
+	var ne *net.OpError
+	if errors.As(err, &ne) {
+		var se *os.SyscallError
+		if errors.As(ne.Err, &se) {
+			return se.Syscall + ": " + se.Err.Error()
+		}
+		return ne.Op + " failed"
+	}
+	return "dial failed"
 }
 
 // connHost shortens a daemon URL to host[:port] for display, dropping
@@ -57,7 +209,18 @@ func portSuffix(p string) string {
 	return ":" + p
 }
 
+// begin wires a backend with the transient intent — used by Start for
+// an already-injected backend (env/tests).
 func (a *App) begin(b Backend) {
+	req := connectReq{intent: intentTransient, url: a.connURL, token: a.connToken}
+	if a.localAvailable() && a.connURL == a.localURL {
+		req.intent = intentLocal
+		req.name = localHostName
+	}
+	a.beginWith(b, req)
+}
+
+func (a *App) beginWith(b Backend, req connectReq) {
 	a.connGen++
 	gen := a.connGen
 	a.backend = b
@@ -73,7 +236,9 @@ func (a *App) begin(b Backend) {
 	a.sheetOpen.Set(false)
 	a.drawerOpen.Set(false)
 	a.connErr.Set("")
+	a.connDetail.Set("")
 	a.online.Set(false)
+	a.connectedURL.Set("")
 	a.sessionsErr.Set("")
 	a.composer.Set("")
 	a.approvalIn = map[string]*ui.Signal[string]{}
@@ -89,13 +254,120 @@ func (a *App) begin(b Backend) {
 				return
 			}
 			if err != nil {
-				a.connErr.Set(err.Error())
+				// Short summary for the UI; the raw error stays in the
+				// expandable detail — never as a red wall in the sidebar.
+				summary := connSummary(req.url)
+				a.connErr.Set(summary)
+				a.connDetail.Set(safeDetail(err))
+				// A never-configured app on mobile stays in setup: the
+				// first-run card shows the failure inside the form. An app
+				// with a saved host, or a desktop remote dial failing while
+				// Local is available (Settings add / env endpoint), goes
+				// offline so Switch to Local is always reachable.
+				desktopRemote := a.localAvailable() && req.url != a.localURL && req.intent != intentLocal
+				if a.hasSavedHost() || desktopRemote {
+					a.connState.Set("offline")
+				} else {
+					a.connState.Set("setup")
+					a.onboardErr.Set(summary)
+				}
+				// The settings host form also surfaces the failure.
+				a.hostFormErr.Set(summary)
 				return
 			}
+			a.connErr.Set("")
+			a.connDetail.Set("")
+			a.onboardErr.Set("")
+			a.connState.Set("online")
 			a.online.Set(true)
+			a.connectedURL.Set(req.url)
+			a.applyConnectIntent(req)
 			a.refreshSessions(gen, b)
 			a.refreshNeedsYou(gen, b)
 			a.startPoll(gen, b)
 		})
+		if a.onHealthPosted != nil {
+			a.onHealthPosted(gen)
+		}
 	})
+}
+
+// hasSavedHost reports whether any host is configured (an active one,
+// or the request itself naming a known host).
+func (a *App) hasSavedHost() bool {
+	if s := a.cfg(); s != nil {
+		if _, ok := s.ActiveHost(); ok {
+			return true
+		}
+		for _, h := range s.Hosts() {
+			if h.URL == a.connURL {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// applyConnectIntent persists what a successful dial should:
+// intentSave upserts + activates; intentRetry re-selects the active
+// host; intentTransient writes nothing.
+func (a *App) applyConnectIntent(req connectReq) {
+	s := a.cfg()
+	if s == nil {
+		return
+	}
+	switch req.intent {
+	case intentSave:
+		h, err := s.UpsertAndActivate(config.HostConfig{
+			ID:    req.hostID,
+			Name:  req.name,
+			URL:   req.url,
+			Token: req.token,
+		})
+		if err != nil {
+			// The CONNECT succeeded — only persistence failed. The host
+			// is dialed now but won't be remembered; say so plainly.
+			a.persistErr.Set("Connected, but the host could not be saved — settings won't survive a restart")
+			a.hostName.Set(firstNonEmpty(req.name, connHost(req.url)))
+		} else {
+			a.persistErr.Set("")
+			a.hostName.Set(firstNonEmpty(h.Name, connHost(h.URL)))
+			a.clearHostForm()
+			a.hostFormErr.Set("")
+			a.reloadHosts()
+		}
+	case intentHost, intentLocal:
+		// Switching hosts abandons any half-finished edit: never let
+		// an old token/id ride a later submit.
+		a.clearHostForm()
+		a.hostFormErr.Set("")
+		if req.hostID != "" {
+			if cur, ok := s.ActiveHost(); !ok || cur.ID != req.hostID {
+				if err := s.SetActiveHost(req.hostID); err != nil {
+					a.persistErr.Set("Connected, but the host selection could not be saved")
+				} else {
+					a.persistErr.Set("")
+				}
+			}
+		}
+		// Identity comes from the REQUEST that just dialed — not the
+		// stored active host, which may still be a different host when
+		// the write above failed.
+		if h, ok := s.ActiveHost(); ok && h.ID == req.hostID {
+			a.hostName.Set(firstNonEmpty(h.Name, connHost(h.URL)))
+		} else {
+			a.hostName.Set(firstNonEmpty(req.name, connHost(req.url)))
+		}
+	case intentTransient:
+		// Env / test endpoint: never persist anything, but show the
+		// connected endpoint's name if it matches a saved host.
+		name := ""
+		for _, h := range s.Hosts() {
+			if h.URL == req.url {
+				name = h.Name
+				break
+			}
+		}
+		a.hostName.Set(firstNonEmpty(name, connHost(req.url)))
+	}
 }

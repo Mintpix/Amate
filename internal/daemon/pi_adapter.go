@@ -14,7 +14,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"amate/internal/protocol"
@@ -553,7 +552,8 @@ func (a *piAdapter) Close(ctx context.Context) error {
 	}
 	// An already-exited agent (ErrProcessDone) is fine; a real signal
 	// failure still falls through to the bounded wait and Kill below.
-	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil && !errors.Is(err, os.ErrProcessDone) {
+	// (Windows: procTerminate is Kill — the wait below returns fast.)
+	if err := procTerminate(cmd.Process); err != nil && !errors.Is(err, os.ErrProcessDone) {
 		a.note(fmt.Sprintf("SIGTERM: %v", err))
 	}
 

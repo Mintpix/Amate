@@ -1,0 +1,444 @@
+// Package config persists the client's settings and saved LAN hosts.
+//
+// The store is pure Go and portable: Linux, macOS, Windows, Android
+// and iOS all work through os.UserConfigDir with an atomic-write file
+// under <config>/amate/config.json. When the platform has no config
+// dir (or writes fail), the store degrades to memory-only so the app
+// still runs and simply forgets its settings on exit.
+//
+// Permissions: the amate directory is 0700 and the file 0600 — the
+// file holds bearer tokens. Writes are atomic: temp file in the same
+// directory, write+close, then rename — a failed write leaves the old
+// file untouched and is reported to the caller.
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"sync"
+)
+
+// HostConfig is one saved LAN daemon endpoint.
+type HostConfig struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	URL   string `json:"url"`
+	Token string `json:"token,omitempty"`
+}
+
+// Config is everything the client persists between runs.
+type Config struct {
+	Hosts          []HostConfig `json:"hosts,omitempty"`
+	ActiveHostID   string       `json:"active_host_id,omitempty"`
+	Theme          string       `json:"theme,omitempty"` // "dark" (default) | "light"
+	FontSize       float32      `json:"font_size,omitempty"`
+	SidebarWidth   float32      `json:"sidebar_width,omitempty"`
+	InspectorWidth float32      `json:"inspector_width,omitempty"`
+}
+
+// Defaults and clamps shared with the UI.
+const (
+	DefaultFontSize       = float32(14)
+	MinFontSize           = float32(12)
+	MaxFontSize           = float32(18)
+	DefaultSidebarWidth   = float32(248)
+	DefaultInspectorWidth = float32(320)
+)
+
+// Store owns the config file. All mutating methods clone the config,
+// apply the change to the clone, write it atomically, and only then
+// replace the in-memory state — a failed write returns an error and
+// changes nothing on disk. Every method is safe for concurrent use.
+type Store struct {
+	mu      sync.Mutex
+	path    string // empty means memory-only
+	cfg     Config
+	loadErr error // non-nil when the file could not be read/parsed
+	lastErr error // non-nil after the last failed mutation
+}
+
+// Open loads (or creates) the store at the default location
+// <UserConfigDir>/amate/config.json. When the platform gives no config
+// dir the store runs memory-only — never an error.
+func Open() *Store {
+	dir, err := os.UserConfigDir()
+	if err != nil || dir == "" {
+		return &Store{}
+	}
+	return OpenPath(filepath.Join(dir, "amate", "config.json"))
+}
+
+// OpenPath loads the store at an explicit path; used by tests so they
+// never touch the real user config dir. A missing file is a fresh
+// config; an unreadable or corrupt one leaves LoadError set and the
+// in-memory config at defaults — it is NOT overwritten until a real
+// mutation succeeds.
+func OpenPath(path string) *Store {
+	s := &Store{path: path}
+	data, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		// fresh install
+	case err != nil:
+		s.loadErr = fmt.Errorf("read config: %w", err)
+	case len(data) > 0:
+		var cfg Config
+		if jerr := json.Unmarshal(data, &cfg); jerr != nil {
+			s.loadErr = fmt.Errorf("parse config: %w", jerr)
+		} else {
+			s.cfg = cfg
+		}
+	}
+	return s
+}
+
+// LoadError reports why the on-disk config could not be used
+// (unreadable or corrupt). A fresh install returns nil.
+func (s *Store) LoadError() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.loadErr
+}
+
+// WriteError reports the last failed mutation, or nil.
+func (s *Store) WriteError() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastErr
+}
+
+// Snapshot returns a copy of the whole config.
+func (s *Store) Snapshot() Config {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cfg := s.cfg
+	cfg.Hosts = append([]HostConfig(nil), s.cfg.Hosts...)
+	return cfg
+}
+
+// update clones the config, lets fn mutate the clone, then writes it
+// atomically and commits it on success only. Memory-only stores just
+// apply the mutation.
+func (s *Store) update(fn func(*Config)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := s.cfg
+	next.Hosts = append([]HostConfig(nil), s.cfg.Hosts...)
+	fn(&next)
+	if s.path == "" {
+		s.cfg = next
+		return nil
+	}
+	if err := writeAtomic(s.path, &next); err != nil {
+		s.lastErr = err
+		return err
+	}
+	s.cfg = next
+	s.lastErr = nil
+	return nil
+}
+
+// writeAtomic writes cfg to path via a sibling temp file + rename.
+func writeAtomic(path string, cfg *Config) error {
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".config-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	ok := false
+	defer func() {
+		if !ok {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if err := tmp.Chmod(0600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	ok = true
+	return nil
+}
+
+// upsertLocked inserts or replaces a host inside a Config clone
+// (matched by ID, or by URL when ID is empty — a new ID is then
+// assigned). Returns the stored host.
+func upsertLocked(cfg *Config, h HostConfig) HostConfig {
+	for i, old := range cfg.Hosts {
+		if (h.ID != "" && old.ID == h.ID) || (h.ID == "" && old.URL == h.URL) {
+			if h.ID == "" {
+				h.ID = old.ID
+			}
+			cfg.Hosts[i] = h
+			return h
+		}
+	}
+	if h.ID == "" {
+		h.ID = nextHostID(cfg.Hosts)
+	}
+	cfg.Hosts = append(cfg.Hosts, h)
+	return h
+}
+
+// UpsertHost inserts or replaces a host and saves. Returns the stored
+// host (with its assigned ID) or an error when the write failed.
+func (s *Store) UpsertHost(h HostConfig) (HostConfig, error) {
+	var stored HostConfig
+	err := s.update(func(c *Config) { stored = upsertLocked(c, h) })
+	if err != nil {
+		return HostConfig{}, err
+	}
+	return stored, nil
+}
+
+// UpsertAndActivate inserts/replaces a host AND marks it active in a
+// single atomic write — the add-and-connect path uses this so a host
+// is never half-saved.
+func (s *Store) UpsertAndActivate(h HostConfig) (HostConfig, error) {
+	var stored HostConfig
+	err := s.update(func(c *Config) {
+		stored = upsertLocked(c, h)
+		c.ActiveHostID = stored.ID
+	})
+	if err != nil {
+		return HostConfig{}, err
+	}
+	return stored, nil
+}
+
+// nextHostID picks a small unused id like "h3".
+func nextHostID(hosts []HostConfig) string {
+	for i := 1; ; i++ {
+		id := "h" + strconv.Itoa(i)
+		used := false
+		for _, h := range hosts {
+			if h.ID == id {
+				used = true
+				break
+			}
+		}
+		if !used {
+			return id
+		}
+	}
+}
+
+// DeleteHost removes a host by ID; a deleted active host clears the
+// active selection. Reports whether a host existed and any write error.
+func (s *Store) DeleteHost(id string) (bool, error) {
+	found := false
+	err := s.update(func(c *Config) {
+		for i, h := range c.Hosts {
+			if h.ID == id {
+				c.Hosts = append(c.Hosts[:i], c.Hosts[i+1:]...)
+				if c.ActiveHostID == id {
+					c.ActiveHostID = ""
+				}
+				found = true
+				return
+			}
+		}
+	})
+	return found, err
+}
+
+// Hosts returns the saved hosts in stable order (by name, then URL).
+func (s *Store) Hosts() []HostConfig {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	hosts := append([]HostConfig(nil), s.cfg.Hosts...)
+	sort.SliceStable(hosts, func(i, j int) bool {
+		if hosts[i].Name != hosts[j].Name {
+			return hosts[i].Name < hosts[j].Name
+		}
+		return hosts[i].URL < hosts[j].URL
+	})
+	return hosts
+}
+
+// ActiveHost returns the selected host, or false when none is saved
+// or the selection points at a deleted host.
+func (s *Store) ActiveHost() (HostConfig, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, h := range s.cfg.Hosts {
+		if h.ID == s.cfg.ActiveHostID {
+			return h, true
+		}
+	}
+	return HostConfig{}, false
+}
+
+// SetActiveHost selects the active host by ID ("" clears). Writing
+// the ID already selected is a true no-op — no disk churn on startup
+// re-connects.
+func (s *Store) SetActiveHost(id string) error {
+	s.mu.Lock()
+	same := s.cfg.ActiveHostID == id
+	s.mu.Unlock()
+	if same {
+		return nil
+	}
+	return s.update(func(c *Config) { c.ActiveHostID = id })
+}
+
+// Theme returns "dark" or "light" ("dark" when unset/unknown).
+func (s *Store) Theme() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cfg.Theme == "light" {
+		return "light"
+	}
+	return "dark"
+}
+
+// SetTheme persists "dark" or "light".
+func (s *Store) SetTheme(theme string) error {
+	if theme != "dark" && theme != "light" {
+		return fmt.Errorf("unknown theme %q", theme)
+	}
+	return s.update(func(c *Config) { c.Theme = theme })
+}
+
+// FontSize returns the persisted size clamped to 12..18, or 14.
+func (s *Store) FontSize() float32 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return clampFont(s.cfg.FontSize)
+}
+
+// SetFontSize persists a font size clamped to 12..18.
+func (s *Store) SetFontSize(v float32) error {
+	return s.update(func(c *Config) { c.FontSize = clampFont(v) })
+}
+
+func clampFont(v float32) float32 {
+	if v <= 0 {
+		return DefaultFontSize
+	}
+	if v < MinFontSize {
+		return MinFontSize
+	}
+	if v > MaxFontSize {
+		return MaxFontSize
+	}
+	return v
+}
+
+// PaneWidths returns the persisted split widths, or the defaults.
+func (s *Store) PaneWidths() (sidebar, inspector float32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	side, insp := s.cfg.SidebarWidth, s.cfg.InspectorWidth
+	if side <= 0 {
+		side = DefaultSidebarWidth
+	}
+	if insp <= 0 {
+		insp = DefaultInspectorWidth
+	}
+	return side, insp
+}
+
+// SetPaneWidths persists the split widths.
+func (s *Store) SetPaneWidths(sidebar, inspector float32) error {
+	return s.update(func(c *Config) {
+		c.SidebarWidth = sidebar
+		c.InspectorWidth = inspector
+	})
+}
+
+// Load re-reads the file from disk, replacing in-memory state — used
+// when another process may have written the config. Returns the load
+// error, if any (a fresh/missing file is nil).
+func (s *Store) Load() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.path == "" {
+		return nil
+	}
+	data, err := os.ReadFile(s.path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		s.cfg = Config{}
+		s.loadErr = nil
+	case err != nil:
+		s.loadErr = fmt.Errorf("read config: %w", err)
+		return s.loadErr
+	case len(data) > 0:
+		var cfg Config
+		if jerr := json.Unmarshal(data, &cfg); jerr != nil {
+			s.loadErr = fmt.Errorf("parse config: %w", jerr)
+			return s.loadErr
+		}
+		s.cfg = cfg
+		s.loadErr = nil
+	default:
+		s.cfg = Config{}
+		s.loadErr = nil
+	}
+	return nil
+}
+
+// Save forces the current in-memory config to disk atomically — the
+// normal path is through the mutators, but a caller that handed the
+// store a Snapshot-edited Config can round-trip it through
+// ReplaceWith + Save.
+func (s *Store) Save() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.path == "" {
+		return nil
+	}
+	if err := writeAtomic(s.path, &s.cfg); err != nil {
+		s.lastErr = err
+		return err
+	}
+	s.lastErr = nil
+	return nil
+}
+
+// ReplaceWith swaps the whole in-memory config and saves it — a
+// bulk-edit escape hatch for callers that take a Snapshot().
+func (s *Store) ReplaceWith(cfg Config) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.path != "" {
+		if err := writeAtomic(s.path, &cfg); err != nil {
+			s.lastErr = err
+			return err
+		}
+	}
+	s.cfg = cfg
+	s.lastErr = nil
+	return nil
+}
+
+// Persisted reports whether the store actually writes to disk
+// (memory-only stores never persist).
+func (s *Store) Persisted() bool { return s.path != "" }
+
+// ErrNotConfigured marks "no daemon configured yet" — the first-run
+// state callers must render as onboarding, never as an error.
+var ErrNotConfigured = errors.New("amate: no daemon host configured")

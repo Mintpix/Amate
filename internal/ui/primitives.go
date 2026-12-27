@@ -68,6 +68,14 @@ func ghostPillButton(label string) ui.Element {
 	})
 }
 
+// ghostPillButtonNamed keeps a short visible label while giving the
+// control a unique accessible name (e.g. "Connect" / "Connect box").
+func ghostPillButtonNamed(label, display string) ui.Element {
+	return ui.ButtonBase().Label(label).Style(ghostPillStyle).Children(func() {
+		ui.Text(display).Style(s.SingleLine(true))
+	})
+}
+
 // ghostIconButton is the clean 28×28 icon-only button: transparent
 // at rest, hover wash, pressed sink, focus ring. Replaces the old
 // ui.Button + iconBtnStyle combo that leaked the default grey box.

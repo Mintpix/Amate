@@ -65,6 +65,9 @@ func postJSON(t *testing.T, url, token string, body any, out any) int {
 
 func createM4Session(t *testing.T, ts *httptest.Server, token string, agent protocol.AgentKind, cwd string) protocol.SessionInfo {
 	t.Helper()
+	if agent == protocol.AgentAgy {
+		requireAgyPTY(t)
+	}
 	var info protocol.SessionInfo
 	code := postJSON(t, ts.URL+"/api/v1/sessions", token, protocol.CreateSessionRequest{
 		Agent: agent, Cwd: cwd, ApprovalMode: protocol.ApprovalAuto,

@@ -16,9 +16,9 @@ func (a *App) connectDialog() {
 		panel.Label("Connect").Style(s.Background(popoverColor), s.Width(360))
 		ui.Text("Connect to amated").Style(s.FontWeight(s.Bold))
 		fieldLabel("Daemon URL")
-		ui.TextInput(a.daemonURLIn).Placeholder("http://host:7777").Label("Daemon URL")
+		ui.TextInput(a.daemonURLIn).Placeholder("http://host:7777").Label("Daemon URL field")
 		fieldLabel("Token (optional)")
-		ui.TextInput(a.tokenIn).Placeholder("Token").Password(true).Label("Token")
+		ui.TextInput(a.tokenIn).Placeholder("Token").Password(true).Label("Token field")
 		ui.Show(func() bool { return a.connErr.Get() != "" }, func() {
 			ui.Text(a.connErr).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
 		})

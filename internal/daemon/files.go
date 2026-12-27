@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
 	"unicode/utf8"
 
 	"amate/internal/protocol"
@@ -101,7 +100,7 @@ func lexicalHasProtected(rel string) bool {
 // opened descriptor is a directory. Non-blocking prevents a FIFO from
 // hanging the request; the post-open fstat prevents a check/open race.
 func openDirInRoot(root *os.Root, rel string) (*os.File, os.FileInfo, error) {
-	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	f, err := root.OpenFile(rel, openReadOnlyFlags, 0)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -121,7 +120,7 @@ func openDirInRoot(root *os.Root, rel string) (*os.File, os.FileInfo, error) {
 // the opened descriptor is a regular file (never a directory, FIFO,
 // device or socket), eliminating the stat/open race.
 func openRegularInRoot(root *os.Root, rel string) (*os.File, os.FileInfo, error) {
-	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	f, err := root.OpenFile(rel, openReadOnlyFlags, 0)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -163,7 +162,7 @@ func countWorkspaceLines(rootDir, rel string) (int, bool) {
 	if err != nil || !info.Mode().IsRegular() || info.Size() > 4<<20 {
 		return 0, false
 	}
-	f, err := root.OpenFile(clean, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	f, err := root.OpenFile(clean, openReadOnlyNoFollowFlags, 0)
 	if err != nil {
 		return 0, false
 	}

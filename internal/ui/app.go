@@ -10,8 +10,10 @@ package ui
 
 import (
 	"context"
+	"strings"
 	"sync"
 
+	"amate/internal/config"
 	"amate/internal/protocol"
 
 	"github.com/egoist/mygo/ui"
@@ -37,6 +39,9 @@ type App struct {
 	backend Backend
 
 	connURL, connToken string
+	lastReq            connectReq // the request behind the in-flight/latest dial
+	localURL           string     // built-in Local (This Machine) endpoint, desktop only
+	localToken         string
 	endpointIn         *ui.Signal[string]
 	connGen            int
 	started            bool
@@ -45,6 +50,10 @@ type App struct {
 	async              bool
 	ctx                *ui.Context
 	startOnce          sync.Once
+	// onHealthPosted is an optional test seam called with the dial
+	// generation right after its Health result was enqueued on the UI
+	// thread: a per-Health completion barrier, no global state.
+	onHealthPosted func(gen int)
 
 	workCtx    context.Context
 	workCancel context.CancelFunc
@@ -58,13 +67,18 @@ type App struct {
 	agentSel    *ui.Signal[int]
 	manualAppr  *ui.Signal[bool]
 
-	connErr     *ui.Signal[string]
-	online      *ui.Signal[bool]
-	sessionsErr *ui.Signal[string]
-	sessions    *ui.Signal[[]protocol.SessionInfo]
-	needsYou    *ui.Signal[[]protocol.NeedsYouItem]
-	activeID    *ui.Signal[string]
-	threadsVer  *ui.Signal[int]
+	connErr      *ui.Signal[string]
+	persistErr   *ui.Signal[string] // a save that failed after a live connect
+	connDetail   *ui.Signal[string] // expandable technical detail
+	connState    *ui.Signal[string] // "setup" | "connecting" | "offline" | "online"
+	hostName     *ui.Signal[string] // display name of the active host
+	connectedURL *ui.Signal[string] // URL of the current successful connection
+	online       *ui.Signal[bool]
+	sessionsErr  *ui.Signal[string]
+	sessions     *ui.Signal[[]protocol.SessionInfo]
+	needsYou     *ui.Signal[[]protocol.NeedsYouItem]
+	activeID     *ui.Signal[string]
+	threadsVer   *ui.Signal[int]
 
 	sessionsSeq int
 	needsSeq    int
@@ -89,6 +103,34 @@ type App struct {
 	views   map[string]*ThreadView
 	drafts  map[string]string
 	termWS  map[string]*TerminalWorkspace
+
+	// cfgStore is the persisted settings/hosts store (nil in headless
+	// tests = memory-only behavior: no saved hosts, no writes).
+	cfgStore *config.Store
+	// onThemeChange notifies the host (main.go) to switch the native
+	// window appearance when the in-app theme toggles.
+	onThemeChange func(dark bool)
+	// settingsOpen shows the Settings page instead of the workspace.
+	settingsOpen *ui.Signal[bool]
+	settingsTab  *ui.Signal[int]
+	// offlineDetail expands the technical detail on the offline card.
+	offlineDetail *ui.Signal[bool]
+	// Settings form state: isolated edit/add form + list version.
+	hostNameIn    *ui.Signal[string]
+	hostFormName  *ui.Signal[string]
+	hostFormURL   *ui.Signal[string]
+	hostFormToken *ui.Signal[string]
+	hostsVer      *ui.Signal[int]
+	editHostID    *ui.Signal[string]
+	hostFormErr   *ui.Signal[string]
+	themeSel      *ui.Signal[int]
+	fontSel       *ui.Signal[int]
+	// fontSizeSel is the persisted content zoom choice (12..18); the
+	// view applies it as a zoom factor.
+	fontSizeSel *ui.Signal[float32]
+	// onboardErr is the short human-readable connect failure shown
+	// inside the first-run card (never the sidebar).
+	onboardErr *ui.Signal[string]
 
 	stream     streamCtl
 	streamSeq  int
@@ -116,36 +158,55 @@ type streamCtl struct {
 // SetBackend in tests, then show View.
 func NewApp() *App {
 	return &App{
-		daemonURLIn:  ui.NewSignal("http://127.0.0.1:7777"),
-		endpointIn:   ui.NewSignal("http://127.0.0.1:7777"),
-		tokenIn:      ui.NewSignal(""),
-		cwdIn:        ui.NewSignal(""),
-		composer:     ui.NewSignal(""),
-		approvalIn:   map[string]*ui.Signal[string]{},
-		agentSel:     ui.NewSignal(0),
-		manualAppr:   ui.NewSignal(false),
-		connErr:      ui.NewSignal(""),
-		online:       ui.NewSignal(false),
-		sessionsErr:  ui.NewSignal(""),
-		sessions:     ui.NewSignalFunc([]protocol.SessionInfo(nil), nil),
-		needsYou:     ui.NewSignalFunc([]protocol.NeedsYouItem(nil), nil),
-		activeID:     ui.NewSignal(""),
-		threadsVer:   ui.NewSignal(0),
-		drawerOpen:   ui.NewSignal(false),
-		sheetOpen:    ui.NewSignal(false),
-		sheetPane:    ui.NewSignal(paneNone),
-		inspector:    ui.NewSignal(paneNone),
-		darkMode:     ui.NewSignal(true),
-		connectDlg:   ui.NewSignal(false),
-		newSessDlg:   ui.NewSignal(false),
-		leftOpen:     ui.NewSignal(true),
-		sidebarWidth: ui.NewSignal(float32(248)),
-		inspWidth:    ui.NewSignal(float32(320)),
-		winSize:      ui.NewSignal(ui.Size{}),
-		threads:      map[string]*SessionThread{},
-		views:        map[string]*ThreadView{},
-		drafts:       map[string]string{},
-		termWS:       map[string]*TerminalWorkspace{},
+		daemonURLIn:   ui.NewSignal(""),
+		endpointIn:    ui.NewSignal(""),
+		tokenIn:       ui.NewSignal(""),
+		cwdIn:         ui.NewSignal(""),
+		composer:      ui.NewSignal(""),
+		approvalIn:    map[string]*ui.Signal[string]{},
+		agentSel:      ui.NewSignal(0),
+		manualAppr:    ui.NewSignal(false),
+		connErr:       ui.NewSignal(""),
+		persistErr:    ui.NewSignal(""),
+		connDetail:    ui.NewSignal(""),
+		connState:     ui.NewSignal("setup"),
+		hostName:      ui.NewSignal(""),
+		connectedURL:  ui.NewSignal(""),
+		online:        ui.NewSignal(false),
+		sessionsErr:   ui.NewSignal(""),
+		sessions:      ui.NewSignalFunc([]protocol.SessionInfo(nil), nil),
+		needsYou:      ui.NewSignalFunc([]protocol.NeedsYouItem(nil), nil),
+		activeID:      ui.NewSignal(""),
+		threadsVer:    ui.NewSignal(0),
+		drawerOpen:    ui.NewSignal(false),
+		sheetOpen:     ui.NewSignal(false),
+		sheetPane:     ui.NewSignal(paneNone),
+		inspector:     ui.NewSignal(paneNone),
+		darkMode:      ui.NewSignal(true),
+		connectDlg:    ui.NewSignal(false),
+		newSessDlg:    ui.NewSignal(false),
+		leftOpen:      ui.NewSignal(true),
+		sidebarWidth:  ui.NewSignal(float32(248)),
+		inspWidth:     ui.NewSignal(float32(320)),
+		winSize:       ui.NewSignal(ui.Size{}),
+		settingsOpen:  ui.NewSignal(false),
+		settingsTab:   ui.NewSignal(0),
+		offlineDetail: ui.NewSignal(false),
+		hostNameIn:    ui.NewSignal(""),
+		hostFormName:  ui.NewSignal(""),
+		hostFormURL:   ui.NewSignal(""),
+		hostFormToken: ui.NewSignal(""),
+		hostsVer:      ui.NewSignal(0),
+		editHostID:    ui.NewSignal(""),
+		hostFormErr:   ui.NewSignal(""),
+		themeSel:      ui.NewSignal(0),
+		fontSel:       ui.NewSignal(1),
+		fontSizeSel:   ui.NewSignal(float32(14)),
+		onboardErr:    ui.NewSignal(""),
+		threads:       map[string]*SessionThread{},
+		views:         map[string]*ThreadView{},
+		drafts:        map[string]string{},
+		termWS:        map[string]*TerminalWorkspace{},
 	}
 }
 
@@ -153,6 +214,58 @@ func NewApp() *App {
 func Wide(width float32) bool { return width >= narrowBelow }
 
 func (a *App) SetBackend(b Backend) { a.backend = b }
+
+// SetConfigStore attaches the persisted settings/hosts store. Headless
+// tests leave it nil: no saved hosts, nothing written to disk.
+func (a *App) SetConfigStore(s *config.Store) {
+	a.cfgStore = s
+	if s == nil {
+		return
+	}
+	// Apply persisted appearance up front; the View binds later.
+	a.darkMode.Set(s.Theme() != "light")
+	side, insp := s.PaneWidths()
+	a.sidebarWidth.Set(side)
+	a.inspWidth.Set(insp)
+	fs := s.FontSize()
+	a.fontSizeSel.Set(fs)
+	// Keep the settings selectors in step so their first watcher fire
+	// reasserts the loaded value instead of stomping it. fontSel is
+	// display-only; out-of-range stored sizes keep their real value.
+	if a.darkMode.Peek() {
+		a.themeSel.Set(0)
+	} else {
+		a.themeSel.Set(1)
+	}
+	idx := int(fs - 13)
+	if idx < 0 {
+		idx = 0
+	}
+	if idx > 3 {
+		idx = 3
+	}
+	a.fontSel.Set(idx)
+	a.reloadHosts()
+}
+
+// cfg returns the store, or nil.
+func (a *App) cfg() *config.Store { return a.cfgStore }
+
+// cfgSave runs a config mutation; a write failure surfaces once as a
+// quiet amber notice (persistErr) instead of vanishing silently.
+func (a *App) cfgSave(fn func(*config.Store) error) {
+	const msg = "Settings could not be saved — they'll reset on restart"
+	if s := a.cfg(); s != nil {
+		if err := fn(s); err != nil {
+			a.persistErr.Set(msg)
+		}
+	}
+}
+
+// SetOnThemeChange registers a hook fired on the UI thread whenever
+// the in-app theme toggles — main.go uses it for the native window
+// appearance (a no-op on headless/Android where SetSource is absent).
+func (a *App) SetOnThemeChange(fn func(dark bool)) { a.onThemeChange = fn }
 
 // SetLiveWindow marks a real window so the desktop terminal bridge may
 // load libghostty-vt. Headless tests never call it. Async work is
@@ -173,8 +286,18 @@ func (a *App) SetEndpoint(url, token string) {
 	a.connURL, a.connToken = url, token
 	a.daemonURLIn.Set(url)
 	a.endpointIn.Set(url)
-	a.tokenIn.Set(token)
+	// The env/test token stays transient — it is never pre-filled into
+	// the settings/first-run form where it could be re-saved or shown.
 }
+
+// SetLocalEndpoint registers the built-in Local (This Machine) host —
+// the desktop's in-process amated. Mobile never calls this.
+func (a *App) SetLocalEndpoint(url, token string) {
+	a.localURL, a.localToken = url, token
+}
+
+// localAvailable reports whether a built-in Local host exists.
+func (a *App) localAvailable() bool { return a.localURL != "" }
 
 func (a *App) live(gen int) bool { return gen == a.connGen && !a.closed }
 
@@ -286,5 +409,50 @@ func (a *App) Start() {
 		a.begin(a.backend)
 		return
 	}
-	a.Connect()
+	// Resolve which host to dial. Priority: explicit AMATE_DAEMON_URL
+	// env (transient — never written to the config), then the saved
+	// active host (re-select on success), otherwise stay unconfigured —
+	// the first-run card asks; nothing auto-dials a default address.
+	if url := strings.TrimSpace(a.connURL); url != "" {
+		// connURL/connToken hold the env/test endpoint — the form
+		// (tokenIn) deliberately never sees that token.
+		a.connectAs(connectReq{
+			intent: intentTransient,
+			url:    url,
+			token:  a.connToken,
+		})
+		return
+	}
+	if s := a.cfg(); s != nil {
+		if h, ok := s.ActiveHost(); ok {
+			a.connectAs(connectReq{
+				intent: intentHost,
+				hostID: h.ID,
+				name:   h.Name,
+				url:    h.URL,
+				token:  h.Token,
+			})
+			return
+		}
+	}
+	// Nothing configured: the desktop's built-in Local host connects
+	// on first run — zero config, online out of the box. Mobile has
+	// no local daemon and lands on the first-run card instead.
+	if a.localAvailable() {
+		a.connectAs(connectReq{
+			intent: intentLocal,
+			name:   localHostName,
+			url:    a.localURL,
+			token:  a.localToken,
+		})
+		return
+	}
+	a.connState.Set("setup")
+}
+
+func firstNonEmpty(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }

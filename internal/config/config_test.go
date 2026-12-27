@@ -1,0 +1,200 @@
+package config
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+)
+
+func TestStoreRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "amate", "config.json")
+	s := OpenPath(path)
+
+	h, _ := s.UpsertHost(HostConfig{Name: "nixos-box", URL: "http://192.168.1.10:7777", Token: "tok"})
+	if h.ID == "" {
+		t.Fatal("UpsertHost did not assign an ID")
+	}
+	_ = s.SetActiveHost(h.ID)
+	_ = s.SetTheme("light")
+	_ = s.SetFontSize(16)
+	_ = s.SetPaneWidths(260, 400)
+
+	s2 := OpenPath(path)
+	act, ok := s2.ActiveHost()
+	if !ok || act.URL != "http://192.168.1.10:7777" || act.Name != "nixos-box" || act.Token != "tok" {
+		t.Fatalf("ActiveHost = %+v ok=%v", act, ok)
+	}
+	if s2.Theme() != "light" {
+		t.Fatalf("Theme = %q", s2.Theme())
+	}
+	if s2.FontSize() != 16 {
+		t.Fatalf("FontSize = %v", s2.FontSize())
+	}
+	side, insp := s2.PaneWidths()
+	if side != 260 || insp != 400 {
+		t.Fatalf("PaneWidths = %v,%v", side, insp)
+	}
+}
+
+func TestStoreDefaults(t *testing.T) {
+	s := OpenPath(filepath.Join(t.TempDir(), "config.json"))
+	if s.Theme() != "dark" {
+		t.Fatalf("Theme default = %q", s.Theme())
+	}
+	if s.FontSize() != DefaultFontSize {
+		t.Fatalf("FontSize default = %v", s.FontSize())
+	}
+	side, insp := s.PaneWidths()
+	if side != DefaultSidebarWidth || insp != DefaultInspectorWidth {
+		t.Fatalf("PaneWidths default = %v,%v", side, insp)
+	}
+	if _, ok := s.ActiveHost(); ok {
+		t.Fatal("ActiveHost on empty store")
+	}
+}
+
+func TestFontClamp(t *testing.T) {
+	s := OpenPath(filepath.Join(t.TempDir(), "config.json"))
+	_ = s.SetFontSize(9)
+	if s.FontSize() != MinFontSize {
+		t.Fatalf("clamp low = %v", s.FontSize())
+	}
+	_ = s.SetFontSize(30)
+	if s.FontSize() != MaxFontSize {
+		t.Fatalf("clamp high = %v", s.FontSize())
+	}
+	_ = s.SetFontSize(0)
+	if s.FontSize() != DefaultFontSize {
+		t.Fatalf("zero font = %v", s.FontSize())
+	}
+}
+
+func TestUpsertAndDelete(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	s := OpenPath(path)
+	h1, _ := s.UpsertHost(HostConfig{URL: "http://a:7777"})
+	h2, _ := s.UpsertHost(HostConfig{URL: "http://b:7777"})
+	// Same URL with empty ID updates in place.
+	h1b, _ := s.UpsertHost(HostConfig{URL: "http://a:7777", Name: "alpha"})
+	if h1b.ID != h1.ID {
+		t.Fatalf("re-upsert got new ID %q", h1b.ID)
+	}
+	if len(s.Hosts()) != 2 {
+		t.Fatalf("hosts = %+v", s.Hosts())
+	}
+	_ = s.SetActiveHost(h1.ID)
+	if ok, _ := s.DeleteHost(h1.ID); !ok {
+		t.Fatal("DeleteHost h1")
+	}
+	if _, ok := s.ActiveHost(); ok {
+		t.Fatal("active not cleared after delete")
+	}
+	if ok, _ := s.DeleteHost("nope"); ok {
+		t.Fatal("DeleteHost unknown id reported change")
+	}
+	s2 := OpenPath(path)
+	if len(s2.Hosts()) != 1 || s2.Hosts()[0].ID != h2.ID {
+		t.Fatalf("hosts after reload = %+v", s2.Hosts())
+	}
+}
+
+func TestPermissionsAndAtomic(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "amate", "config.json")
+	s := OpenPath(path)
+	_, _ = s.UpsertHost(HostConfig{Name: "x", URL: "http://h:1"})
+
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("config file not written: %v", err)
+	}
+	// POSIX permissions are only meaningful off Windows; the token-
+	// holding file must still be written atomically there.
+	if runtime.GOOS != "windows" {
+		if fi.Mode().Perm() != 0600 {
+			t.Fatalf("config perm = %o, want 600", fi.Mode().Perm())
+		}
+		di, err := os.Stat(filepath.Dir(path))
+		if err != nil {
+			t.Fatalf("config dir missing: %v", err)
+		}
+		if di.Mode().Perm() != 0700 {
+			t.Fatalf("dir perm = %o, want 700", di.Mode().Perm())
+		}
+	}
+	// JSON must be well-formed on disk.
+	var cfg Config
+	data, _ := os.ReadFile(path)
+	if err := json.Unmarshal(data, &cfg); err != nil || len(cfg.Hosts) != 1 {
+		t.Fatalf("on-disk config bad: %v %v", err, cfg)
+	}
+	// Consecutive replaces keep one valid file and no temp litter.
+	_ = s.SetTheme("light")
+	_ = s.SetFontSize(15)
+	entries, _ := os.ReadDir(filepath.Dir(path))
+	if len(entries) != 1 || entries[0].Name() != "config.json" {
+		t.Fatalf("dir litter: %v", entries)
+	}
+	s2 := OpenPath(path)
+	if s2.Theme() != "light" || s2.FontSize() != 15 {
+		t.Fatalf("second save lost: theme=%q font=%v", s2.Theme(), s2.FontSize())
+	}
+}
+
+func TestMemoryOnlyStore(t *testing.T) {
+	s := &Store{} // no path: memory-only
+	if s.Persisted() {
+		t.Fatal("memory store claims persisted")
+	}
+	_, _ = s.UpsertHost(HostConfig{Name: "m", URL: "http://m:1"})
+	if len(s.Hosts()) != 1 {
+		t.Fatal("memory store lost hosts")
+	}
+}
+
+func TestCorruptFileRecovers(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	os.MkdirAll(dir, 0700)
+	os.WriteFile(path, []byte("{not json"), 0600)
+	s := OpenPath(path)
+	if len(s.Hosts()) != 0 || s.Theme() != "dark" {
+		t.Fatal("corrupt file did not recover to defaults")
+	}
+	if s.LoadError() == nil {
+		t.Fatal("corrupt file did not set LoadError")
+	}
+	// A successful save clears writeErr and produces a clean file.
+	if err := s.SetTheme("light"); err != nil {
+		t.Fatalf("save after corrupt failed: %v", err)
+	}
+	if s.WriteError() != nil {
+		t.Fatalf("save after corrupt failed: %v", s.WriteError())
+	}
+	if s2 := OpenPath(path); s2.Theme() != "light" || s2.LoadError() != nil {
+		t.Fatal("file not repaired after save")
+	}
+}
+
+func TestUnwritablePathReportsError(t *testing.T) {
+	dir := t.TempDir()
+	// A directory where the file should be → write must fail.
+	path := filepath.Join(dir, "config.json")
+	os.Mkdir(path, 0700)
+	s := OpenPath(path)
+	if err := s.SetTheme("light"); err == nil {
+		t.Fatal("write into a directory path reported success")
+	}
+	if s.WriteError() == nil {
+		t.Fatal("WriteError not recorded")
+	}
+}
+
+func TestMissingFileIsFresh(t *testing.T) {
+	s := OpenPath(filepath.Join(t.TempDir(), "none", "config.json"))
+	if s.LoadError() != nil {
+		t.Fatalf("fresh install reported LoadError %v", s.LoadError())
+	}
+}

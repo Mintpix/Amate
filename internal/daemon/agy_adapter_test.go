@@ -1,4 +1,4 @@
-//go:build !android && !ios
+//go:build !android && !ios && !windows
 
 package daemon
 
@@ -51,17 +51,6 @@ func fakeAgyMain() {
 		} else {
 			line = append(line, c)
 		}
-	}
-}
-
-func fakeAgyConfig(t *testing.T, mode protocol.ApprovalMode) AgyConfig {
-	t.Helper()
-	return AgyConfig{
-		Binary:       os.Args[0],
-		Args:         []string{"-test.run", "TestHelperAgyPTY"},
-		Env:          []string{"GO_AMATE_FAKE_AGY=1"},
-		DaemonURL:    "http://127.0.0.1:1",
-		ApprovalMode: mode,
 	}
 }
 

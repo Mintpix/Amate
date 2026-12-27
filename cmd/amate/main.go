@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-const version = "0.2.1"
+const version = "0.2.2"
 
 // outWriter wraps a sink so every print helper records the FIRST
 // write error; a dispatch boundary then turns a failed output write

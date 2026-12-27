@@ -4,8 +4,10 @@ MyGo 客户端是单代码库原生应用（`main.go` + `internal/ui`），通�
 `internal/client` 以局域网 HTTP+SSE 与 amated 通信。目标平台
 `darwin/universal`、`windows/amd64`、Android；**无二维码配对**——
 端点为连接弹窗中的 URL + 可选令牌，或 `AMATE_DAEMON_URL` /
-`AMATE_TOKEN`。桌面/平板（≥720 DIP）与手机（<720 DIP）共享同一
-视图代码，窄屏只是响应式呈现差异。
+`AMATE_TOKEN`。桌面端另有**内置零配置 Local 模式**：进程内
+`127.0.0.1:0` 随机令牌 amated，首启自动连上 `Local (This Machine)`。
+桌面/平板（≥720 DIP）与手机（<720 DIP）共享同一视图代码，窄屏
+只是响应式呈现差异。
 
 客户端面向 MyGo v1（`github.com/egoist/mygo@v1.0.0-beta.16`）：
 视图只运行一次，变化状态用 `ui.Signal`，变化子树用
@@ -22,9 +24,16 @@ MyGo 客户端是单代码库原生应用（`main.go` + `internal/ui`），通�
 | `internal/client` | HTTP+SSE 客户端 | 仅标准库 |
 | `internal/termemu` | 纯 Go VT100 模拟器 | 仅标准库 |
 | `internal/ui` | 状态机 + 视图 | protocol、client、mygo |
+| `internal/config` | 跨平台配置/主机持久化（0700/0600、原子写、memory-only 降级） | 仅标准库 |
 | `main.go` | 窗口 + 环境接线 | 仅 MyGo |
+| `main_desktop.go` | 桌面进程内 Local daemon 启动/回收 | `!android && !ios`，可导入 daemon |
+| `main_mobile.go` | 移动空实现（零 daemon 依赖） | `android || ios` |
 
-仅宿主代码（`internal/daemon`、`cmd/`）带 `!android && !ios`。
+仅宿主代码（`internal/daemon`、`cmd/`）带 `!android && !ios`；
+`internal/daemon` 支持 Windows 编译：PTY/信号拆 `_unix.go` /
+`_windows.go`，Windows 终端降级为 `os.Pipe`（无窗口 resize，标为
+metadata no-op），agy 附件与 PTY 操作失败时明确报
+`interactive PTY unavailable on windows`，绝不 panic。
 
 ## 主题与图标（`theme.go`、`icons.go`）
 
@@ -47,6 +56,63 @@ MyGo 客户端是单代码库原生应用（`main.go` + `internal/ui`），通�
   容器内嵌输入用 `borderlessInputStyle()` 去自身边框/背景，
   由容器 `FocusWithin` 画焦点环。
 
+## 连接状态机与 Local 模式（`conn.go`、`settings.go`）
+
+- `connState`：`setup`（未配置，首启卡）| `connecting` |
+  `offline`（有存档主机不可达，或桌面端远程拨号失败时 Local
+  可用）| `online`。**首启绝不自动拨号默认
+  `127.0.0.1:7777`**；桌面端即使没有存档主机，远程失败也进入
+  Offline 卡以提供 `Switch to Local`，移动端首启失败仍留在
+  setup 内联报错。
+- 启动优先级：`AMATE_DAEMON_URL`（transient，不落盘、令牌不进
+  表单）→ 已保存 `ActiveHostID`（成功才重选）→ 桌面内置
+  `SetLocalEndpoint`（Local 自动连接，不落盘、不覆盖存档选择）
+  → `setup`。移动端无 Local，落 `setup` 首启卡。
+- 拨号请求不可变（`connectReq` 捕获 name/url/token/hostID/intent），
+  `RetryHost` 原样重放最后请求；`intentSave` 仅健康成功后一次
+  原子 `UpsertAndActivate`；`intentHost` 连上即用请求身份，写盘
+  失败不改显示主机。`connectedURL` 信号记录当前成功连接的 URL，
+  `isConnectedURL` 是 Active 标记与 Local 状态点的唯一依据（不读
+  持久化 `ActiveHost`，所以 Local 与已存档远程不会同时 Active）；
+  侧栏/设置点击已激活的 Local 是纯 no-op（不重拨）。
+- `hostsVer` 版本信号在 `SetConfigStore`、保存成功、删除后
+  `reloadHosts()` 自增，Settings 通过 `ui.DynamicOn(hostsVer)`
+  从 store 重建已保存主机列表（不再在视图创建时一次性读取，
+  也不把令牌放进列表 key）。
+- Settings 的增/改主机表单使用独立于连接弹窗/首启卡的
+  `hostFormName/URL/Token` 信号；取消编辑、关闭 Settings、切换
+  主机、删除当前编辑主机或保存成功都会清空表单与 `editHostID`，
+  旧令牌/编辑 id 不会泄漏到后续提交。`connectHost` 只按请求
+  拨号，不改写连接表单字段；新提交的 Connect 永不带
+  `editHostID`。
+- `persistErr`：连接成功但写盘/选择失败时，在线工作区顶部显示
+  一条极细可关闭的琥珀色提示条（`chatPane` 顶部，空时不占
+  空间），Settings 页底部同步显示。
+- 首启卡（`firstRunCard`）：主机名/URL/Token 表单 + Connect &
+  Save + “Use localhost (127.0.0.1:7777)”；错误摘要内联，
+  技术细节默认折叠（`safeDetail` 仅给安全原因，暴露
+  userinfo/query 的 URL 与令牌绝不上屏）。
+- Offline 卡：`Offline · 主机`（`connHost` 脱敏）、错误摘要、
+  折叠 Details、`Retry` / `Open Settings`，桌面端另有
+  `Switch to Local`。离线/关于页只显示 `connHost` 的 host:port，
+  不显示原始端点 URL。
+- **Settings 中心**（整列替换工作区）：`Connections`/
+  `Appearance & About` 分页；Connections 顶置只读 **`Local
+  (This Machine)`**（带 `Built-in` 标记，不可删，非激活时提供
+  `Switch to Local`），其下为已保存局域网主机（唯一 Active 标记 /
+  非激活时 Connect / Edit / Delete）与新增/编辑表单（保存也走
+  intentSave）；Appearance 提供 Dark/Light、字号 13–16
+  （`SetZoom(fs/14)`）、About（版本号 + 仅 `connHost` 的 daemon
+  状态）。
+- 侧栏 Host 区：顶行仅显示状态点（绿/琥珀/灰）+ 主机名 + 连接/
+  刷新图标。**Local 已连接时合并为唯一可点击的当前主机行**
+  （标签 `Local host: Local (This Machine)`，点击已激活 Local 为
+  no-op）；连接远程/离线/未配置时保留当前主机行，并在其下
+  置顶只读 **Local (This Machine)** 切换入口（点击拨 Local，
+  不可删，不落盘；Local 随机令牌绝不出现在 UI/表单/配置文件
+  中）。**红色错误文本不进侧栏**。底栏为设置入口 + 连接状态
+  词（online 绿 / offline 琥珀 / 其余弱化）。
+
 ## 外壳布局（断点 `Wide(w)=w≥720`）
 
 **宽屏**：38 DIP chrome 标题栏（侧栏折叠、标题+分支芯片、
@@ -54,12 +120,13 @@ MyGo 客户端是单代码库原生应用（`main.go` + `internal/ui`），通�
 ＋三列 `ui.Split`：可拖拽/折叠左侧栏（180–360，默认 248）、
 中央工作区、可拖拽/折叠右侧检查器（220–480，默认 320）＋最右
 固定 40 DIP 图标轨道（Files/Git/Diff/Brief + agy PTY；点击已开
-项折叠，轨道保留；激活项柔和底+左侧 2 DIP 强调竖条）。**连接
-入口唯一归属左侧栏顶行**（状态点+主机名+Connect+Refresh 图标），
-标题栏不重复；`+` 新建会话为顶栏唯一入口（宽屏 Sessions 分区头
-不重复，仅手机抽屉保留）；空态卡片离线提示 Connect、在线仅 New
-session（不提示 Connect）。侧栏底部 36 DIP footer（顶边分隔
-线：主题切换+online/offline）。检查器
+项折叠，轨道保留；激活项柔和底+左侧 2 DIP 强调竖条）。**Host
+区归属左侧栏**（状态点+主机名+Connect+Refresh 图标，桌面端
+Local 已连接时合并为单行、远程时置顶切换行），标题栏不重复；`+` 新建会话为顶栏唯一入口
+（宽屏 Sessions 分区头不重复，仅手机抽屉保留）；空工作区（在线
+无会话）显示“Choose a session, or create a new one.” + New
+session，Offline/Setup 卡替换整个工作区容器。侧栏底部 36 DIP
+footer（顶边分隔线：设置/主题切换/连接状态词）。检查器
 首行统一 28 DIP `viewer_header`（图标+名称+分支/路径元信息+刷
 新+关闭）。连接与新建会话表单为 `ui.Dialog` 弹窗。
 

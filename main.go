@@ -5,29 +5,60 @@
 package main
 
 import (
+	"context"
 	"log"
 	"os"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"amate/internal/config"
 	amateui "amate/internal/ui"
 )
 
 func main() {
 	a := amateui.NewApp()
-	// LAN connection: env-configurable, overridable live in the app's
-	// connect bar. No QR pairing.
-	url := os.Getenv("AMATE_DAEMON_URL")
-	if url == "" {
-		url = "http://127.0.0.1:7777"
+	// Persisted hosts/settings; degrades to memory-only where the
+	// platform has no config dir.
+	store := config.Open()
+	a.SetConfigStore(store)
+	// LAN connection: an explicit env endpoint wins (tests, kiosks);
+	// otherwise the saved active host is used, and with neither the
+	// app stays unconfigured — the first-run card asks instead of
+	// auto-dialing anything. No QR pairing.
+	if url := os.Getenv("AMATE_DAEMON_URL"); url != "" {
+		a.SetEndpoint(url, os.Getenv("AMATE_TOKEN"))
 	}
-	a.SetEndpoint(url, os.Getenv("AMATE_TOKEN"))
 
-	// The app's own dark UI drives the native window's appearance so
-	// the title bar and window chrome blend with the dark theme; the
-	// in-app toggle stays live and follows the user anyway.
-	mygo.Theme.SetSource(mygo.ThemeDark)
+	// Desktop Local (This Machine): an in-process amated on
+	// 127.0.0.1:0 with a memory-only token — zero config, no port
+	// conflicts. Mobile builds get a no-op. Registered as the built-in
+	// host; the app auto-connects to it on first run when no env
+	// endpoint and no saved host are set.
+	localCtx, cancelLocal := context.WithCancel(context.Background())
+	defer cancelLocal()
+	localURL, localToken, stopLocal, lerr := startLocalDaemon(localCtx)
+	if lerr != nil {
+		log.Printf("amate: local daemon unavailable: %v", lerr)
+	} else if localURL != "" {
+		a.SetLocalEndpoint(localURL, localToken)
+	}
+
+	// The saved theme drives the native window's appearance so the
+	// title bar and window chrome blend; the in-app toggle follows it
+	// live.
+	if store != nil && store.Theme() == "light" {
+		mygo.Theme.SetSource(mygo.ThemeLight)
+	} else {
+		mygo.Theme.SetSource(mygo.ThemeDark)
+	}
+	a.SetOnThemeChange(func(dark bool) {
+		if dark {
+			mygo.Theme.SetSource(mygo.ThemeDark)
+		} else {
+			mygo.Theme.SetSource(mygo.ThemeLight)
+		}
+	})
 
 	mygo.App.WhenReady(func() {
 		// The desktop bridge may load libghostty-vt only on a real
@@ -40,12 +71,19 @@ func main() {
 			MinWidth:        360,
 			MinHeight:       480,
 			StateKey:        "main",
-			BackgroundColor: "#0d1117",
+			BackgroundColor: "light-dark(#f5f5f7, #0d1117)",
 			Content:         ui.View(a.View),
 		})
 	})
-	if err := mygo.App.Run(); err != nil {
-		log.Fatal(err)
-	}
+	runErr := mygo.App.Run()
+	// Always release resources, even when the run returned an error.
 	a.Close()
+	cancelLocal()
+	if stopLocal != nil {
+		stopLocal()
+	}
+	if runErr != nil {
+		log.Printf("amate: %v", runErr)
+		os.Exit(1)
+	}
 }

@@ -26,9 +26,7 @@ func insideWindow(r ui.Rect, w, h float32) bool {
 // including the empty session that used to centre the split at ~300 DIP.
 func TestWideLayoutFillsViewport(t *testing.T) {
 	for _, h := range []float32{720, 900} {
-		a, _ := seedShotApp(t)
-		tt := newTester(t, a.View, 1280, h)
-		tt.Frame()
+		_, _, tt := seedShotApp(t, 1280, h, false)
 		bar := findRect(t, tt, "Title bar")
 		if bar.Y != 0 || bar.H != 38 {
 			t.Fatalf("h=%v title bar at %v, want y=0 h=38", h, bar)
@@ -50,10 +48,9 @@ func TestWideActiveControlsInside(t *testing.T) {
 		if w == 820 {
 			h = 1180
 		}
-		a, m := seedShotApp(t)
-		tt := newTester(t, a.View, w, h)
-		tt.Frame()
-		replayShot(t, tt, a, m, "s-1")
+		_, m, tt := seedShotApp(t, w, h, false)
+		click(t, tt, "Session: pi @ amate — UI polish")
+		waitUI(t, tt, func() bool { return textsHave(tt, "What changed") })
 		click(t, tt, "Git") // open the inspector the way the user would
 		for i := 0; i < 3; i++ {
 			tt.Frame()
@@ -91,10 +88,9 @@ func TestWideActiveControlsInside(t *testing.T) {
 // re-collapse a manually reopened sidebar.
 func TestInspectorAutoCollapseSidebar(t *testing.T) {
 	for _, w := range []float32{720, 820, 959} {
-		a, m := seedShotApp(t)
-		tt := newTester(t, a.View, w, 720)
-		tt.Frame()
-		replayShot(t, tt, a, m, "s-1")
+		_, m, tt := seedShotApp(t, w, 720, false)
+		click(t, tt, "Session: pi @ amate — UI polish")
+		waitUI(t, tt, func() bool { return textsHave(tt, "What changed") })
 		if _, ok := tt.Find("Sidebar width"); !ok {
 			t.Fatalf("w=%v sidebar missing before inspector", w)
 		}
@@ -127,10 +123,9 @@ func TestInspectorAutoCollapseSidebar(t *testing.T) {
 		}
 	}
 	// >=960 the sidebar keeps its place when the inspector opens.
-	a, m := seedShotApp(t)
-	tt := newTester(t, a.View, 960, 720)
-	tt.Frame()
-	replayShot(t, tt, a, m, "s-1")
+	_, _, tt := seedShotApp(t, 960, 720, false)
+	click(t, tt, "Session: pi @ amate — UI polish")
+	waitUI(t, tt, func() bool { return textsHave(tt, "What changed") })
 	click(t, tt, "Git")
 	tt.Frame()
 	if _, ok := tt.Find("Sidebar width"); !ok {
@@ -141,10 +136,10 @@ func TestInspectorAutoCollapseSidebar(t *testing.T) {
 // The phone layout keeps the composer and the approval bar inside the
 // 390 DIP window, and Deny resolves the approval for real.
 func TestPhoneComposerAndApprovalInside(t *testing.T) {
-	a, m := seedShotApp(t)
-	tt := newTester(t, a.View, 390, 844)
-	tt.Frame()
-	replayShot(t, tt, a, m, "s-1")
+	_, m, tt := seedShotApp(t, 390, 844, true)
+	openPhoneDrawer(t, tt)
+	clickPhoneSession(t, tt, "Session: pi @ amate — UI polish")
+	waitUI(t, tt, func() bool { return textsHave(tt, "What changed") })
 	for i := 0; i < 4; i++ {
 		tt.Frame()
 	}

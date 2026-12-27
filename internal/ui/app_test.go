@@ -509,6 +509,7 @@ func seedApp(t *testing.T) (*App, *mockBackend) {
 		a.threads[si.ID] = NewSessionThread(si)
 	}
 	a.online.Set(true)
+	a.connState.Set("online")
 	a.newWorkCtx()
 	t.Cleanup(a.Close)
 	return a, m
@@ -846,17 +847,9 @@ func TestConnectAgainstRealDaemon(t *testing.T) {
 	t.Cleanup(a.Close)
 	tt := newTester(t, a.View, 1280, 800)
 	tt.Frame()
-	// Empty state opens the Connect dialog; confirming connects.
-	click(t, tt, "Connect")
+	// The first-run card's Connect & Save is the real entry point.
+	click(t, tt, "Connect & Save")
 	tt.Frame()
-	if !a.connectDlg.Peek() {
-		t.Fatalf("connect dialog did not open, texts %q", tt.Texts())
-	}
-	click(t, tt, "Connect")
-	tt.Frame()
-	if a.connectDlg.Peek() {
-		t.Fatalf("connect dialog did not close, texts %q", tt.Texts())
-	}
 	if !a.online.Peek() {
 		t.Fatalf("not online: connErr=%q sessionsErr=%q", a.connErr.Peek(), a.sessionsErr.Peek())
 	}
@@ -920,9 +913,7 @@ func TestAsyncSSEReconnectCursorAndRefresh(t *testing.T) {
 	})
 	tt := newTester(t, a.View, 1280, 800)
 	tt.Frame()
-	click(t, tt, "Connect")
-	tt.Frame()
-	click(t, tt, "Connect")
+	click(t, tt, "Connect & Save")
 	waitUI(t, tt, func() bool { return a.online.Peek() })
 	a.selectSession("s-1")
 	waitUI(t, tt, func() bool { return textsHave(tt, "live one") })
@@ -984,9 +975,7 @@ func TestAsyncSSECloseCancelsStream(t *testing.T) {
 	})
 	tt := newTester(t, a.View, 1280, 800)
 	tt.Frame()
-	click(t, tt, "Connect")
-	tt.Frame()
-	click(t, tt, "Connect")
+	click(t, tt, "Connect & Save")
 	waitUI(t, tt, func() bool { return a.online.Peek() })
 	a.selectSession("s-1")
 	waitUI(t, tt, func() bool { return a.stream.cancel != nil })

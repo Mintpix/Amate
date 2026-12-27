@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -573,9 +572,7 @@ func TestGitStatusSkipsUntrackedSymlinksAndSpecialFiles(t *testing.T) {
 	if err := os.Symlink("a.txt", filepath.Join(dir, "inlink.txt")); err != nil {
 		t.Fatal(err)
 	}
-	if err := syscall.Mkfifo(filepath.Join(outside, "pipe"), 0o600); err != nil {
-		t.Skipf("mkfifo: %v", err)
-	}
+	makeFifo(t, filepath.Join(outside, "pipe"))
 	if err := os.Symlink(filepath.Join(outside, "pipe"), filepath.Join(dir, "pipelink.txt")); err != nil {
 		t.Fatal(err)
 	}
@@ -744,9 +741,7 @@ func TestGitDiscardPreflightUnmergedGitlinkSpecialAncestor(t *testing.T) {
 	if err := os.Remove(filepath.Join(repoFIFO, "a.txt")); err != nil {
 		t.Fatal(err)
 	}
-	if err := syscall.Mkfifo(filepath.Join(repoFIFO, "a.txt"), 0o600); err != nil {
-		t.Skipf("mkfifo: %v", err)
-	}
+	makeFifo(t, filepath.Join(repoFIFO, "a.txt"))
 	fifoDone := make(chan error, 1)
 	go func() {
 		fifoDone <- GitDiscard(ctx, repoFIFO, []string{"a.txt"})

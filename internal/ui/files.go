@@ -261,8 +261,20 @@ func (a *App) fileContentView(tv *ThreadView) {
 	}
 	// Read-only code viewer with syntax highlighting via the shared
 	// editor widget; it is read-only, so no editing paths exist.
-	ui.Box().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
-		editor.View(fileEditorState(f))
+	// The inspector wraps panes in a ScrollView, so the editor needs an
+	// explicit height (Grow collapses to zero inside unbounded scroll
+	// content) or it paints nothing.
+	h := float32(160)
+	if f.LineCount > 0 {
+		if want := float32(f.LineCount)*18 + 24; want > h {
+			h = want
+		}
+	}
+	if h > 480 {
+		h = 480
+	}
+	ui.Box().Style(s.Width(s.Fill), s.Height(h)).Children(func() {
+		editor.View(fileEditorState(f)).Style(s.Width(s.Fill), s.Height(s.Fill))
 	})
 }
 

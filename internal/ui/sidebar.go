@@ -20,11 +20,27 @@ func (a *App) sidebarPane() {
 	})
 }
 
-// workspacePane is the center column: chat or terminal workspace.
+// workspacePane is the center column: settings view, the chat or
+// terminal workspace, and over chat the first-run / offline cards.
 func (a *App) workspacePane() {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0),
 		s.Background(s.Palette.Background)).Children(func() {
-		a.chatPane()
+		ui.DynamicOn(a.settingsOpen.Get, func(open bool) {
+			if open {
+				a.settingsView()
+				return
+			}
+			ui.DynamicOn(a.connState.Get, func(st string) {
+				switch st {
+				case "setup":
+					a.firstRunCard()
+				case "offline":
+					a.offlineCard()
+				default:
+					a.chatPane()
+				}
+			})
+		})
 	})
 }
 
@@ -33,6 +49,8 @@ func (a *App) sidebarFooter() {
 	ui.Row().Style(s.Width(s.Fill), s.Height(36), s.Align(s.Center), s.Gap(4),
 		s.Padding(0, 6),
 		s.BorderWidth(s.Pad(1, 0, 0, 0)), s.BorderColor(borderColor)).Children(func() {
+		iconButton(iconSettings, "Settings").Tooltip("Settings").
+			OnClick(func() { a.openSettings(0) })
 		ui.ButtonBase().Label("Toggle theme").Style(ghostIconStyle).Tooltip("Toggle theme").
 			OnClick(func() { a.darkMode.Set(!a.darkMode.Peek()) }).Children(func() {
 			ui.Dynamic(func() {
@@ -45,15 +63,25 @@ func (a *App) sidebarFooter() {
 		})
 		ui.Spacer()
 		ui.Text(func() string {
-			if a.online.Get() {
+			switch a.connState.Get() {
+			case "online":
 				return "online"
+			case "offline":
+				return "offline"
+			case "connecting":
+				return "connecting"
+			default:
+				return "setup"
 			}
-			return "offline"
 		}).Style(s.FontSize(11), s.Dynamic(func() s.Attr {
-			if a.online.Get() {
+			switch a.connState.Get() {
+			case "online":
 				return s.TextColor(successColor)
+			case "offline":
+				return s.TextColor(warningColor)
+			default:
+				return s.TextColor(s.Palette.TextMuted)
 			}
-			return s.TextColor(s.Palette.TextMuted)
 		}))
 	})
 }
@@ -73,30 +101,71 @@ func (a *App) sectionHeader(label func() string, trailing func()) {
 	})
 }
 
-func (a *App) sidebarContent() {
-	ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-		// Compact top bar: connection status + connect/refresh icons.
-		// The New-session entry lives on the Sessions section header
-		// (and the title bar) — no duplicate here.
+// sidebarHostArea renders the Host section: one merged clickable row
+// when Local is the active connection, otherwise the current host row
+// plus a pinned Local switch row on desktop. The New-session entry
+// lives on the Sessions section header (phone drawer only) — no
+// duplicate here. The sidebar never prints raw dial errors.
+func (a *App) sidebarHostArea() {
+	localActive := func() bool { return a.localAvailable() && a.isConnectedURL(a.localURL) }
+	ui.Show(localActive, func() {
+		ui.Row().Style(s.Gap(4), s.Align(s.Center), s.Height(32)).Children(func() {
+			ui.ButtonBase().Label("Local host: " + localHostName).OnClick(a.connectLocal).
+				Style(s.Of(ghostStyle, s.Grow(1), s.Justify(s.Start), s.Padding(0, 4), s.Height(30))).Children(func() {
+				ui.Icon(iconDot).Style(s.Width(8), s.Height(8), s.TextColor(successColor))
+				ui.Text(localHostName).Style(s.FontSize(12), s.Grow(1), s.SingleLine(true), s.Ellipsis("…"))
+			})
+			iconButton(iconPlug, "Connect to daemon").Tooltip("Connect to daemon").
+				OnClick(func() { a.connectDlg.Set(true) })
+			iconButton(iconRefresh, "Refresh").Tooltip("Refresh").OnClick(a.refreshActive)
+		})
+	})
+	ui.Show(func() bool { return !localActive() }, func() {
+		// Current host row (remote, offline, connecting or setup).
 		ui.Row().Style(s.Gap(4), s.Align(s.Center), s.Height(32)).Children(func() {
 			ui.Icon(iconDot).Style(s.Width(8), s.Height(8), s.Dynamic(func() s.Attr {
-				if a.online.Get() {
+				switch a.connState.Get() {
+				case "online":
 					return s.TextColor(successColor)
+				case "offline":
+					return s.TextColor(warningColor)
+				default:
+					return s.TextColor(s.Palette.TextMuted)
 				}
-				return s.TextColor(s.Palette.TextMuted)
 			}))
-			ui.Text(func() string { return connHost(a.endpointIn.Get()) }).
-				Style(s.FontSize(12), s.Grow(1), s.SingleLine(true), s.Ellipsis("…"))
+			ui.Text(func() string {
+				if n := a.hostName.Get(); n != "" {
+					return n
+				}
+				if ep := a.endpointIn.Get(); ep != "" {
+					return connHost(ep)
+				}
+				return "No host"
+			}).Style(s.FontSize(12), s.Grow(1), s.SingleLine(true), s.Ellipsis("…"))
 			iconButton(iconPlug, "Connect to daemon").Tooltip("Connect to daemon").
 				OnClick(func() { a.connectDlg.Set(true) })
 			iconButton(iconRefresh, "Refresh").Tooltip("Refresh").
 				OnClick(a.refreshActive)
 		})
-		ui.Show(func() bool { return a.connErr.Get() != "" }, func() {
-			ui.Text(a.connErr).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+		// Built-in desktop host pinned below the current remote —
+		// read-only, one click to switch, never persisted.
+		ui.Show(func() bool { return a.localAvailable() && !localActive() }, func() {
+			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Padding(0, 4), s.Height(30),
+				s.Radius(6), s.Hover(s.Background(hoverColor))).
+				Label("Local host: " + localHostName).
+				OnClick(func() { a.connectLocal() }).Children(func() {
+				ui.Icon(iconDot).Style(s.Width(8), s.Height(8), s.TextColor(s.Palette.TextMuted))
+				ui.Text(localHostName).Style(s.FontSize(12), s.Grow(1), s.SingleLine(true), s.Ellipsis("…"))
+			})
 		})
+	})
+}
+
+func (a *App) sidebarContent() {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+		a.sidebarHostArea()
 		ui.Show(func() bool { return a.sessionsErr.Get() != "" }, func() {
-			ui.Text(a.sessionsErr).Style(smallMuted)
+			ui.Text("Session refresh failed").Style(smallMuted)
 		})
 
 		// Needs you, only while it holds anything.

@@ -45,4 +45,9 @@ var (
 	iconDot   = iconSVG(`<circle cx="8" cy="8" r="7" fill="currentColor" stroke="none"/>`)
 	iconCheck = iconSVG(`<path d="M13 4 6 11l-3-3"/>`)
 	iconPty   = iconSVG(`<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="m4 6 2 2-2 2"/><path d="M8 10h4"/>`)
+	// Lucide sliders-horizontal: two rails with offset knobs, clearly
+	// distinct from iconSun's radial rays.
+	iconSettings    = iconSVG(`<path d="M2.5 4.5h11M2.5 11.5h11"/><path d="M5.5 2.5v4M10.5 9.5v4"/>`)
+	iconEdit        = iconSVG(`<path d="M11.3 2.3a1.8 1.8 0 0 1 2.4 2.4L5 13.4l-3 .6.6-3Z"/>`)
+	iconChevronLeft = iconSVG(`<path d="m10 12-4-4 4-4"/>`)
 )

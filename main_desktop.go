@@ -1,0 +1,119 @@
+//go:build !android && !ios
+
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"amate/internal/daemon"
+)
+
+// startLocalDaemon boots the in-process amated for the desktop Local
+// (This Machine) host: bound to 127.0.0.1:0 (no port conflicts), a
+// one-shot random bearer token that lives only in memory, data under
+// the user cache dir. The returned stop func shuts it down when the
+// window closes.
+func startLocalDaemon(ctx context.Context) (url, token string, stop func(), err error) {
+	tok := make([]byte, 24)
+	if _, err := rand.Read(tok); err != nil {
+		return "", "", nil, fmt.Errorf("local token: %w", err)
+	}
+	token = hex.EncodeToString(tok)
+
+	dataDir, tempRoot, err := resolveLocalDataDir()
+	if err != nil {
+		return "", "", nil, err
+	}
+
+	store, err := daemon.NewStore(dataDir)
+	if err != nil {
+		if tempRoot != "" {
+			_ = os.RemoveAll(tempRoot)
+		}
+		return "", "", nil, fmt.Errorf("local store: %w", err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		if tempRoot != "" {
+			_ = os.RemoveAll(tempRoot)
+		}
+		return "", "", nil, fmt.Errorf("local listen: %w", err)
+	}
+	// The bound address is already 127.0.0.1 — advertise it directly.
+	daemonURL := "http://" + ln.Addr().String()
+
+	mgr := daemon.NewManager(store, daemon.ManagerOptions{
+		DaemonURL: daemonURL,
+		Token:     token,
+	})
+	srv := daemon.NewServer(mgr, token)
+	httpSrv := &http.Server{
+		Handler:           srv.Handler(),
+		ReadHeaderTimeout: 3 * time.Second,
+		IdleTimeout:       30 * time.Second,
+	}
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- httpSrv.Serve(ln) }()
+
+	var stopOnce sync.Once
+	stopped := make(chan struct{})
+	stop = func() {
+		stopOnce.Do(func() {
+			defer close(stopped)
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			mgr.Close(shutdownCtx)
+			if err := httpSrv.Shutdown(shutdownCtx); err != nil {
+				_ = httpSrv.Close()
+			}
+			if err := <-serveDone; err != nil && err != http.ErrServerClosed {
+				_ = err // shutdown already forced; Serve's error adds nothing
+			}
+			if tempRoot != "" {
+				_ = os.RemoveAll(tempRoot)
+			}
+		})
+	}
+	// Honor the caller's context: cancellation shuts the daemon down
+	// with the same idempotent stop path.
+	if ctx != nil {
+		go func() {
+			select {
+			case <-ctx.Done():
+				stop()
+			case <-stopped:
+			}
+		}()
+	}
+	return daemonURL, token, stop, nil
+}
+
+// resolveLocalDataDir picks the persistent Local-mode data directory:
+// the user cache dir when available, otherwise a private per-daemon
+// temp root (never a shared fixed /tmp path). tempRoot is non-empty
+// when that fallback was used and must be removed on shutdown.
+func resolveLocalDataDir() (dataDir, tempRoot string, err error) {
+	cacheDir, cerr := os.UserCacheDir()
+	if cerr != nil || cacheDir == "" {
+		if cfgDir, cfgErr := os.UserConfigDir(); cfgErr == nil {
+			cacheDir = cfgDir
+		}
+	}
+	if cacheDir != "" {
+		return filepath.Join(cacheDir, "amate", "local"), "", nil
+	}
+	td, terr := os.MkdirTemp("", "amate-local-")
+	if terr != nil {
+		return "", "", fmt.Errorf("local data dir: %w", terr)
+	}
+	return filepath.Join(td, "local"), td, nil
+}

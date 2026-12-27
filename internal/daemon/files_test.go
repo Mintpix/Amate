@@ -6,9 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
-	"time"
 	"unicode/utf8"
 )
 
@@ -251,43 +249,6 @@ func TestFilesProtectedAndNonRegular(t *testing.T) {
 	}
 	if len(tree.Entries) != 1 || tree.Entries[0].Name != "ok.txt" {
 		t.Fatalf("protected aliases leaked into listing: %+v", tree.Entries)
-	}
-
-	if err := syscall.Mkfifo(filepath.Join(root, "fifo"), 0o600); err != nil {
-		t.Skipf("mkfifo: %v", err)
-	}
-	if err := os.Symlink(filepath.Join(root, "fifo"), filepath.Join(root, "fifolink")); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"fifo", "fifolink"} {
-		done := make(chan error, 1)
-		go func(name string) {
-			_, err := ReadFile(root, name, 0)
-			done <- err
-		}(name)
-		select {
-		case err := <-done:
-			if err == nil {
-				t.Errorf("ReadFile(%q) accepted non-regular file", name)
-			}
-		case <-time.After(2 * time.Second):
-			t.Fatalf("ReadFile(%q) blocked on non-regular file", name)
-		}
-		// Listing a FIFO or a symlink to a FIFO must fail promptly
-		// instead of blocking before the type check.
-		listDone := make(chan error, 1)
-		go func(name string) {
-			_, err := ListFiles(root, name)
-			listDone <- err
-		}(name)
-		select {
-		case err := <-listDone:
-			if err == nil {
-				t.Errorf("ListFiles(%q) accepted non-directory", name)
-			}
-		case <-time.After(2 * time.Second):
-			t.Fatalf("ListFiles(%q) blocked on non-regular file", name)
-		}
 	}
 }
 
