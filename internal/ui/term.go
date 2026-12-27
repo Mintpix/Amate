@@ -780,6 +780,7 @@ func (a *App) terminalBody() {
 	}
 	ws := a.terminalWorkspace(id)
 	ui.Column().Style(fillStyle).Children(func() {
+		a.actionErrorStrip()
 		// pane_header_bar: 28 DIP tab strip on the chrome surface.
 		ui.Row().Style(paneHeaderStyle, s.Gap(4), s.Overflow(s.ScrollX)).Children(func() {
 			ui.For(ws.Tabs, func(ts *TerminalViewState) string { return ts.Key }, func(ts *TerminalViewState) {

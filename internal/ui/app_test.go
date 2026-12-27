@@ -758,7 +758,7 @@ func TestApprovalAllowAndDeny(t *testing.T) {
 	if !textsHave(tt, "Run tests?") {
 		t.Fatalf("approval missing, texts %q", tt.Texts())
 	}
-	click(t, tt, "Allow")
+	click(t, tt, "Yes")
 	if len(m.resolved) != 1 || m.resolved[0].id != "ap-1" || !m.resolved[0].dec.Allow {
 		t.Fatalf("resolved = %+v", m.resolved)
 	}
@@ -767,7 +767,7 @@ func TestApprovalAllowAndDeny(t *testing.T) {
 	}
 	a.syncThreadByID("s-2")
 	tt.Frame()
-	click(t, tt, "Deny")
+	click(t, tt, "No")
 	if len(m.resolved) != 2 || m.resolved[1].id != "ap-2" || m.resolved[1].dec.Allow {
 		t.Fatalf("resolved = %+v", m.resolved)
 	}
@@ -900,7 +900,7 @@ func TestApprovalSelectAndInput(t *testing.T) {
 	}}
 	a.syncThreadByID("s-2")
 	tt.Frame()
-	focus(t, tt, "Approval answer")
+	focus(t, tt, "Your answer")
 	tt.Type("amate")
 	click(t, tt, "Submit")
 	if len(m.resolved) != 2 || m.resolved[1].dec.Value != "amate" {
@@ -911,7 +911,7 @@ func TestApprovalSelectAndInput(t *testing.T) {
 	}}
 	a.syncThreadByID("s-2")
 	tt.Frame()
-	focus(t, tt, "Approval answer")
+	focus(t, tt, "Your answer")
 	tt.Type("editor text")
 	click(t, tt, "Submit")
 	if len(m.resolved) != 3 || m.resolved[2].dec.Value != "editor text" {

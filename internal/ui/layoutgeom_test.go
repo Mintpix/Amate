@@ -133,8 +133,8 @@ func TestInspectorAutoCollapseSidebar(t *testing.T) {
 	}
 }
 
-// The phone layout keeps the composer and the approval bar inside the
-// 390 DIP window, and Deny resolves the approval for real.
+// The phone layout keeps the composer and the Q&A card inside the
+// 390 DIP window, and No resolves the confirm question for real.
 func TestPhoneComposerAndApprovalInside(t *testing.T) {
 	_, m, tt := seedShotApp(t, 390, 844, true)
 	openPhoneDrawer(t, tt)
@@ -143,7 +143,7 @@ func TestPhoneComposerAndApprovalInside(t *testing.T) {
 	for range 4 {
 		tt.Frame()
 	}
-	for _, lab := range []string{"Message", "Allow", "Deny", "Cancel"} {
+	for _, lab := range []string{"Message", "Yes", "No", "Cancel"} {
 		r := findRect(t, tt, lab)
 		if r.X < 0 || r.Y < 48 || !insideWindow(r, 390, 844) {
 			t.Fatalf("%q rect %v escapes the phone window", lab, r)
@@ -160,7 +160,7 @@ func TestPhoneComposerAndApprovalInside(t *testing.T) {
 	if len(prompts) != 1 || prompts[0] != "s-1:hi" {
 		t.Fatalf("prompts = %+v", prompts)
 	}
-	click(t, tt, "Deny")
+	click(t, tt, "No")
 	// The backend call runs on a worker when the app is async; wait for
 	// the resolution to land instead of assuming one frame is enough.
 	waitUI(t, tt, func() bool {
@@ -172,6 +172,6 @@ func TestPhoneComposerAndApprovalInside(t *testing.T) {
 	allow := m.resolved[0].dec.Allow
 	m.mu.Unlock()
 	if allow {
-		t.Fatalf("Deny resolved as allow: %+v", m.resolved)
+		t.Fatalf("No resolved as allow: %+v", m.resolved)
 	}
 }

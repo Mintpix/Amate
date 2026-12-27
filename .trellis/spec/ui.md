@@ -103,7 +103,7 @@ Local 显式传入带平台引号的 agy hook 命令。
   空间），Settings 页底部同步显示。
 - `actionErr`/`actionCanRetry`/`actionRetry`：核心操作失败（发送
   提示、停止/按键、审批、删除会话、移除终端、SSE 流失联）在
-  `chatPane`/Settings 顶部持久显示可读错误（含实际错误原因），带
+  composer 上方/Settings 顶部持久显示可读错误（含实际错误原因），带
   `Retry`（重放原操作）与 `Dismiss error`。错误按操作 scope 隔离，
   `callError` 用每 scope 操作序号与有效性谓词丢弃迟到回调；切换
   会话会使旧会话的 Retry 失效，新的成功提交会清除过时 Retry，新的
@@ -169,6 +169,48 @@ footer（顶边分隔线：设置/主题切换/连接状态词）。检查器
 Inspector、关闭会话）；侧栏在 `mobile.Drawer`（内含完整
 host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
 向图标面板选择器 + 共享刷新 + 关闭，内容与宽屏检查器共享。
+
+## Chatbox 呈现与 Q&A 契约（`chat.go`、`chat_format.go`、`state.go`）
+
+- **代理提问与工具权限分离**：`select`/`confirm`/`input`/`editor`
+  统一标为蓝色 `Agent question`（副标题按 kind 显示），
+  `tool_permission` 标为琥珀色 `Tool permission`；不得笼统显示
+  `Approval needed`。四种代理提问与工具权限在 UI 上有独立卡片。
+- **Select**：选项必须纵向堆叠为全宽、带序号的可点卡片（不得用
+  横向 `ScrollX` 胶囊），点击选项立即提交；同时提供 `Custom answer`
+  输入框与 `Send answer` 按钮，允许不选预设项直接输入回复。
+- **Confirm / Input / Editor**：`confirm` 显示标题、说明与
+  `Yes`/`No`/`Cancel`；`input`/`editor` 显示提示文案、
+  `Your answer` 输入区、`Submit`/`Cancel`；`editor` 为多行输入并
+  支持 Cmd/Ctrl+Enter 提交。
+- **Tool Permission**：显式显示 `Tool` 名称与格式化后的等宽参数/
+  命令预览（限高可滚动），再提供 `Allow`/`Deny`/`Cancel`。
+- **回答留痕**：任何提问或审批解决后，卡片不得凭空消失；时间线
+  追加一条简洁的 `Answered`（或 `Cancelled`）记录，包含问题摘要
+  （`Agent question`/`Tool permission` + 标题）与用户选择/决定。
+  本地成功解决立即记录，随后到达的 `approval.resolved` 按
+  `RequestID` 幂等，绝不重复追加；选择/拒绝/取消都必须留下记录。
+- **状态与工具卡**：`StatusRunning` 显示实时状态条
+  （等待首 token、流式回复、思考中、工具执行），Thinking 卡片
+  流式时显示 `Thinking...`、结束后显示 `Thinking` 并可折叠。
+  折叠工具卡用人类可读摘要（命令/路径/pattern，不直接吐原始
+  JSON）；展开后的参数与输出在限高滚动容器内，保留 `Raw`
+  切换。
+- **回复与错误**：Assistant 回复完成后提供 `Copy` 按钮与 `Copied`
+  反馈，过滤空占位行；错误卡片显示可读原因，并在适用时提供
+  `Retry` 与 agy 的 `Open terminal`。
+- **Composer 与发送失败**：运行中发送保持 steer 语义并显示
+  `Steer — interject while the agent runs…` 提示与 `Stop`；发送
+  失败必须在输入框上方持久显示错误（含实际原因、`Retry`、
+  `Dismiss error`），恢复草稿而不是静默丢弃。
+- **适配器链路**：pi 的 `extension_ui_request`
+  `select`/`confirm`/`input`/`editor` 与响应 JSON（`value`、
+  `confirmed`、`cancelled`）完整往返；agy `PreToolUse` 人工审批
+  携带 `ToolName` 与 `ToolArgs` 并支持 allow/deny/cancel。
+- **回归测试与截图**：`chat_qa_test.go` 以真实 `ui.NewTester`
+  覆盖上述点击提交、自定义回答、取消留痕、工具权限、运行状态、
+  复制与发送失败；`TestRenderChatShotsV027`
+  （`AMATE_SCREENSHOT_DIR` 驱动）渲染桌面与手机关键状态。
 
 ## 工作区侧栏与目录选择器（`sidebar.go`、`dirbrowser.go`）
 
@@ -254,15 +296,16 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
 - **Sidebar**：分组/平铺（`SidebarGrouped`）、显示 Needs You
   区块（`ShowNeedsYou`）与 `Reset split widths`（重置为 248/320）
   均即时生效、落盘并更新几何；宽度记忆仍走原有 `PaneWidths`。
-- **About**：显示 `Amate 0.2.6`（与 CLI/MCP 共享
+- **About**：显示 `Amate 0.2.7`（与 CLI/MCP 共享
   `internal/version.Number` 常量）、主机 OS/arch、经 `connHost`
   脱敏的 `Daemon: host:port — healthy` 状态与项目链接
   `https://github.com/Mintpix/Amate`；不展示任何令牌或完整 URL。
-- **六张真实交互截图**：`AMATE_SCREENSHOT_DIR` 驱动
-  `TestRenderScreenshots`，全部经真实 `NewApp`/`View→Start`/
-  `SetBackend` 生命周期与真实点击生成（桌面 Local、目录浏览器、
-  Settings Agents、Settings Appearance、Tokyo Night 工作台、
-  390 手机抽屉工作区，移动端不注册 Local）。
+- **真实交互截图**：`AMATE_SCREENSHOT_DIR` 驱动
+  `TestRenderScreenshots` 与 `TestRenderChatShotsV027`，全部经真实
+  `NewApp`/`View→Start`/`SetBackend` 生命周期与真实点击生成
+  （桌面 Local、目录浏览器、Settings Agents、Settings
+  Appearance、Tokyo Night 工作台、390 手机抽屉工作区、Chatbox
+  各问答与运行状态，移动端不注册 Local）。
 
 ## 检查器契约
 
@@ -341,7 +384,7 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   `internal/androidnet` 原生模块向合并后的 manifest/res 注入
   `usesCleartextTraffic=true` 与允许明文的 `networkSecurityConfig`
   （`mygo.json` 关闭仅限回环的 `android.cleartextLocalhost`）。真实
-  `amate-0.2.6.apk` 已用 `aapt2`/`apkanalyzer`/`unzip` 实证：manifest
+  `amate-0.2.7.apk` 已用 `apkanalyzer`/`unzip` 实证：manifest
   的 `<application>` 带 `android:usesCleartextTraffic="true"` 与
   `android:networkSecurityConfig="@xml/amate_network_security"`，
   且该资源含 `base-config cleartextTrafficPermitted="true"`，因此

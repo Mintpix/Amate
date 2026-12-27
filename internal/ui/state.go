@@ -22,7 +22,17 @@ const (
 	KindTool      ChatKind = "tool"
 	KindError     ChatKind = "error"
 	KindSystem    ChatKind = "system"
+	KindDecision  ChatKind = "decision"
 )
+
+// ApprovalRecord is the concise timeline trace left after a question or
+// tool-permission request is answered.
+type ApprovalRecord struct {
+	RequestID string
+	Kind      protocol.ApprovalRequestKind
+	Title     string
+	Answer    string
+}
 
 // ChatItem is one rendered card/bubble in a session thread.
 type ChatItem struct {
@@ -44,6 +54,8 @@ type ChatItem struct {
 	// event-supplied — synthesized Raw is rebuilt on each result so it
 	// never shows a stale snapshot.
 	autoRaw bool
+	// Decision is the answered-question trace (Kind == KindDecision).
+	Decision ApprovalRecord
 	// UI toggles.
 	Expanded bool // collapsible card open
 	ShowRaw  bool // tool raw view vs. pretty
@@ -76,14 +88,20 @@ type SessionThread struct {
 	// interleaved kinds each keep their own open item.
 	openText     *ChatItem
 	openThinking *ChatItem
+	// approvals retains pending request metadata so a resolved event can
+	// still leave an answered trace; answered keeps that trace idempotent.
+	approvals map[string]*protocol.ApprovalRequest
+	answered  map[string]bool
 }
 
 // NewSessionThread builds an empty thread for a session.
 func NewSessionThread(info protocol.SessionInfo) *SessionThread {
 	return &SessionThread{
-		Info:     info,
-		DiffOpen: map[string]bool{},
-		tools:    map[string]*ChatItem{},
+		Info:      info,
+		DiffOpen:  map[string]bool{},
+		tools:     map[string]*ChatItem{},
+		approvals: map[string]*protocol.ApprovalRequest{},
+		answered:  map[string]bool{},
 	}
 }
 
@@ -154,6 +172,9 @@ func (t *SessionThread) ApplyEvent(ev protocol.Event) {
 		// Authoritative: replaces accumulated deltas when present.
 		it := t.openText
 		if it == nil {
+			if cleanAssistantText(ev.Text) == "" {
+				break
+			}
 			it = t.add(KindAssistant, ev.Seq)
 		}
 		it.Text = ev.Text
@@ -218,6 +239,10 @@ func (t *SessionThread) ApplyEvent(ev protocol.Event) {
 	case protocol.EventApprovalRequested:
 		if ev.Approval != nil && t.pendingIndex(ev.Approval.ID) < 0 {
 			t.Pending = append(t.Pending, ev.Approval)
+			if t.approvals == nil {
+				t.approvals = map[string]*protocol.ApprovalRequest{}
+			}
+			t.approvals[ev.Approval.ID] = ev.Approval
 			// Mirrors the daemon's manager: a pending approval means
 			// the session is waiting on a human.
 			t.Info.Status = protocol.StatusNeedsYou
@@ -225,9 +250,14 @@ func (t *SessionThread) ApplyEvent(ev protocol.Event) {
 		}
 	case protocol.EventApprovalResolved:
 		if ev.Decision != nil {
+			req := t.approvals[ev.Decision.RequestID]
 			if i := t.pendingIndex(ev.Decision.RequestID); i >= 0 {
+				if t.Pending[i] != nil {
+					req = t.Pending[i]
+				}
 				t.Pending = append(t.Pending[:i], t.Pending[i+1:]...)
 			}
+			t.recordDecision(req, ev.Decision.RequestID, ev.Decision.Allow, ev.Decision.Value, ev.Decision.Cancelled)
 			// Mirrors the manager: clearing the last pending of a
 			// needs_you session restores running; settled sessions
 			// (done/error) are not regressed.
@@ -323,9 +353,59 @@ func (it *ChatItem) ToolSummary() string {
 	}
 }
 
-// ArgsPretty returns tool args with a trailing newline trimmed.
+// ArgsPretty returns tool args formatted for the expanded card.
 func (it *ChatItem) ArgsPretty() string {
-	return strings.TrimSpace(it.ToolArgs)
+	return prettyToolArgs(it.ToolArgs)
+}
+
+// ApplyLocalApproval records a successful resolve response immediately
+// so the pending card is replaced by its answered timeline trace without
+// waiting for the matching approval.resolved event.
+func (t *SessionThread) ApplyLocalApproval(req *protocol.ApprovalRequest, dec protocol.ResolveApprovalRequest) {
+	if req == nil {
+		return
+	}
+	if t.approvals == nil {
+		t.approvals = map[string]*protocol.ApprovalRequest{}
+	}
+	t.approvals[req.ID] = req
+	if i := t.pendingIndex(req.ID); i >= 0 {
+		t.Pending = append(t.Pending[:i], t.Pending[i+1:]...)
+	}
+	t.recordDecision(req, req.ID, dec.Allow, dec.Value, dec.Cancelled)
+	if len(t.Pending) == 0 && t.Info.Status == protocol.StatusNeedsYou {
+		t.Info.Status = protocol.StatusRunning
+		t.Info.NeedsYouReason = ""
+	}
+}
+
+func (t *SessionThread) recordDecision(req *protocol.ApprovalRequest, reqID string, allow bool, value string, cancelled bool) {
+	if t.answered == nil {
+		t.answered = map[string]bool{}
+	}
+	key := reqID
+	if key == "" && req != nil {
+		key = req.ID
+	}
+	if key != "" {
+		if t.answered[key] {
+			return
+		}
+		t.answered[key] = true
+	}
+	var kind protocol.ApprovalRequestKind
+	title := "Question"
+	if req != nil {
+		kind = req.Kind
+		title = approvalQuestionSummary(req)
+	}
+	it := t.add(KindDecision, 0)
+	it.Decision = ApprovalRecord{
+		RequestID: key,
+		Kind:      kind,
+		Title:     title,
+		Answer:    approvalAnswerText(kind, allow, value, cancelled),
+	}
 }
 
 func firstOf(v ...string) string {

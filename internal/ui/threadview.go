@@ -21,8 +21,12 @@ type ChatRow struct {
 	ToolResult *ui.Signal[string]
 	IsError    *ui.Signal[bool]
 	Raw        *ui.Signal[string]
+	Decision   *ui.Signal[ApprovalRecord]
 	Expanded   *ui.Signal[bool]
 	ShowRaw    *ui.Signal[bool]
+	Copied     *ui.Signal[bool]
+
+	copyCancel func()
 }
 
 // ThreadView is the UI wrapper of one SessionThread.
@@ -114,6 +118,7 @@ func (a *App) syncThread(tv *ThreadView) {
 		r.ToolResult.Set(it.ToolResult)
 		r.IsError.Set(it.IsError)
 		r.Raw.Set(it.Raw)
+		r.Decision.Set(it.Decision)
 	}
 	tv.Pending.Set(append([]*protocol.ApprovalRequest(nil), st.Pending...))
 	// PTY snapshots come from pty.snapshot events and pane loads. The
@@ -146,7 +151,9 @@ func newChatRow(it *ChatItem) *ChatRow {
 		ToolResult: ui.NewSignal(it.ToolResult),
 		IsError:    ui.NewSignal(it.IsError),
 		Raw:        ui.NewSignal(it.Raw),
+		Decision:   ui.NewSignal(it.Decision),
 		Expanded:   ui.NewSignal(it.Expanded),
 		ShowRaw:    ui.NewSignal(it.ShowRaw),
+		Copied:     ui.NewSignal(false),
 	}
 }

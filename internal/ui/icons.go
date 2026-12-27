@@ -58,4 +58,6 @@ var (
 	iconSettings    = iconSVG(`<path d="M2.5 4.5h11M2.5 11.5h11"/><path d="M5.5 2.5v4M10.5 9.5v4"/>`)
 	iconEdit        = iconSVG(`<path d="M11.3 2.3a1.8 1.8 0 0 1 2.4 2.4L5 13.4l-3 .6.6-3Z"/>`)
 	iconChevronLeft = iconSVG(`<path d="m10 12-4-4 4-4"/>`)
+	iconQuestion    = iconSVG(`<circle cx="8" cy="8" r="6.2"/><path d="M6.2 6.2a1.8 1.8 0 1 1 2.8 1.5c-.6.4-1 .8-1 1.5"/><circle cx="8" cy="11.6" r="0.45" fill="currentColor" stroke="none"/>`)
+	iconCopy        = iconSVG(`<rect x="5" y="5" width="8.5" height="8.5" rx="1.2"/><path d="M3 10.5V3.8A1.3 1.3 0 0 1 4.3 2.5h6.2"/>`)
 )

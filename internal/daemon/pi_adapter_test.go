@@ -26,6 +26,78 @@ func TestHelperPiRPC(t *testing.T) {
 	fakePiRPCMain()
 }
 
+// TestHelperPiDialogs is not a test: with GO_AMATE_FAKE_PI_DIALOGS=1 it
+// exercises every pi extension_ui_request kind over real JSONL RPC,
+// echoing each received extension_ui_response as a text delta before
+// emitting the next dialog.
+func TestHelperPiDialogs(t *testing.T) {
+	if os.Getenv("GO_AMATE_FAKE_PI_DIALOGS") != "1" {
+		return
+	}
+	fakePiDialogsMain()
+}
+
+func fakePiDialogsMain() {
+	out := bufio.NewWriter(os.Stdout)
+	emit := func(v any) {
+		data, _ := json.Marshal(v)
+		out.Write(data)
+		out.WriteByte('\n')
+		out.Flush()
+	}
+	emitEvent := func(m map[string]any) {
+		m["type"] = m["t"]
+		delete(m, "t")
+		emit(m)
+	}
+	dialogs := []func() map[string]any{
+		func() map[string]any {
+			return map[string]any{"t": "extension_ui_request", "id": "sel-1",
+				"method": "select", "title": "Pick one", "message": "choose",
+				"options": []string{"alpha", "beta"}}
+		},
+		func() map[string]any {
+			return map[string]any{"t": "extension_ui_request", "id": "conf-1",
+				"method": "confirm", "title": "Proceed?", "message": "really"}
+		},
+		func() map[string]any {
+			return map[string]any{"t": "extension_ui_request", "id": "in-1",
+				"method": "input", "title": "Name?", "message": "release name"}
+		},
+		func() map[string]any {
+			return map[string]any{"t": "extension_ui_request", "id": "ed-1",
+				"method": "editor", "title": "Notes?", "message": "release notes"}
+		},
+	}
+	next := 0
+	sc := bufio.NewScanner(os.Stdin)
+	sc.Buffer(make([]byte, 0, 1<<20), 64<<20)
+	for sc.Scan() {
+		var line map[string]any
+		if err := json.Unmarshal(sc.Bytes(), &line); err != nil {
+			continue
+		}
+		switch line["type"] {
+		case "prompt":
+			emit(map[string]any{"id": line["id"], "type": "response", "command": "prompt",
+				"success": true, "data": map[string]any{"disposition": "started"}})
+			emitEvent(dialogs[next]())
+		case "extension_ui_response":
+			emitEvent(map[string]any{"t": "message_update", "assistantMessageEvent": map[string]any{
+				"type": "text_delta", "contentIndex": 0, "delta": string(sc.Bytes())}})
+			next++
+			if next < len(dialogs) {
+				emitEvent(dialogs[next]())
+			} else {
+				emitEvent(map[string]any{"t": "agent_settled", "aborted": false})
+			}
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return
+	}
+}
+
 // TestHelperPiSticky is not a test: with GO_AMATE_FAKE_PI_STICKY=1 it
 // closes stdout immediately (done fires) but keeps the process alive
 // for 30s unless SIGTERM/SIGKILL arrives — modeling a wedged agent
@@ -152,6 +224,17 @@ func fakePiConfig(t *testing.T) PiConfig {
 		Binary: os.Args[0],
 		Args:   []string{"-test.run", "TestHelperPiRPC"},
 		Env:    []string{"GO_AMATE_FAKE_PI=1"},
+	}
+}
+
+// dialogPiConfig spawns the fake pi that exercises all extension UI
+// dialog kinds in order.
+func dialogPiConfig(t *testing.T) PiConfig {
+	t.Helper()
+	return PiConfig{
+		Binary: os.Args[0],
+		Args:   []string{"-test.run", "TestHelperPiDialogs"},
+		Env:    []string{"GO_AMATE_FAKE_PI_DIALOGS=1"},
 	}
 }
 
@@ -288,6 +371,79 @@ func TestPiAdapterFullTurn(t *testing.T) {
 	cs.waitFor(t, func(e protocol.Event) bool {
 		return e.Type == protocol.EventStatusChanged && e.Status == protocol.StatusDone
 	}, "status done", 10*time.Second)
+
+	if err := a.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestPiAdapterDialogKindsRoundTrip verifies all four extension UI
+// request kinds reach the UI as distinct approval kinds and that the
+// wire responses carry the expected values.
+func TestPiAdapterDialogKindsRoundTrip(t *testing.T) {
+	cs := &collectSink{}
+	a := NewPiAdapter("sess-dialogs", dialogPiConfig(t), cs.sink)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := a.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SendPrompt(ctx, "start", false); err != nil {
+		t.Fatal(err)
+	}
+
+	selectReq := cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventApprovalRequested && e.Approval != nil && e.Approval.ID == "sel-1"
+	}, "select request", 5*time.Second)
+	if selectReq.Approval.Kind != protocol.ApprovalSelect || len(selectReq.Approval.Options) != 2 || selectReq.Approval.Options[1] != "beta" {
+		t.Fatalf("select approval = %+v", selectReq.Approval)
+	}
+	if err := a.ResolveApproval(ctx, protocol.ApprovalDecision{RequestID: "sel-1", Allow: true, Value: "custom-choice"}); err != nil {
+		t.Fatal(err)
+	}
+	cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventTextDelta && strings.Contains(e.Delta, `"value":"custom-choice"`)
+	}, "select response echo", 5*time.Second)
+
+	confirmReq := cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventApprovalRequested && e.Approval != nil && e.Approval.ID == "conf-1"
+	}, "confirm request", 5*time.Second)
+	if confirmReq.Approval.Kind != protocol.ApprovalConfirm {
+		t.Fatalf("confirm kind = %s", confirmReq.Approval.Kind)
+	}
+	if err := a.ResolveApproval(ctx, protocol.ApprovalDecision{RequestID: "conf-1", Allow: false}); err != nil {
+		t.Fatal(err)
+	}
+	cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventTextDelta && strings.Contains(e.Delta, `"confirmed":false`)
+	}, "confirm response echo", 5*time.Second)
+
+	inputReq := cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventApprovalRequested && e.Approval != nil && e.Approval.ID == "in-1"
+	}, "input request", 5*time.Second)
+	if inputReq.Approval.Kind != protocol.ApprovalInput {
+		t.Fatalf("input kind = %s", inputReq.Approval.Kind)
+	}
+	if err := a.ResolveApproval(ctx, protocol.ApprovalDecision{RequestID: "in-1", Allow: true, Value: "Amate"}); err != nil {
+		t.Fatal(err)
+	}
+	cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventTextDelta && strings.Contains(e.Delta, `"value":"Amate"`)
+	}, "input response echo", 5*time.Second)
+
+	editorReq := cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventApprovalRequested && e.Approval != nil && e.Approval.ID == "ed-1"
+	}, "editor request", 5*time.Second)
+	if editorReq.Approval.Kind != protocol.ApprovalEditor {
+		t.Fatalf("editor kind = %s", editorReq.Approval.Kind)
+	}
+	if err := a.ResolveApproval(ctx, protocol.ApprovalDecision{RequestID: "ed-1", Allow: true, Value: "line one\nline two"}); err != nil {
+		t.Fatal(err)
+	}
+	cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventTextDelta && strings.Contains(e.Delta, `line one\nline two`)
+	}, "editor response echo", 5*time.Second)
+	cs.waitFor(t, func(e protocol.Event) bool { return e.Type == protocol.EventTurnDone }, "turn done", 5*time.Second)
 
 	if err := a.Close(ctx); err != nil {
 		t.Fatal(err)

@@ -392,18 +392,31 @@ func (a *App) sendPrompt() {
 	text := strings.TrimSpace(a.composer.Peek())
 	id := a.activeID.Peek()
 	th := a.threads[id]
-	if text == "" || id == "" || th == nil || a.backend == nil {
+	if text == "" || id == "" || th == nil {
 		return
 	}
 	running := th.Info.Status == protocol.StatusRunning
+	if a.backend == nil {
+		a.showActionError("Could not send message: not connected to a daemon", "prompt:"+id, func() {
+			a.sendPromptTo(id, text, running)
+		})
+		return
+	}
 	a.composer.Set("")
 	a.drafts[id] = ""
 	a.sendPromptTo(id, text, running)
 }
 
 func (a *App) sendPromptTo(id, text string, running bool) {
+	if id == "" {
+		return
+	}
 	b := a.backend
-	if b == nil || id == "" {
+	if b == nil {
+		scope := "prompt:" + id
+		a.showActionError("Could not send message: not connected to a daemon", scope, func() {
+			a.sendPromptTo(id, text, running)
+		})
 		return
 	}
 	gen := a.connGen
@@ -521,8 +534,17 @@ func (a *App) resolveApproval(req *protocol.ApprovalRequest, dec protocol.Resolv
 			a.resolveApproval(req, dec)
 		}
 	}
-	a.approvalSignal(reqID).Set("")
 	a.callError(gen, "Could not resolve approval", scope, valid, func(ctx context.Context) error {
 		return b.ResolveApproval(ctx, reqID, dec)
-	}, retry, nil, nil)
+	}, retry, func() {
+		target := sid
+		if target == "" {
+			target = a.activeID.Peek()
+		}
+		if th := a.threads[target]; th != nil {
+			th.ApplyLocalApproval(req, dec)
+			a.syncThreadByID(target)
+		}
+		delete(a.approvalIn, reqID)
+	}, nil)
 }

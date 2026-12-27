@@ -254,8 +254,8 @@ func TestAgyManualApproval(t *testing.T) {
 		return e.Type == protocol.EventApprovalRequested &&
 			e.Approval != nil && e.Approval.Kind == protocol.ApprovalToolPermission
 	}, "approval.requested", 5*time.Second)
-	if req.Approval.ToolName != "write" {
-		t.Fatalf("approval tool: %+v", req.Approval)
+	if req.Approval.ToolName != "write" || !strings.Contains(string(req.Approval.ToolArgs), "/etc/x") {
+		t.Fatalf("approval tool/args: %+v", req.Approval)
 	}
 	cs.waitFor(t, func(e protocol.Event) bool {
 		return e.Type == protocol.EventStatusChanged && e.Status == protocol.StatusNeedsYou

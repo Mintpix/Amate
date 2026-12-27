@@ -430,7 +430,6 @@ func (a *App) actionErrorStrip() {
 
 func (a *App) chatPane() {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-		a.actionErrorStrip()
 		// A save that failed after a live connect: one thin amber strip
 		// the user can dismiss — it takes no space when empty.
 		ui.Show(func() bool { return a.persistErr.Get() != "" }, func() {
