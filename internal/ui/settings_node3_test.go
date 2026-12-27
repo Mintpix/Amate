@@ -516,11 +516,13 @@ func TestCwdPolicyPathResetAboutRestoreAndShortcuts(t *testing.T) {
 		pi, agy := store.AgentPaths()
 		return pi == "" && agy == "/custom/agy" && gotPi == "" && gotAgy == "/custom/agy"
 	})
+	scrollSettingsToLabel(t, tt, "Custom")
 	click(t, tt, "Custom")
 	waitUI(t, tt, func() bool {
 		strategy, _ := store.CwdStrategy()
 		return a.cwdStrategySel.Peek() == 2 && strategy == "custom"
 	})
+	scrollSettingsToBottom(t, tt)
 	typeInto(t, tt, "Custom working directory", "/typed/proj")
 	waitUI(t, tt, func() bool {
 		_, custom := store.CwdStrategy()
@@ -536,6 +538,8 @@ func TestCwdPolicyPathResetAboutRestoreAndShortcuts(t *testing.T) {
 	}
 	click(t, tt, "Settings")
 	click(t, tt, "Agents")
+	waitUI(t, tt, func() bool { return textsHave(tt, "Default working directory") })
+	scrollSettingsToBottom(t, tt)
 	click(t, tt, "Last directory")
 	waitUI(t, tt, func() bool {
 		strategy, _ := store.CwdStrategy()
@@ -548,6 +552,7 @@ func TestCwdPolicyPathResetAboutRestoreAndShortcuts(t *testing.T) {
 	waitUI(t, tt, func() bool { return !a.newSessDlg.Peek() })
 	click(t, tt, "Settings")
 	click(t, tt, "About")
+	scrollSettingsToLabel(t, tt, "Restore defaults")
 	click(t, tt, "Restore defaults")
 	waitUI(t, tt, func() bool { return a.resetArmed.Peek() })
 	if store.Density() != "spacious" {
@@ -555,7 +560,10 @@ func TestCwdPolicyPathResetAboutRestoreAndShortcuts(t *testing.T) {
 	}
 	click(t, tt, "Cancel")
 	waitUI(t, tt, func() bool { return !a.resetArmed.Peek() })
+	scrollSettingsToLabel(t, tt, "Restore defaults")
 	click(t, tt, "Restore defaults")
+	waitUI(t, tt, func() bool { return a.resetArmed.Peek() })
+	scrollSettingsToLabel(t, tt, "Confirm reset")
 	click(t, tt, "Confirm reset")
 	waitUI(t, tt, func() bool {
 		return a.settingsNotice.Peek() == "Defaults restored" && store.Density() == "comfortable" &&
