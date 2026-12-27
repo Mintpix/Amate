@@ -358,6 +358,41 @@ func TestStartupProgressDoesNotMakeIdleSessionSteer(t *testing.T) {
 	}
 }
 
+func TestIdleStripHiddenForPendingApproval(t *testing.T) {
+	a, _ := seedApp(t)
+	tt := newTester(t, a.View, 1280, 800)
+	tt.Frame()
+	selectSession(t, tt, a, "s-1")
+	th := a.threads["s-1"]
+	th.ApplyEvent(protocol.Event{
+		Seq: 10, SessionID: "s-1", Type: protocol.EventStatusChanged,
+		Detail: "Startup restored: test · LSP ✗",
+	})
+	a.syncThreadByID("s-1")
+	tt.Frame()
+	if label, _ := a.runningStatusParts(); label != "Idle" {
+		t.Fatalf("idle label = %q, want Idle", label)
+	}
+	th.ApplyEvent(protocol.Event{
+		Seq: 11, SessionID: "s-1", Type: protocol.EventApprovalRequested,
+		Approval: &protocol.ApprovalRequest{
+			ID: "ap-idle", SessionID: "s-1", Kind: protocol.ApprovalConfirm,
+			Title: "Allow file edit?", Message: "approval pending",
+		},
+	})
+	a.syncThreadByID("s-1")
+	tt.Frame()
+	if th.Info.Status != protocol.StatusNeedsYou {
+		t.Fatalf("pending approval status = %s", th.Info.Status)
+	}
+	if label, _ := a.runningStatusParts(); label == "Idle" {
+		t.Fatalf("pending approval mislabeled as Idle")
+	}
+	if textsHave(tt, "Startup restored: test · LSP ✗") {
+		t.Fatalf("pending approval still rendered idle progress strip: %q", tt.Texts())
+	}
+}
+
 // Async replay/SSE regression: startup progress on idle must not steer,
 // live progress must render while a text bubble streams, reconnect replays
 // completion events, and an error turn must end running with full detail.
@@ -406,21 +441,31 @@ func TestAsyncStartupProgressLiveCompletionErrorAndReplay(t *testing.T) {
 			textsHave(tt, "LSP ✗ · magpie worker") &&
 			textsHave(tt, "Streaming response") && textsHave(tt, "partial reply")
 	})
+	// A progress-only update while the text bubble is open must refresh
+	// the status strip without finalizing or closing the streaming row.
+	live1 <- protocol.Event{Seq: 5, SessionID: "s-1", Type: protocol.EventStatusChanged,
+		Detail: "LSP ✓ · index ready"}
+	waitUI(t, tt, func() bool {
+		th := a.threads["s-1"]
+		return th.LastSeq() >= 5 && th.Info.Status == protocol.StatusRunning &&
+			textsHave(tt, "LSP ✓ · index ready") &&
+			textsHave(tt, "Streaming response") && textsHave(tt, "partial reply")
+	})
 
 	// Disconnect, persist the final events server-side, and reconnect.
 	live2 := make(chan protocol.Event, 8)
 	m.mu.Lock()
 	m.events["s-1"] = append(m.events["s-1"],
-		protocol.Event{Seq: 5, SessionID: "s-1", Type: protocol.EventTextDone, Text: "final reply"},
-		protocol.Event{Seq: 6, SessionID: "s-1", Type: protocol.EventTurnDone},
-		protocol.Event{Seq: 7, SessionID: "s-1", Type: protocol.EventStatusChanged, Status: protocol.StatusDone},
+		protocol.Event{Seq: 6, SessionID: "s-1", Type: protocol.EventTextDone, Text: "final reply"},
+		protocol.Event{Seq: 7, SessionID: "s-1", Type: protocol.EventTurnDone},
+		protocol.Event{Seq: 8, SessionID: "s-1", Type: protocol.EventStatusChanged, Status: protocol.StatusDone},
 	)
 	m.streamLive["s-1"] = live2
 	m.mu.Unlock()
 	close(live1)
 	waitUI(t, tt, func() bool {
 		th := a.threads["s-1"]
-		return th.LastSeq() >= 7 && th.Info.Status == protocol.StatusDone &&
+		return th.LastSeq() >= 8 && th.Info.Status == protocol.StatusDone &&
 			textsHave(tt, "final reply") && !textsHave(tt, "partial reply") &&
 			!textsHave(tt, "Streaming response") && !textsHave(tt, "stream closed")
 	})
@@ -432,12 +477,12 @@ func TestAsyncStartupProgressLiveCompletionErrorAndReplay(t *testing.T) {
 	m.mu.Unlock()
 	replayed := false
 	for _, seq := range afters {
-		if seq >= 4 {
+		if seq >= 5 {
 			replayed = true
 		}
 	}
 	if !replayed || len(afters) < 2 {
-		t.Fatalf("reconnect after_seq values = %v, want replay after >=4", afters)
+		t.Fatalf("reconnect after_seq values = %v, want replay after >=5", afters)
 	}
 
 	// Second turn: full error must end running immediately.
@@ -454,14 +499,14 @@ func TestAsyncStartupProgressLiveCompletionErrorAndReplay(t *testing.T) {
 	if secondSteer {
 		t.Fatal("done session sent next message as steer")
 	}
-	live2 <- protocol.Event{Seq: 8, SessionID: "s-1", Type: protocol.EventStatusChanged, Status: protocol.StatusRunning}
-	live2 <- protocol.Event{Seq: 9, SessionID: "s-1", Type: protocol.EventStatusChanged, Detail: "LSP ✗ · retrying"}
-	live2 <- protocol.Event{Seq: 10, SessionID: "s-1", Type: protocol.EventTurnError, IsError: true,
+	live2 <- protocol.Event{Seq: 9, SessionID: "s-1", Type: protocol.EventStatusChanged, Status: protocol.StatusRunning}
+	live2 <- protocol.Event{Seq: 10, SessionID: "s-1", Type: protocol.EventStatusChanged, Detail: "LSP ✗ · retrying"}
+	live2 <- protocol.Event{Seq: 11, SessionID: "s-1", Type: protocol.EventTurnError, IsError: true,
 		Detail: "API rate limit exceeded: 429 too many requests"}
-	live2 <- protocol.Event{Seq: 11, SessionID: "s-1", Type: protocol.EventStatusChanged, Status: protocol.StatusError}
+	live2 <- protocol.Event{Seq: 12, SessionID: "s-1", Type: protocol.EventStatusChanged, Status: protocol.StatusError}
 	waitUI(t, tt, func() bool {
 		th := a.threads["s-1"]
-		return th.LastSeq() >= 11 && th.Info.Status == protocol.StatusError &&
+		return th.LastSeq() >= 12 && th.Info.Status == protocol.StatusError &&
 			th.Progress == "" &&
 			textsHave(tt, "API rate limit exceeded: 429 too many requests") &&
 			!textsHave(tt, "Running…") && !textsHave(tt, "Waiting for the first token") &&

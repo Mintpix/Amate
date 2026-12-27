@@ -386,7 +386,7 @@ cwd。会话 PTY 端点对非 PTY 代理返回 `ErrUnsupported`（400）。
 
 | 守护进程侧 | Pi 侧 |
 | --- | --- |
-| `SendPrompt(msg, steer)` | `{"type":"prompt"\|"steer","message":...}` |
+| `SendPrompt(msg, steer)` | `{"type":"prompt","message":...,"streamingBehavior"?:"steer"}` |
 | `Abort` | `{"type":"abort"}` |
 | `agent_start` | `status.changed` → `running`，并重新发布当前进度 |
 | `message_update.assistantMessageEvent` | `assistantMessageEvent` 映射（见下） |
@@ -440,23 +440,30 @@ assistant 消息（早先回合的回复已经通过流事件交付，绝不重�
 `needs_you` 会话的最后一个待审批清除时管理器自己恢复，适配器
 绝不自行发出 `running`。
 
-RPC 模式没有会话头部记录；会话 id / 文件来自 `get_state`。运行中
-再次 `SendPrompt` 必须使用 `steer`（或显式 `follow_up`）——普通
-`prompt` 在流式进行中会被 pi 拒绝。适配器跟踪运行/启动中状态：
-空闲时收到 `steer` 会退化为 `prompt`（pi 在空闲时会把 `steer` 永久
-排队而不启动运行），真正运行或启动中的并发输入仍用 `steer`。
+RPC 模式没有会话头部记录；会话 id / 文件来自 `get_state`。适配器
+始终发送 `prompt`，需要 steer 时携带 `streamingBehavior:"steer"`
+（pi 1.9+/1.12 均支持）：空闲时它正常启动运行，流式进行中则入队
+steer，因此不再存在“界面以为是 running 但实际空闲”或反向的
+空闲/活跃竞态；真正运行或启动中的并发输入仍保持 steer 语义，
+`prompt`/`steer` 命令被拒绝时不清写当前活跃运行状态。
+`prompt` 的成功响应、`user.message` 发射和 disposition 处理在
+stdout 读取器的关联响应处同步完成（在唤醒命令等待者及读取下一条
+记录之前），所以即使 pi 把响应和整个回合一次性刷出，
+`user.message` 仍严格先于首个 assistant 事件和 `turn.done`/
+状态落定；被拒绝或 `handled` 的响应会清理未启动的 pending 状态。
 新回合的 `turnSettled`/`turnFailed`/内容索引状态由 `agent_start`
 重置，不在 `SendPrompt` 发出命令前提前清除：上一回合迟到的
 `agent_settled` 不能落定下一回合，快速 `agent_end` 也不会留下过期的
-`runActive`；普通 `prompt`/`steer` 命令被拒绝时不改写当前活跃状态。
-`agent_start` 还会重新发布当前进度，避免启动阶段的 `notify`/
-`setStatus` 文本丢失。`Abort` 发送 `abort` 并等待会话回到空闲（以
-`agent_settled` 为准，而非仅 `agent_end`）；但正常回合完成由
-`agent_end` 立即落定，避免只依赖 `agent_settled` 而卡在 `running`。
+`runActive`。`agent_start` 还会重新发布当前进度，避免启动阶段的
+`notify`/`setStatus` 文本丢失。`Abort` 发送 `abort` 并等待会话
+回到空闲（以 `agent_settled` 为准，而非仅 `agent_end`）；但正常回合
+完成由 `agent_end` 立即落定，避免只依赖 `agent_settled` 而卡在
+`running`。
 
 `prompt` 响应 `data.disposition == "handled"` 表示没有启动运行——
 适配器发出 `turn.done`（"prompt handled, no run started"），因此
-调用者绝不会等待不会到来的 `agent_settled`。
+调用者绝不会等待不会到来的 `agent_settled`；`queued` 表示已入队到
+活跃运行，不落定本回合。
 
 ### `agy`——PTY + hook + transcript
 

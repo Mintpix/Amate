@@ -196,8 +196,9 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   （等待首 token、流式回复、思考中、工具执行），并实时展示 pi
   `setStatus`/`notify` 进度（剥离 ANSI，按 `statusKey` 清除；空
   `status` 的 `status.changed` 只更新 `Progress`，绝不改变生命周期
-  状态或让空闲会话误发 `steer`；空闲会话的启动进度以 `Idle`
-  状态条展示，不显示 `Running…`/`waiting for the first token`）。
+  状态或让空闲会话误发 `steer`；仅真实的 `StatusIdle` 会话可用
+  `Idle` 状态条展示启动进度（待审批等非 idle 状态绝不误标为
+  `Idle`，也不显示 `Running…`/`waiting for the first token`）。
   pi 的 `message_end` 错误
   （`stopReason=error`/`errorMessage`）立即结束 `StatusRunning` 并
   展示完整错误卡片，`agent_end` 也立即落定并展示完整回复，绝不
@@ -227,11 +228,12 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   携带 `ToolName` 与 `ToolArgs` 并支持 allow/deny/cancel。
 - **回归测试与截图**：`chat_qa_test.go`、`chat_more_test.go` 以
   真实 `ui.NewTester` 覆盖上述点击提交、自定义回答、取消留痕、
-  工具权限、运行状态与实时进度、异步 SSE 重连/replay、复制、多行
-  发送与回到底部；适配器测试覆盖 pi 启动通知不置 running/空闲 steer
-  退化、`message_end`/`agent_end`/仅错误/迟到 settled 与活跃 steer、
-  多 assistant 内容与空 `text_end`、stderr/秒退诊断、Windows `.cmd`
-  shim RPC 与 agy 人工审批参数；
+  工具权限、运行状态与实时进度、异步 SSE 重连/replay、流式气泡
+  打开期间的纯进度更新、复制、多行发送与回到底部；适配器测试覆盖
+  pi `prompt`+`streamingBehavior` 空闲/活跃语义、`user.message` 与
+  响应同批到达时的顺序、`message_end`/`agent_end`/仅错误/迟到
+  settled、多 assistant 内容与空 `text_end`、stderr/秒退诊断、
+  Windows `.cmd` shim RPC 与 agy 人工审批参数；
   `TestRenderChatShotsV027` 与 `TestRenderFullShots`
   （`AMATE_SCREENSHOT_DIR` 驱动）渲染桌面、平板与手机关键状态。
 

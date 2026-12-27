@@ -157,10 +157,11 @@ func fakePiRPCMain() {
 	sc.Buffer(make([]byte, 0, 1<<20), 64<<20)
 	for sc.Scan() {
 		var cmd struct {
-			ID      string          `json:"id"`
-			Type    string          `json:"type"`
-			Message string          `json:"message"`
-			Raw     json.RawMessage `json:"-"`
+			ID                string          `json:"id"`
+			Type              string          `json:"type"`
+			Message           string          `json:"message"`
+			StreamingBehavior string          `json:"streamingBehavior"`
+			Raw               json.RawMessage `json:"-"`
 		}
 		if err := json.Unmarshal(sc.Bytes(), &cmd); err != nil {
 			emit(map[string]any{"type": "response", "command": "parse",
@@ -212,10 +213,10 @@ func fakePiRPCMain() {
 				resp(cmd.ID, cmd.Type, map[string]any{"disposition": "queued"})
 				emitEvent(map[string]any{"t": "message_start", "message": map[string]any{"role": "assistant"}})
 				emitEvent(map[string]any{"t": "message_update", "assistantMessageEvent": map[string]any{
-					"type": "text_end", "contentIndex": 0, "content": "steer via " + cmd.Type}})
+					"type": "text_end", "contentIndex": 0, "content": "steer via " + cmd.StreamingBehavior}})
 				emitEvent(map[string]any{"t": "message_end", "message": map[string]any{
 					"role": "assistant", "stopReason": "stop",
-					"content": []any{map[string]any{"type": "text", "text": "steer via " + cmd.Type}}}})
+					"content": []any{map[string]any{"type": "text", "text": "steer via " + cmd.StreamingBehavior}}}})
 				emitEvent(map[string]any{"t": "agent_end", "messages": []any{}, "willRetry": false})
 				emitEvent(map[string]any{"t": "agent_settled", "aborted": false})
 				continue
@@ -981,6 +982,72 @@ func TestPiMessageEndAgentEndAndErrorLifecycle(t *testing.T) {
 	cs.waitFor(t, func(e protocol.Event) bool {
 		return countStatus(protocol.StatusDone) == statusDoneBefore+1
 	}, "agent_end-only done status", 5*time.Second)
+}
+
+// The fake emits the prompt response and the whole turn in one immediate
+// burst. user.message must still precede the first assistant event and
+// the terminal outcome because prompt bookkeeping runs on the response.
+func TestPiUserMessagePrecedesAssistantAndTerminalEvents(t *testing.T) {
+	cs := &collectSink{}
+	a := NewPiAdapter("sess-order", fakePiConfig(t), cs.sink)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := a.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close(ctx)
+
+	if err := a.SendPrompt(ctx, "simple", false); err != nil {
+		t.Fatal(err)
+	}
+	cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventStatusChanged && e.Status == protocol.StatusDone
+	}, "done status", 5*time.Second)
+	if _, err := a.(*piAdapter).command(ctx, map[string]any{"type": "get_state"}); err != nil {
+		t.Fatal(err)
+	}
+	cs.mu.Lock()
+	events := append([]protocol.Event(nil), cs.evs...)
+	cs.mu.Unlock()
+	userIdx := -1
+	firstAssistant := -1
+	firstTerminal := -1
+	for i, e := range events {
+		switch e.Type {
+		case protocol.EventUserMessage:
+			if userIdx < 0 {
+				userIdx = i
+			}
+		case protocol.EventTextDelta, protocol.EventTextDone,
+			protocol.EventThinkingDelta, protocol.EventThinkingDone,
+			protocol.EventToolStart, protocol.EventToolEnd:
+			if firstAssistant < 0 {
+				firstAssistant = i
+			}
+		case protocol.EventTurnDone, protocol.EventTurnError:
+			if firstTerminal < 0 {
+				firstTerminal = i
+			}
+		case protocol.EventStatusChanged:
+			if e.Status == protocol.StatusDone || e.Status == protocol.StatusError {
+				if firstTerminal < 0 {
+					firstTerminal = i
+				}
+			}
+		}
+	}
+	if userIdx < 0 || firstAssistant < 0 || firstTerminal < 0 {
+		t.Fatalf("missing ordered events: user=%d assistant=%d terminal=%d all=%v",
+			userIdx, firstAssistant, firstTerminal, cs.types())
+	}
+	if userIdx > firstAssistant {
+		t.Fatalf("user.message index %d after first assistant event %d: %v",
+			userIdx, firstAssistant, cs.types())
+	}
+	if userIdx > firstTerminal {
+		t.Fatalf("user.message index %d after terminal outcome %d: %v",
+			userIdx, firstTerminal, cs.types())
+	}
 }
 
 // A trailing agent_settled from the previous turn must not settle the

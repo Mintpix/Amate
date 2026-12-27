@@ -43,7 +43,7 @@ type piAdapter struct {
 
 	mu      sync.Mutex
 	stdin   io.WriteCloser
-	pending map[string]chan rpcResponse
+	pending map[string]*pendingRPC
 	uiPend  map[string]*pendingUI
 	closed  bool
 	exited  bool
@@ -79,6 +79,18 @@ type rpcResponse struct {
 	Data    json.RawMessage
 }
 
+type pendingRPC struct {
+	ch        chan rpcResponse
+	delivered bool
+	prompt    *pendingPrompt
+}
+
+type pendingPrompt struct {
+	message  string
+	steer    bool
+	starting bool
+}
+
 type pendingUI struct {
 	method string
 }
@@ -90,7 +102,7 @@ func NewPiAdapter(sessionID string, cfg PiConfig, sink EventSink) SessionRuntime
 		cfg:      cfg,
 		sink:     sink,
 		sid:      sessionID,
-		pending:  map[string]chan rpcResponse{},
+		pending:  map[string]*pendingRPC{},
 		uiPend:   map[string]*pendingUI{},
 		done:     make(chan struct{}),
 		diagDone: make(chan struct{}),
@@ -264,6 +276,10 @@ func (a *piAdapter) writeLine(v any) error {
 
 // command sends a command and waits for its correlated response.
 func (a *piAdapter) command(ctx context.Context, rec map[string]any) (rpcResponse, error) {
+	return a.commandWith(ctx, rec, nil)
+}
+
+func (a *piAdapter) commandWith(ctx context.Context, rec map[string]any, pp *pendingPrompt) (rpcResponse, error) {
 	id, _ := rec["id"].(string)
 	if id == "" {
 		id = a.nextID("req")
@@ -271,7 +287,7 @@ func (a *piAdapter) command(ctx context.Context, rec map[string]any) (rpcRespons
 	}
 	ch := make(chan rpcResponse, 1)
 	a.mu.Lock()
-	a.pending[id] = ch
+	a.pending[id] = &pendingRPC{ch: ch, prompt: pp}
 	a.mu.Unlock()
 	defer func() {
 		a.mu.Lock()
@@ -388,9 +404,9 @@ func (a *piAdapter) allPending() []chan rpcResponse {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	out := make([]chan rpcResponse, 0, len(a.pending))
-	for id, ch := range a.pending {
+	for id, pend := range a.pending {
 		delete(a.pending, id)
-		out = append(out, ch)
+		out = append(out, pend.ch)
 	}
 	return out
 }
@@ -414,10 +430,24 @@ func (a *piAdapter) handleRecord(line []byte) {
 	switch rec.Type {
 	case "response":
 		a.mu.Lock()
-		ch, ok := a.pending[rec.ID]
+		pend, ok := a.pending[rec.ID]
+		if ok && pend.delivered {
+			ok = false
+		}
+		if ok {
+			pend.delivered = true
+		}
 		a.mu.Unlock()
 		if ok {
-			ch <- rpcResponse{Success: rec.Success, Error: rec.Err, Data: rec.Data}
+			resp := rpcResponse{Success: rec.Success, Error: rec.Err, Data: rec.Data}
+			if pend.prompt != nil {
+				// Run prompt bookkeeping synchronously before waking
+				// the waiter or reading the next record so user.message
+				// always precedes assistant/terminal events from a
+				// burst of immediately emitted records.
+				a.handlePromptResponse(pend.prompt, resp)
+			}
+			pend.ch <- resp
 		}
 	case "agent_start":
 		a.handleAgentStart()
@@ -1129,79 +1159,117 @@ func firstOf(v ...string) string {
 	return ""
 }
 
-// SendPrompt maps to the `prompt` (or `steer`) RPC command. When pi
-// answers disposition="handled" the input was consumed without
-// starting a run — emit turn.done so callers don't wait on
-// agent_settled that will never come.
-func (a *piAdapter) SendPrompt(ctx context.Context, message string, steer bool) error {
-	a.mu.Lock()
-	// pi queues `steer` on an idle session forever (it waits for a run
-	// to steer), so a stale running hint must never turn the first
-	// message into a steer. Genuine steers while a prompt starts or a
-	// run is active keep their steer semantics.
-	idle := !a.runActive && !a.promptStarting
-	if steer && idle {
-		steer = false
+func (a *piAdapter) clearPromptStarting(pp *pendingPrompt) {
+	if pp == nil || !pp.starting {
+		return
 	}
-	newPrompt := !steer && idle
+	a.mu.Lock()
+	if a.promptStarting && !a.runActive {
+		a.promptStarting = false
+	}
+	a.mu.Unlock()
+}
+
+// handlePromptResponse runs inside the stdout reader on the correlated
+// prompt response, before waking command waiters or reading the next
+// record. pi can flush a whole turn immediately after the response, so
+// user.message and disposition bookkeeping must be emitted here.
+func (a *piAdapter) handlePromptResponse(pp *pendingPrompt, resp rpcResponse) {
+	if pp == nil {
+		return
+	}
+	if !resp.Success {
+		a.clearPromptStarting(pp)
+		return
+	}
+	a.emit(protocol.Event{Type: protocol.EventUserMessage, Text: pp.message})
 	var detail string
 	var emitProgress bool
-	if newPrompt {
-		// Do NOT clear turnSettled/turnFailed here: a trailing
-		// agent_settled from the previous run may still arrive before
-		// the new agent_start. agent_start owns the new run reset.
+	a.mu.Lock()
+	if pp.starting || !pp.steer {
 		a.lastNotify = ""
-		a.promptStarting = true
-		a.resetAssistantStateLocked()
 		detail, emitProgress = a.takeProgressEmitLocked(false)
 	}
 	a.mu.Unlock()
 	if emitProgress {
 		a.publishProgress(detail)
 	}
-	cmd := "prompt"
-	if steer {
-		cmd = "steer"
-	}
-	resp, err := a.command(ctx, map[string]any{"type": cmd, "message": message})
-	if err != nil {
-		if newPrompt {
-			a.mu.Lock()
-			if a.promptStarting {
-				a.promptStarting = false
-			}
-			a.mu.Unlock()
-		}
-		return err
-	}
-	a.emit(protocol.Event{Type: protocol.EventUserMessage, Text: message})
 	if len(resp.Data) == 0 {
-		return nil
+		a.clearPromptStarting(pp)
+		return
 	}
 	var data struct {
 		Disposition string `json:"disposition"`
 	}
-	// Only a fully parsed response drives the "handled" shortcut;
+	// Only a fully parsed response drives the disposition shortcut;
 	// a malformed body must not consume a partially parsed field.
 	if err := json.Unmarshal(resp.Data, &data); err != nil {
 		a.note(fmt.Sprintf("prompt response parse: %v", err))
-		return nil
+		a.clearPromptStarting(pp)
+		return
 	}
-	if data.Disposition != "handled" {
-		return nil
-	}
-	a.mu.Lock()
-	active := a.runActive
-	if newPrompt && !active {
-		a.turnSettled = true
+	switch data.Disposition {
+	case "handled":
+		a.mu.Lock()
+		active := a.runActive
+		if active {
+			if pp.starting {
+				a.promptStarting = false
+			}
+			a.mu.Unlock()
+			return
+		}
 		a.promptStarting = false
+		a.runActive = false
+		a.turnSettled = true
+		a.turnFailed = false
+		a.mu.Unlock()
+		a.emit(protocol.Event{Type: protocol.EventTurnDone,
+			Detail: "prompt handled, no run started"})
+	case "started":
+		// agent_start owns the new-run reset; keep promptStarting
+		// until it arrives (or until agent_start already cleared it).
+	case "queued":
+		a.mu.Lock()
+		if pp.starting {
+			a.promptStarting = false
+			a.runActive = true
+			a.turnSettled = false
+			a.turnFailed = false
+		}
+		a.mu.Unlock()
+	default:
+		a.clearPromptStarting(pp)
+	}
+}
+
+// SendPrompt maps to pi's `prompt` RPC command. Steering uses
+// streamingBehavior="steer", which pi queues while a run streams and
+// starts normally when idle, removing the idle-versus-active race.
+// When pi answers disposition="handled" the input was consumed without
+// starting a run — emit turn.done so callers don't wait on
+// agent_settled that will never come.
+func (a *piAdapter) SendPrompt(ctx context.Context, message string, steer bool) error {
+	a.mu.Lock()
+	starting := !a.runActive && !a.promptStarting
+	if starting {
+		// Do NOT clear turnSettled/turnFailed here: a trailing
+		// agent_settled from the previous run may still arrive before
+		// the new agent_start. agent_start owns the new run reset.
+		a.promptStarting = true
 	}
 	a.mu.Unlock()
-	if active {
-		return nil
+	rec := map[string]any{
+		"type": "prompt", "message": message, "id": a.nextID("req"),
 	}
-	a.emit(protocol.Event{Type: protocol.EventTurnDone,
-		Detail: "prompt handled, no run started"})
+	if steer {
+		rec["streamingBehavior"] = "steer"
+	}
+	pp := &pendingPrompt{message: message, steer: steer, starting: starting}
+	if _, err := a.commandWith(ctx, rec, pp); err != nil {
+		a.clearPromptStarting(pp)
+		return err
+	}
 	return nil
 }
 

@@ -122,3 +122,8 @@ jobs:
           go test -count=1 -v
           -run "TestHostPath|TestWorkspacePathIdentityDedupe"
           ./internal/ui ./internal/config
+      - name: Test async stream progress UI regressions
+        run: >-
+          go test -count=1 -v
+          -run "TestAsyncStartupProgress|TestIdleStripHidden"
+          ./internal/ui

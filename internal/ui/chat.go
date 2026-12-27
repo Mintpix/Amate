@@ -476,7 +476,8 @@ func (a *App) runningStatusStrip() {
 			return false
 		}
 		th := a.threads[id]
-		return th != nil && (th.Info.Status == protocol.StatusRunning || th.Progress != "")
+		return th != nil && (th.Info.Status == protocol.StatusRunning ||
+			(th.Info.Status == protocol.StatusIdle && th.Progress != ""))
 	}, func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center),
 			s.Padding(6, 10), s.Radius(8), s.Background(raisedColor),
@@ -504,7 +505,12 @@ func (a *App) runningStatusParts() (label, detail string) {
 	if th.Info.Status != protocol.StatusRunning {
 		// Startup setStatus/notify progress may exist before the first
 		// message; show it honestly without claiming the agent runs.
-		return "Idle", th.Progress
+		// Only authentic idle sessions use the Idle strip so a pending
+		// approval is never mislabeled as idle progress.
+		if th.Info.Status == protocol.StatusIdle {
+			return "Idle", th.Progress
+		}
+		return "Running…", ""
 	}
 	label, detail = a.activityStatusParts(th)
 	if th.Progress != "" {
