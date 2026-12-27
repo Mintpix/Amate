@@ -693,7 +693,7 @@ func TestPhoneNeedsYouToggleHidesTopBarAlertAndSidebarSection(t *testing.T) {
 		t.Fatal("phone top bar still shows Needs you after disabling")
 	}
 	openPhoneDrawer(t, tt)
-	if _, ok := tt.Find("Needs you ("); ok {
+	if textsHave(tt, "Needs you (") {
 		t.Fatal("phone drawer still shows Needs you section after disabling")
 	}
 	click(t, tt, "Settings")
@@ -716,6 +716,8 @@ func TestPhoneNeedsYouToggleHidesTopBarAlertAndSidebarSection(t *testing.T) {
 		_, ok := tt.Find("Needs you")
 		return !a.settingsOpen.Peek() && ok
 	})
+	openPhoneDrawer(t, tt)
+	waitUI(t, tt, func() bool { return textsHave(tt, "Needs you (") })
 }
 
 func TestPhoneSettingsNavTouchTargetsAtFont18Spacious(t *testing.T) {
