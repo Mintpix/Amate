@@ -14,6 +14,12 @@ import (
 // openNewSessionDialog shows the New session modal over the workspace;
 // on phones it first dismisses the Drawer/Sheet so they cannot cover it.
 func (a *App) openNewSessionDialog() {
+	a.openNewSessionDialogAt(a.newSessionCwd())
+}
+
+// openNewSessionDialogAt opens the New session modal with an explicit
+// working directory (workspace shortcut or the configured default).
+func (a *App) openNewSessionDialogAt(path string) {
 	a.drawerOpen.Set(false)
 	a.sheetOpen.Set(false)
 	a.cancelNewSessionRequest()
@@ -21,6 +27,7 @@ func (a *App) openNewSessionDialog() {
 	// sharing the Settings signals: temporary changes in New session
 	// must never rewrite defaults (and Cancel leaves them untouched).
 	a.newSessErr.Set("")
+	a.cwdIn.Set(path)
 	a.newAgentSel.Set(a.agentSel.Peek())
 	a.newManualAppr.Set(a.manualAppr.Peek())
 	a.newSessDlg.Set(true)

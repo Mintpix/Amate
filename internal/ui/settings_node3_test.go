@@ -1,11 +1,14 @@
 package ui
 
 import (
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"amate/internal/config"
 	"amate/internal/protocol"
@@ -32,6 +35,7 @@ func seedSettingsApp(t *testing.T, setup func(*config.Store, *mockBackend)) (*Ap
 	}
 	a := NewApp()
 	a.SetConfigStore(store)
+	a.SetLocalEndpoint("http://127.0.0.1:51234", "loctok")
 	a.SetEndpoint("http://127.0.0.1:7777", "tok")
 	a.SetBackend(m)
 	a.newWorkCtx()
@@ -42,7 +46,7 @@ func seedSettingsApp(t *testing.T, setup func(*config.Store, *mockBackend)) (*Ap
 	return a, m, store, path, tt
 }
 
-// Settings has five left-nav sections; Appearance switches all five
+// Settings has seven left-nav sections; Appearance switches all five
 // persisted schemes live, density and 12–18 font size.
 func TestSettingsFiveSectionsAndAppearancePersistence(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
@@ -173,7 +177,10 @@ func TestSettingsAboutAndSavedHostTest(t *testing.T) {
 	click(t, tt, "Connections")
 	waitUI(t, tt, func() bool { return textsHave(tt, "Test box") })
 	click(t, tt, "Test box")
-	waitUI(t, tt, func() bool { return textsHave(tt, "box: healthy") })
+	waitUI(t, tt, func() bool { return textsHave(tt, "box: Connected") })
+	if got := a.hostTest.Peek(); !strings.Contains(got, "ms") {
+		t.Fatalf("saved-host test result missing latency: %q", got)
+	}
 }
 
 // New-session Agent/approval choices are dialog-local drafts: temporary
@@ -243,6 +250,7 @@ func TestAgentPathSaveFailureDoesNotRestartRuntime(t *testing.T) {
 	m.hostInfo = protocol.HostInfo{OS: "linux", Arch: "amd64", PiPath: "/usr/bin/pi", PiFound: true}
 	a := NewApp()
 	a.SetConfigStore(store)
+	a.SetLocalEndpoint("http://127.0.0.1:51234", "loctok")
 	a.SetEndpoint("http://127.0.0.1:7777", "tok")
 	a.SetBackend(m)
 	a.newWorkCtx()
@@ -334,5 +342,398 @@ func TestSettingsDensityAndSidebarControls(t *testing.T) {
 	waitUI(t, tt, func() bool {
 		x := findRect(t, tt, "Sidebar width").X
 		return x >= 243 && x <= 253
+	})
+}
+
+// Appearance and Chat preferences persist and take real effect: code
+// font drives Markdown/editor sizing, spacious density changes metrics,
+// Reduce Motion drives MyGo's motion preference, and the composer cards
+// and progress strip follow persisted defaults.
+func TestSettingsAppearanceChatPrefsPersistAndDriveBehavior(t *testing.T) {
+	a, _, store, path, tt := seedSettingsApp(t, func(st *config.Store, mb *mockBackend) {
+		mb.sessions[0].Status = protocol.StatusRunning
+		mb.sessions[0].Branch = "feat/x"
+	})
+	click(t, tt, "Settings")
+	click(t, tt, "Appearance")
+	waitUI(t, tt, func() bool { return textsHave(tt, "Increase code font") })
+	click(t, tt, "Increase code font")
+	click(t, tt, "Increase code font")
+	waitUI(t, tt, func() bool {
+		return a.codeFontSel.Peek() == 15 && store.CodeFontSize() == 15
+	})
+	if got := a.md.Theme.CodeSize; got != 15.0/14.0 {
+		t.Fatalf("Markdown code size = %v, want 15/14", got)
+	}
+	st := a.fileEditorState(&protocol.FileReadResponse{Path: "main.go", Content: "package main"})
+	if st.Font.Size != 15 {
+		t.Fatalf("editor font size = %v, want 15", st.Font.Size)
+	}
+	// UI and code font sizes are independent: zooming the UI to 17 keeps
+	// the displayed code size at the configured 15.
+	click(t, tt, "17")
+	waitUI(t, tt, func() bool { return a.fontSizeSel.Peek() == 17 && store.FontSize() == 17 })
+	if want := float32(15.0 / 17.0); math.Abs(float64(a.md.Theme.CodeSize-want)) > 1e-4 {
+		t.Fatalf("Markdown code size at UI17 = %v, want %v", a.md.Theme.CodeSize, want)
+	}
+	wantEditor := float32(15) * config.DefaultFontSize / 17
+	if got := a.fileEditorState(&protocol.FileReadResponse{Path: "main.go", Content: "package main"}).Font.Size; math.Abs(float64(got-wantEditor)) > 1e-3 {
+		t.Fatalf("editor font size at UI17 = %v, want %v", got, wantEditor)
+	}
+	if got := a.codeFontDIP(); math.Abs(float64(got-wantEditor)) > 1e-3 {
+		t.Fatalf("terminal code DIP at UI17 = %v, want %v", got, wantEditor)
+	}
+	click(t, tt, "14")
+	waitUI(t, tt, func() bool { return a.fontSizeSel.Peek() == 14 && store.FontSize() == 14 })
+	click(t, tt, "Spacious")
+	waitUI(t, tt, func() bool { return a.density == "spacious" && store.Density() == "spacious" })
+	if a.densitySize(40, 34) <= 40 {
+		t.Fatalf("spacious density did not grow metrics: %v", a.densitySize(40, 34))
+	}
+	click(t, tt, "Reduce motion")
+	waitUI(t, tt, func() bool { return a.reduceMotion.Peek() && store.ReduceMotion() })
+	if !a.ctx.Preferences().ReduceMotion {
+		t.Fatal("Reduce Motion did not reach MyGo Context preferences")
+	}
+	click(t, tt, "Chat & Composer")
+	waitUI(t, tt, func() bool { return textsHave(tt, "Send with Ctrl+Enter") })
+	click(t, tt, "Send with Ctrl+Enter")
+	waitUI(t, tt, func() bool { return a.sendShortcutSel.Peek() == 1 && store.SendShortcut() == "ctrl-enter" })
+	click(t, tt, "Auto-scroll to newest message")
+	click(t, tt, "Expand thinking cards by default")
+	click(t, tt, "Expand tool cards by default")
+	click(t, tt, "Show live progress strip while running")
+	waitUI(t, tt, func() bool {
+		return !a.autoScroll.Peek() && a.expandThinking.Peek() && a.expandTools.Peek() &&
+			!a.showProgress.Peek() && !store.AutoScroll() && store.ExpandThinking() &&
+			store.ExpandTools() && !store.ShowProgress()
+	})
+	s2 := config.OpenPath(path)
+	a2 := NewApp()
+	a2.SetConfigStore(s2)
+	if a2.codeFontSel.Peek() != 15 || a2.density != "spacious" || !a2.reduceMotion.Peek() ||
+		a2.sendShortcutSel.Peek() != 1 || a2.autoScroll.Peek() || !a2.expandThinking.Peek() ||
+		!a2.expandTools.Peek() || a2.showProgress.Peek() {
+		t.Fatalf("restarted preferences = code=%v density=%s motion=%v shortcut=%d auto=%v think=%v tool=%v progress=%v",
+			a2.codeFontSel.Peek(), a2.density, a2.reduceMotion.Peek(), a2.sendShortcutSel.Peek(),
+			a2.autoScroll.Peek(), a2.expandThinking.Peek(), a2.expandTools.Peek(), a2.showProgress.Peek())
+	}
+}
+
+func TestChatPreferencesTakeEffectInComposerThreadProgressAndSidebar(t *testing.T) {
+	a, m, store, _, tt := seedSettingsApp(t, func(st *config.Store, mb *mockBackend) {
+		mb.sessions[0].Status = protocol.StatusRunning
+		mb.sessions[0].Branch = "feat/x"
+		_ = st.SetSendShortcut("ctrl-enter")
+		_ = st.SetExpandThinking(true)
+		_ = st.SetExpandTools(true)
+		_ = st.SetShowProgress(false)
+	})
+	click(t, tt, "Session: Repo one")
+	waitUI(t, tt, func() bool { return a.activeID.Peek() == "s-1" })
+	if textsHave(tt, "Waiting for the first token") {
+		t.Fatal("progress strip rendered while Show progress was off")
+	}
+	click(t, tt, "Settings")
+	click(t, tt, "Chat & Composer")
+	waitUI(t, tt, func() bool { return textsHave(tt, "Show live progress strip while running") })
+	click(t, tt, "Show live progress strip while running")
+	click(t, tt, "Close settings")
+	waitUI(t, tt, func() bool {
+		return a.showProgress.Peek() && store.ShowProgress() && textsHave(tt, "Waiting for the first token")
+	})
+	focus(t, tt, "Message")
+	typeInto(t, tt, "Message", "hello")
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if len(m.prompts) != 0 {
+		t.Fatalf("plain Enter sent while Ctrl+Enter mode was active: %v", m.prompts)
+	}
+	if a.composer.Peek() != "hello\n" {
+		t.Fatalf("Enter in Ctrl+Enter mode = %q, want newline preserved", a.composer.Peek())
+	}
+	tt.Key(ui.Ctrl, ui.KeyEnter)
+	waitUI(t, tt, func() bool { return len(m.prompts) == 1 })
+	if a.composer.Peek() != "" {
+		t.Fatalf("composer not cleared after Ctrl+Enter send: %q", a.composer.Peek())
+	}
+	th := a.threads["s-1"]
+	th.ApplyEvent(protocol.Event{Seq: 1, SessionID: "s-1", Type: protocol.EventThinkingDone, Thinking: "deep"})
+	th.ApplyEvent(protocol.Event{Seq: 2, SessionID: "s-1", Type: protocol.EventToolStart,
+		ToolCallID: "c1", ToolName: "read", ToolArgs: []byte(`{"path":"/x"}`)})
+	a.syncThreadByID("s-1")
+	tt.Frame()
+	tv := a.threadView("s-1")
+	seenThinking, seenTool := false, false
+	for _, row := range tv.Rows.Peek() {
+		switch row.Kind {
+		case KindThinking:
+			seenThinking = true
+		case KindTool:
+			seenTool = true
+		default:
+			continue
+		}
+		if !row.Expanded.Peek() {
+			t.Fatalf("new %s row was not expanded by default", row.Kind)
+		}
+	}
+	if !seenThinking || !seenTool {
+		t.Fatalf("expected both thinking and tool rows, got thinking=%v tool=%v", seenThinking, seenTool)
+	}
+	click(t, tt, "Settings")
+	click(t, tt, "Sidebar")
+	waitUI(t, tt, func() bool { return textsHave(tt, "Show branch and status badges") })
+	click(t, tt, "Show branch and status badges")
+	waitUI(t, tt, func() bool { return !a.showBranchStatus.Peek() && !store.ShowBranchStatus() })
+	waitUI(t, tt, func() bool { return !textsHave(tt, "feat/x · running") })
+	click(t, tt, "Show branch and status badges")
+	waitUI(t, tt, func() bool {
+		return a.showBranchStatus.Peek() && store.ShowBranchStatus() && textsHave(tt, "feat/x · running")
+	})
+}
+
+func TestCwdPolicyPathResetAboutRestoreAndShortcuts(t *testing.T) {
+	const hostKey = "endpoint:http://127.0.0.1:7777"
+	a, _, store, path, tt := seedSettingsApp(t, func(st *config.Store, mb *mockBackend) {
+		_ = st.SetAgentPaths("/custom/pi", "/custom/agy")
+		_ = st.SetCwdStrategy("last")
+		_ = st.SetLastCwd(hostKey, "/last/proj")
+		_ = st.SetTheme("light")
+		_ = st.SetDensity("spacious")
+		_ = st.SetCodeFontSize(16)
+		_ = st.SetSendShortcut("ctrl-enter")
+		_ = st.SetReduceMotion(true)
+		mb.dirs[""] = protocol.FSDirsResponse{Path: "/home", Roots: []protocol.DirRoot{{Name: "Home", Path: "/home"}}}
+	})
+	var gotPi, gotAgy string
+	a.SetOnAgentPathsChange(func(pi, agy string) { gotPi, gotAgy = pi, agy })
+	click(t, tt, "Settings")
+	click(t, tt, "Agents")
+	waitUI(t, tt, func() bool { return textsHave(tt, "Reset pi to default") })
+	click(t, tt, "Reset pi to default")
+	waitUI(t, tt, func() bool {
+		pi, agy := store.AgentPaths()
+		return pi == "" && agy == "/custom/agy" && gotPi == "" && gotAgy == "/custom/agy"
+	})
+	click(t, tt, "Custom")
+	waitUI(t, tt, func() bool {
+		strategy, _ := store.CwdStrategy()
+		return a.cwdStrategySel.Peek() == 2 && strategy == "custom"
+	})
+	typeInto(t, tt, "Custom working directory", "/typed/proj")
+	waitUI(t, tt, func() bool {
+		_, custom := store.CwdStrategy()
+		return custom == "/typed/proj"
+	})
+	click(t, tt, "Close settings")
+	click(t, tt, "New session")
+	waitUI(t, tt, func() bool { return a.newSessDlg.Peek() && a.cwdIn.Peek() == "/typed/proj" })
+	click(t, tt, "Create session")
+	waitUI(t, tt, func() bool { return !a.newSessDlg.Peek() && a.activeID.Peek() == "s-2" })
+	if got := store.LastCwd(hostKey); got != "/typed/proj" {
+		t.Fatalf("successful create did not record last cwd: %q", got)
+	}
+	click(t, tt, "Settings")
+	click(t, tt, "Agents")
+	click(t, tt, "Last directory")
+	waitUI(t, tt, func() bool {
+		strategy, _ := store.CwdStrategy()
+		return a.cwdStrategySel.Peek() == 1 && strategy == "last"
+	})
+	click(t, tt, "Close settings")
+	click(t, tt, "New session")
+	waitUI(t, tt, func() bool { return a.newSessDlg.Peek() && a.cwdIn.Peek() == "/typed/proj" })
+	click(t, tt, "Cancel")
+	waitUI(t, tt, func() bool { return !a.newSessDlg.Peek() })
+	click(t, tt, "Settings")
+	click(t, tt, "About")
+	click(t, tt, "Restore defaults")
+	waitUI(t, tt, func() bool { return a.resetArmed.Peek() })
+	if store.Density() != "spacious" {
+		t.Fatal("first Restore defaults click changed settings before confirmation")
+	}
+	click(t, tt, "Cancel")
+	waitUI(t, tt, func() bool { return !a.resetArmed.Peek() })
+	click(t, tt, "Restore defaults")
+	click(t, tt, "Confirm reset")
+	waitUI(t, tt, func() bool {
+		return a.settingsNotice.Peek() == "Defaults restored" && store.Density() == "comfortable" &&
+			store.CodeFontSize() == config.DefaultCodeFontSize && store.SendShortcut() == "enter" &&
+			!store.ReduceMotion() && store.ThemeName() == "github-dark" &&
+			a.densitySel.Peek() == 1 && a.fontSizeSel.Peek() == config.DefaultFontSize &&
+			a.codeFontSel.Peek() == config.DefaultCodeFontSize && a.themeName.Peek() == "github-dark"
+	})
+	click(t, tt, "Appearance")
+	waitUI(t, tt, func() bool { return textsHave(tt, "Theme: GitHub Dark") })
+	click(t, tt, "About")
+	waitUI(t, tt, func() bool { return textsHave(tt, "Reset preferences") })
+	if len(store.Hosts()) != 0 || len(store.Workspaces()) != 0 {
+		t.Fatalf("restore defaults changed user data: hosts=%d ws=%d", len(store.Hosts()), len(store.Workspaces()))
+	}
+	if got := store.LastCwd(hostKey); got != "/typed/proj" {
+		t.Fatalf("restore defaults dropped last cwd: %q", got)
+	}
+	pi, agy := store.AgentPaths()
+	if pi != "" || agy != "" {
+		t.Fatalf("restore defaults kept path overrides: %q %q", pi, agy)
+	}
+	if got := config.OpenPath(path).Density(); got != "comfortable" {
+		t.Fatalf("disk density after reset = %q", got)
+	}
+	click(t, tt, "Shortcuts")
+	waitUI(t, tt, func() bool {
+		return textsHave(tt, "Keyboard shortcuts") && textsHave(tt, "Ctrl/Cmd + Enter") &&
+			textsHave(tt, "Shift + Enter")
+	})
+	click(t, tt, "Close settings")
+	tt.Key(ui.Cmd, ui.KeyComma)
+	waitUI(t, tt, func() bool { return a.settingsOpen.Peek() && a.settingsTab.Peek() == 0 })
+	click(t, tt, "Close settings")
+	tt.Key(ui.Cmd, ui.KeyN)
+	waitUI(t, tt, func() bool { return a.newSessDlg.Peek() })
+	click(t, tt, "Cancel")
+	waitUI(t, tt, func() bool { return !a.newSessDlg.Peek() })
+}
+
+func TestAutoScrollSettingDrivesIncomingEvents(t *testing.T) {
+	a, _, store, _, tt := seedSettingsApp(t, func(st *config.Store, _ *mockBackend) {
+		_ = st.SetAutoScroll(false)
+	})
+	click(t, tt, "Session: Repo one")
+	waitUI(t, tt, func() bool { return a.activeID.Peek() == "s-1" })
+	th := a.threads["s-1"]
+	for i := range 30 {
+		seq := int64(i * 2)
+		th.ApplyEvent(protocol.Event{Seq: seq + 1, SessionID: "s-1", Type: protocol.EventUserMessage, Text: "question"})
+		th.ApplyEvent(protocol.Event{Seq: seq + 2, SessionID: "s-1", Type: protocol.EventTextDone, Text: "answer"})
+	}
+	a.syncThreadByID("s-1")
+	tt.Frame()
+	tv := a.threadView("s-1")
+	if tv.ChatScroll.MaxY() <= 12 || tv.ChatScroll.Y() > 12 {
+		t.Fatalf("auto-scroll off should start at top: y=%v max=%v", tv.ChatScroll.Y(), tv.ChatScroll.MaxY())
+	}
+	yBefore := tv.ChatScroll.Y()
+	th.ApplyEvent(protocol.Event{Seq: 900, SessionID: "s-1", Type: protocol.EventTextDone, Text: "late answer"})
+	a.syncThreadByID("s-1")
+	tt.Frame()
+	tt.Frame()
+	if math.Abs(float64(tv.ChatScroll.Y()-yBefore)) > 2 {
+		t.Fatalf("auto-scroll off moved on new event: before=%v after=%v", yBefore, tv.ChatScroll.Y())
+	}
+	if _, ok := tt.Find("Scroll to bottom"); !ok {
+		t.Fatal("scroll-to-bottom control missing when auto-scroll is off")
+	}
+	click(t, tt, "Settings")
+	click(t, tt, "Chat & Composer")
+	waitUI(t, tt, func() bool { return textsHave(tt, "Auto-scroll to newest message") })
+	click(t, tt, "Auto-scroll to newest message")
+	waitUI(t, tt, func() bool { return a.autoScroll.Peek() && store.AutoScroll() })
+	click(t, tt, "Close settings")
+	waitUI(t, tt, func() bool {
+		tt.Frame()
+		return !a.settingsOpen.Peek() && a.activeID.Peek() == "s-1"
+	})
+	th.ApplyEvent(protocol.Event{Seq: 901, SessionID: "s-1", Type: protocol.EventTextDone, Text: "newest answer"})
+	a.syncThreadByID("s-1")
+	waitUI(t, tt, func() bool {
+		tt.Frame()
+		return tv.ChatScroll.MaxY()-tv.ChatScroll.Y() <= 12
+	})
+}
+
+func TestMobileSettingsHideUnavailablePathOverrides(t *testing.T) {
+	a, _, tt := seedShotApp(t, 390, 844, true)
+	openPhoneSettings(t, tt)
+	click(t, tt, "Agents")
+	waitUI(t, tt, func() bool {
+		return a.settingsTab.Peek() == 2 && textsHave(tt, "Executable paths")
+	})
+	if textsHave(tt, "Path overrides") || textsHave(tt, "pi executable override") {
+		t.Fatalf("mobile showed unavailable path override controls: %v", tt.Texts())
+	}
+	if !textsHave(tt, "Executable paths belong to the host. This device connects to remote daemons and uses their configured pi and agy paths.") {
+		t.Fatalf("mobile missing path explanation: %v", tt.Texts())
+	}
+	click(t, tt, "Refresh detection")
+	waitUI(t, tt, func() bool { return !a.hostInfoBusy.Peek() })
+}
+
+func TestPhoneNeedsYouToggleHidesTopBarAlertAndSidebarSection(t *testing.T) {
+	a, _, tt := seedShotApp(t, 390, 844, true)
+	if _, ok := tt.Find("Needs you"); !ok {
+		t.Fatalf("phone top bar lacks Needs you alert: %v", tt.Texts())
+	}
+	openPhoneSettings(t, tt)
+	click(t, tt, "Sidebar")
+	waitUI(t, tt, func() bool {
+		return a.settingsTab.Peek() == 4 && textsHave(tt, "Show Needs You section")
+	})
+	click(t, tt, "Show Needs You section")
+	waitUI(t, tt, func() bool { return !a.showNeedsYou.Peek() })
+	click(t, tt, "Close settings")
+	waitUI(t, tt, func() bool {
+		tt.Frame()
+		return !a.settingsOpen.Peek()
+	})
+	for range 4 {
+		tt.Advance(150 * time.Millisecond)
+		tt.Frame()
+	}
+	if _, ok := tt.Find("Needs you"); ok {
+		t.Fatal("phone top bar still shows Needs you after disabling")
+	}
+	a.drawerOpen.Set(true)
+	for range 4 {
+		tt.Advance(150 * time.Millisecond)
+		tt.Frame()
+	}
+	waitUI(t, tt, func() bool { return textsHave(tt, "Workspaces") })
+	if _, ok := tt.Find("Needs you"); ok {
+		t.Fatal("phone drawer still shows Needs you after disabling")
+	}
+	click(t, tt, "Settings")
+	for range 4 {
+		tt.Advance(150 * time.Millisecond)
+		tt.Frame()
+	}
+	waitUI(t, tt, func() bool { return textsHave(tt, "Connections") })
+	click(t, tt, "Sidebar")
+	waitUI(t, tt, func() bool { return textsHave(tt, "Show Needs You section") })
+	click(t, tt, "Show Needs You section")
+	waitUI(t, tt, func() bool { return a.showNeedsYou.Peek() })
+	click(t, tt, "Close settings")
+	for range 4 {
+		tt.Advance(150 * time.Millisecond)
+		tt.Frame()
+	}
+	waitUI(t, tt, func() bool {
+		tt.Frame()
+		_, ok := tt.Find("Needs you")
+		return !a.settingsOpen.Peek() && ok
+	})
+}
+
+func TestPhoneSettingsNavTouchTargetsAtFont18Spacious(t *testing.T) {
+	a, _, tt := seedShotApp(t, 390, 844, true)
+	a.fontSizeSel.Set(18)
+	a.applyDensity("spacious")
+	for range 3 {
+		tt.Frame()
+	}
+	openPhoneSettings(t, tt)
+	for _, sec := range settingsSections {
+		r, ok := tt.Find(sec.title)
+		if !ok {
+			t.Fatalf("settings nav %q missing at font18/spacious: %v", sec.title, tt.Texts())
+		}
+		if r.W <= 0 || r.H < 30 || r.X < -0.5 || r.X+r.W > 391 {
+			t.Fatalf("settings nav %q clipped or too small at 390: %+v", sec.title, r)
+		}
+	}
+	click(t, tt, "About")
+	waitUI(t, tt, func() bool {
+		return a.settingsTab.Peek() == 6 && textsHave(tt, "Reset preferences")
 	})
 }

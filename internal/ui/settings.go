@@ -23,8 +23,12 @@ import (
 const appVersion = version.Number
 
 // openSettings shows the settings view on section idx (0=Connections,
-// 1=Appearance, 2=Agents, 3=Sidebar, 4=About).
+// 1=Appearance, 2=Agents, 3=Chat, 4=Sidebar, 5=Shortcuts, 6=About).
 func (a *App) openSettings(tab int) {
+	if !a.settingsOpen.Peek() {
+		a.resetArmed.Set(false)
+		a.settingsNotice.Set("")
+	}
 	a.drawerOpen.Set(false)
 	a.sheetOpen.Set(false)
 	a.settingsTab.Set(tab)
@@ -36,6 +40,7 @@ func (a *App) openSettings(tab int) {
 
 func (a *App) closeSettings() {
 	a.clearHostForm()
+	a.resetArmed.Set(false)
 	a.settingsOpen.Set(false)
 }
 
@@ -145,8 +150,10 @@ var settingsSections = []struct {
 	{"Connections", 0},
 	{"Appearance", 1},
 	{"Agents", 2},
-	{"Sidebar", 3},
-	{"About", 4},
+	{"Chat & Composer", 3},
+	{"Sidebar", 4},
+	{"Shortcuts", 5},
+	{"About", 6},
 }
 
 // settingsNav renders the compact left navigation (a compact row
@@ -154,9 +161,9 @@ var settingsSections = []struct {
 func (a *App) settingsNav(horizontal bool) {
 	btn := func(title string, tab int) {
 		ui.ButtonBase().Label(title).Style(s.Dynamic(func() s.Attr {
-			base := s.Of(ghostStyle, s.Justify(s.Start), s.MinWidth(0))
+			base := s.Of(ghostStyle, s.Justify(s.Start), s.MinWidth(0), microMotion())
 			if horizontal {
-				base = s.Of(base, s.Padding(4, 4), s.NoShrink(true))
+				base = s.Of(base, s.Padding(5, 4), s.MinHeight(30), s.NoShrink(true))
 			} else {
 				base = s.Of(base, s.Width(s.Fill))
 			}
@@ -170,9 +177,8 @@ func (a *App) settingsNav(horizontal bool) {
 		})
 	}
 	if horizontal {
-		ui.Row().Style(s.Width(s.Fill), s.Gap(2), s.Padding(2), s.Radius(8),
-			s.Background(raisedColor), s.BorderWidth(1), s.BorderColor(borderColor),
-			s.Overflow(s.ScrollX)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.GapX(2), s.GapY(3), s.Padding(3), s.Radius(8),
+			s.Background(raisedColor), s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
 			for _, sec := range settingsSections {
 				btn(sec.title, sec.tab)
 			}
@@ -188,8 +194,9 @@ func (a *App) settingsNav(horizontal bool) {
 }
 
 // settingsView replaces the workspace column while open: header with
-// Back + close, a five-section navigation, and the scrollable
-// section body. Wide layouts use a left nav; phones use a top row.
+// Back + close, a seven-section navigation, and the scrollable
+// section body. Wide layouts use a left nav; phones use a wrapped
+// top nav.
 func (a *App) settingsView() {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8), s.Padding(10)).Children(func() {
 		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Width(s.Fill)).Children(func() {
@@ -203,14 +210,19 @@ func (a *App) settingsView() {
 			body := func() {
 				ui.ScrollView().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
 					ui.DynamicOn(a.settingsTab.Get, func(tab int) {
+
 						switch tab {
 						case 1:
 							a.settingsAppearance()
 						case 2:
 							a.settingsAgents()
 						case 3:
-							a.settingsSidebar()
+							a.settingsChatComposer()
 						case 4:
+							a.settingsSidebar()
+						case 5:
+							a.settingsShortcuts()
+						case 6:
 							a.settingsAbout()
 						default:
 							a.settingsConnections()
@@ -286,7 +298,8 @@ func (a *App) settingsConnections() {
 			for _, h := range hosts {
 				host := h
 				ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Padding(6, 8), s.Radius(6),
-					s.Background(raisedColor), s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
+					s.Background(raisedColor), s.BorderWidth(1), s.BorderColor(borderColor),
+					s.Wrap(true)).Children(func() {
 					ui.Icon(iconDot).Style(s.Width(8), s.Height(8), s.Dynamic(func() s.Attr {
 						if a.isConnectedURL(host.URL) {
 							return s.TextColor(successColor)
@@ -304,9 +317,11 @@ func (a *App) settingsConnections() {
 					})
 					ui.Show(func() bool { return !a.isConnectedURL(host.URL) }, func() {
 						ghostPillButtonNamed("Connect "+firstNonEmpty(host.Name, host.URL), "Connect").
+							Style(s.Of(ghostPillStyle, s.MinHeight(28))).
 							OnClick(func() { a.connectHost(host) })
 					})
 					ghostPillButtonNamed("Test "+firstNonEmpty(host.Name, host.URL), "Test").
+						Style(s.Of(ghostPillStyle, s.MinHeight(28))).
 						OnClick(func() { a.testSavedHost(host) })
 					iconButton(iconEdit, "Edit "+firstNonEmpty(host.Name, host.URL)).Tooltip("Edit").
 						OnClick(func() { a.editHost(host) })
@@ -323,6 +338,9 @@ func (a *App) settingsConnections() {
 						})
 				})
 			}
+		})
+		ui.Show(func() bool { return a.hostTesting.Get() != "" }, func() {
+			ui.Text(a.hostTesting).Style(smallMuted)
 		})
 		ui.Show(func() bool { return a.hostTest.Get() != "" }, func() {
 			ui.Text(a.hostTest).Style(smallMuted)
@@ -423,7 +441,9 @@ func (a *App) settingsSidebar() {
 	ui.Column().Style(s.Gap(12), s.MaxWidth(560), s.Width(s.Fill)).Children(func() {
 		ui.Text("Sidebar").Style(s.FontWeight(s.Semibold))
 		ui.Switch(a.sidebarGrouped, "Group sessions by Workspace (folder)")
+		ui.Switch(a.showBranchStatus, "Show branch and status badges")
 		ui.Switch(a.showNeedsYou, "Show Needs You section")
+		ui.Text("Needs You reminders appear in the sidebar, the phone top bar, and the session list when an agent is blocked on you.").Style(smallMuted)
 		ui.Box().Style(s.Height(1), s.Background(borderColor))
 		ui.Text("Split widths").Style(s.FontWeight(s.Semibold))
 		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
@@ -432,6 +452,29 @@ func (a *App) settingsSidebar() {
 				a.inspWidth.Set(config.DefaultInspectorWidth)
 			})
 		})
+	})
+}
+
+// settingsChoices renders a compact single-choice group as wrapping
+// buttons so all labels stay reachable at large font sizes on phones.
+func (a *App) settingsChoices(selected *ui.Signal[int], labels []string) ui.Element {
+	return ui.Row().Style(s.Gap(4), s.Wrap(true), s.Align(s.Center)).Children(func() {
+		for i, label := range labels {
+			idx, name := i, label
+			ui.ButtonBase().Label(name).Style(s.Dynamic(func() s.Attr {
+				base := s.Of(s.Padding(4, 10), s.Radius(6), s.FontSize(13),
+					s.Background(raisedColor), s.TextColor(s.Palette.TextMuted),
+					s.BorderWidth(1), s.BorderColor(borderColor),
+					s.Hover(s.Background(hoverColor)), microMotion())
+				if selected.Get() == idx {
+					return s.Of(base, s.Background(selectedColor),
+						s.BorderColor(s.Palette.Accent), s.TextColor(s.Palette.Text))
+				}
+				return base
+			})).OnClick(func() { selected.Set(idx) }).Children(func() {
+				ui.Text(name).Style(s.SingleLine(true))
+			})
+		}
 	})
 }
 
@@ -458,7 +501,7 @@ func (a *App) settingsAppearance() {
 			ui.ButtonBase().Label("Theme: " + scheme.Label).Style(s.Dynamic(func() s.Attr {
 				base := s.Of(s.Width(s.Fill), s.Padding(8, 10), s.Radius(8),
 					s.Background(raisedColor), s.BorderWidth(1), s.BorderColor(borderColor),
-					s.Hover(s.Background(hoverColor)))
+					s.Hover(s.Background(hoverColor)), microMotion())
 				if a.themeName.Get() == scheme.Key {
 					return s.Of(base, s.BorderColor(s.Palette.Accent),
 						s.Background(selectedColor))
@@ -482,14 +525,22 @@ func (a *App) settingsAppearance() {
 				})
 			})
 		}
-		ui.Text("Font size").Style(s.FontWeight(s.Semibold))
+		ui.Text("Interface font size").Style(s.FontWeight(s.Semibold))
+		a.settingsChoices(a.fontSel, []string{"12", "13", "14", "15", "16", "17", "18"})
+		ui.Text("Interface density").Style(s.FontWeight(s.Semibold))
+		a.settingsChoices(a.densitySel, []string{"Compact", "Comfortable", "Spacious"})
+		ui.Text("Spacing, row heights and control padding follow density across the whole workbench.").Style(smallMuted)
+		ui.Text("Terminal & code font size").Style(s.FontWeight(s.Semibold))
 		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-			ui.Segmented(a.fontSel, "12", "13", "14", "15", "16", "17", "18").Label("Font size")
+			ghostPillButton("−").Label("Decrease code font").OnClick(func() { a.adjustCodeFont(-1) })
+			ui.Text(func() string { return fmt.Sprintf("%.0f px", a.codeFontSel.Get()) }).
+				Style(s.Font("monospace"), s.FontWeight(s.Semibold), s.Padding(3, 8))
+			ghostPillButton("+").Label("Increase code font").OnClick(func() { a.adjustCodeFont(1) })
+			ui.Text("10–22 px").Style(smallMuted)
 		})
-		ui.Text("Density").Style(s.FontWeight(s.Semibold))
-		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-			ui.Segmented(a.densitySel, "Comfortable", "Compact").Label("Density")
-		})
+		ui.Text("Applies to Markdown code blocks, the file viewer, and terminals.").Style(smallMuted)
+		ui.Switch(a.reduceMotion, "Reduce motion")
+		ui.Text("Shortens or removes transitions, breathing dots, and smooth scrolling.").Style(smallMuted)
 	})
 }
 
@@ -504,7 +555,8 @@ func (a *App) settingsAbout() {
 				ui.Text("Host: not available").Style(smallMuted)
 				return
 			}
-			ui.Textf("Host: %s/%s", infoPtr.OS, infoPtr.Arch).Style(smallMuted)
+			ui.Textf("Host: %s/%s · home %s", infoPtr.OS, infoPtr.Arch, firstNonEmpty(infoPtr.HomeDir, "unknown")).Style(smallMuted)
+			ui.Textf("Daemon workspace root: %s", firstNonEmpty(infoPtr.DefaultRoot, "not reported")).Style(smallMuted)
 		})
 		ui.Text(func() string {
 			host := connHost(a.endpointIn.Get())
@@ -519,7 +571,15 @@ func (a *App) settingsAbout() {
 				return "Daemon: not configured"
 			}
 		}).Style(smallMuted)
+		ui.Text(func() string {
+			if a.localAvailable() && a.isConnectedURL(a.localURL) {
+				return "Connection mode: built-in Local daemon on this machine"
+			}
+			return "Connection mode: saved LAN host"
+		}).Style(smallMuted)
 		ui.Text("https://github.com/Mintpix/Amate").Selectable().Style(s.FontSize(12),
 			s.TextColor(s.Palette.Accent))
+		ui.Text(a.settingsPresetSummary()).Style(smallMuted)
+		a.settingsResetCard()
 	})
 }

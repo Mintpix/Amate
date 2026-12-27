@@ -100,7 +100,7 @@ func (a *App) syncThread(tv *ThreadView) {
 		for _, it := range st.Items {
 			r := tv.rowsByID[it.ID]
 			if r == nil {
-				r = newChatRow(it)
+				r = a.newChatRow(it)
 				tv.rowsByID[it.ID] = r
 			}
 			rows = append(rows, r)
@@ -110,7 +110,7 @@ func (a *App) syncThread(tv *ThreadView) {
 	for _, it := range st.Items {
 		r := tv.rowsByID[it.ID]
 		if r == nil {
-			r = newChatRow(it)
+			r = a.newChatRow(it)
 			tv.rowsByID[it.ID] = r
 			continue
 		}
@@ -143,7 +143,20 @@ func (a *App) syncThread(tv *ThreadView) {
 	}
 }
 
-func newChatRow(it *ChatItem) *ChatRow {
+// newChatRow builds a row honoring the persisted default expansion
+// preferences for newly received thinking and tool cards.
+func (a *App) newChatRow(it *ChatItem) *ChatRow {
+	r := buildChatRow(it)
+	if it.Kind == KindThinking && a.expandThinking != nil && a.expandThinking.Peek() {
+		r.Expanded.Set(true)
+	}
+	if it.Kind == KindTool && a.expandTools != nil && a.expandTools.Peek() {
+		r.Expanded.Set(true)
+	}
+	return r
+}
+
+func buildChatRow(it *ChatItem) *ChatRow {
 	return &ChatRow{
 		ID:         it.ID,
 		Kind:       it.Kind,

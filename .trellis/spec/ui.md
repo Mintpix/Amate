@@ -123,10 +123,11 @@ Local 显式传入带平台引号的 agy hook 命令。
   折叠 Details、`Retry` / `Open Settings`，桌面端另有
   `Switch to Local`。离线/关于页只显示 `connHost` 的 host:port，
   不显示原始端点 URL。Offline 卡与首启卡共用居中可滚动容器。
-- **Settings 中心**（整列替换工作区）：固定五分区左导航
-  `Connections` / `Appearance` / `Agents` / `Sidebar` / `About`
-  （窄屏改为横向可滚动分段导航，各标签 `NoShrink` 不挤压）；
-  `← Back` 与右上角 `×` 均可关闭并清理编辑态。Connections 顶置只读 **`Local (This Machine)`**（带
+- **Settings 中心**（整列替换工作区）：固定七分区左导航
+  `Connections` / `Appearance` / `Agents` / `Chat & Composer` /
+  `Sidebar` / `Shortcuts` / `About`（窄屏改为两行换行的分段
+  导航，390 DIP 下全部标签可见）；`← Back` 与右上角 `×` 均可
+  关闭并清理编辑态。Connections 顶置只读 **`Local (This Machine)`**（带
   `Built-in` 标记，不可删，非激活时提供 `Switch to Local`），其下
   为已保存局域网主机（唯一 Active 标记 / 非激活时 Connect / Edit /
   Test / Delete）与新增/编辑表单（保存也走 intentSave）；完整
@@ -286,22 +287,33 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   （无悬停/触屏常显）的 `×` 关闭会话按钮（`Close session: …`）；
   每个工作区组头有 `+`/`×`；检查器头部保持刷新与 `×`。
 
-## Settings 中心（`settings.go`、`agents.go`、`theme.go`）
+## Settings 中心（`settings.go`、`settings_preferences.go`、
+`preferences.go`、`agents.go`、`theme.go`）
 
-- **五分区导航**：左侧 `Connections` / `Appearance` / `Agents` /
-  `Sidebar` / `About`；桌面/平板为侧栏 + 内容两栏，窄屏为横向
-  可滚动分段导航；`← Back` 与右上角 `×` 均可关闭并清理编辑态。
+- **七分区导航**：`Connections` / `Appearance` / `Agents` /
+  `Chat & Composer` / `Sidebar` / `Shortcuts` / `About`；桌面/平板
+  为左侧导航 + 可滚内容两栏，窄屏为两行换行的分段导航（390 DIP
+  下七个标签全部可见且不截断）；`← Back` 与右上角 `×` 均可关闭
+  并清理编辑态/确认态；所有新增偏好字段持久化到
+  `internal/config`（`config.json`），重启后完整恢复。
 - **Connections**：置顶只读 `Local (This Machine)`，已保存 LAN
   主机支持添加/编辑/删除/连接（`Active` 仅由 `connectedURL` 判
-  定）与 `Test` 健康检查；测试结果按主机名回显 `healthy`/
-  失败详情，不暴露令牌。
+  定）与 `Test` 健康检查；测试结果按主机名回显 `Connected · N ms`
+  （附真实延迟）或失败详情，不暴露令牌；删除主机会清理该端点的
+  上次工作目录记忆。
 - **Appearance**：五套持久化主题 `github-dark`（默认）、
   `tokyo-night`、`catppuccin-mocha`、`gruvbox-dark`、
-  `github-light`；点击即时调用 `Context.SetTheme`、更新全局
-  颜色/终端底色并重建 UI，同时原子写盘（兼容旧 `dark`/`light`）。
-  字号 12–18（默认 14）与 `comfortable`/`compact` 密度持久化并
-  即时应用；五套方案均满足正文/弱文案在四类表面上的对比度门
-  禁（正文 ≥4.5:1，状态色在页面底色 ≥3:1，终端 ≥4.5:1）。
+  `github-light`，每张主题卡带色块预览；点击即时调用
+  `Context.SetTheme`、更新全局颜色/终端底色并重建 UI，同时原子
+  写盘（兼容旧 `dark`/`light`）。界面字号 12–18（默认 14）、
+  密度 `compact`/`comfortable`/`spacious`（默认 comfortable，
+  行高/控件内边距/卡片间距按密度切换）、终端/代码字号 10–22
+  （默认 13，实际驱动 Markdown 代码块、文件编辑器 `editor.Font`、
+  纯 Go 终端渲染与已打开桌面终端的 `SetFont`）；`Reduce motion`
+  持久化并调用 `Context.SetMotion(MotionReduced|MotionSystem)`，
+  缩短/移除过渡、呼吸动画与平滑滚动。五套方案均满足正文/弱文案
+  在四类表面上的对比度门禁（正文 ≥4.5:1，状态色在页面底色
+  ≥3:1，终端 ≥4.5:1）。
 - **Agents**：进入时刷新 `Backend.HostInfo`（`GET /api/v1/host/info`），
   显示 `pi`/`agy` 探测路径与 `found`/`not found`/`shim resolved`
   徽章（主机 OS/arch 显示在 About）；`info.Warnings` 全部作为独立警告文本展示（不
@@ -311,10 +323,31 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   新建会话读取同一份快照，已有适配器保持原配置；启动时从配置载入，
   清空后恢复 PATH 探测，持久化失败不调用回调/不改变运行中 daemon；
   界面明确提示覆盖仅作用于桌面 Local，远程 daemon 与移动端保持
-  自己的路径。保存成功在 Agents 分区显示 `Agent paths saved`，失败
-  显示 `Could not save agent paths: …`（不再写到 Connections 专用
-  信号）。可设默认 Agent `pi|agy` 与审批模式 `auto|manual`
-  （持久化）。`Refresh detection` 重新拉取主机信息。
+  自己的路径。`Reset pi to default` / `Reset agy to default` 一键
+  清空对应覆写并同步回调与落盘。保存成功在 Agents 分区显示
+  `Agent paths saved`，失败显示 `Could not save agent paths: …`
+  （不再写到 Connections 专用信号）。可设默认 Agent `pi|agy` 与
+  审批模式 `auto|manual`（持久化）；默认新会话工作目录策略
+  `Home` / `Last directory` / `Custom`（自定义目录输入持久化），
+  新建会话弹窗按策略预填 `cwdIn`，成功创建后把实际 cwd 记入当前
+  主机的 `LastCwds`；`Refresh detection` 重新拉取主机信息并显示
+  加载态。
+- **Chat & Composer**：发送快捷键 `Enter` / `Ctrl+Enter`（默认
+  Enter 发送；Ctrl/Cmd+Enter 在任何模式都发送；Shift+Enter 始终
+  换行；Ctrl+Enter 模式下普通 Enter 仅换行且保留草稿）、自动滚动
+  到底部（关闭时仅保留手动 `Scroll to bottom`）、新会话默认展开
+  思考卡片、默认展开工具卡片、显示运行中实时进度条开关；以上
+  全部持久化并即时驱动 `SessionThread`/composer/运行条行为。
+- **微动效与反馈**：ghost 控件、主题卡、Settings 导航、侧栏行
+  使用 MyGo 原生 `ui.Animate` 过渡（悬停/选中/按下）；运行/思考
+  指示点用 `ui.Loop` 呼吸；弹窗/抽屉/Sheet 使用 MyGo 原生过渡；
+  Copy→Copied、保存/连接成功/错误均带图标与颜色反馈且受
+  Reduce Motion 约束。
+- **Shortcuts 与全局快捷键**：`Shortcuts` 展示可读快捷键表
+  （Enter、Ctrl/Cmd+Enter、Shift+Enter、Esc、Ctrl/Cmd+,、
+  Ctrl/Cmd+B、Ctrl/Cmd+I、Ctrl/Cmd+N）；全局快捷键真实打开
+  Settings（Connections）、切换侧栏/检查器、新建会话，Esc 关闭
+  顶层弹窗/抽屉/Sheet。
 - **新建会话草稿与错误恢复**：New session 弹窗使用独立的
   `newAgentSel`/`newManualAppr` 草稿信号，打开时从持久化默认值
   初始化；临时切换 Agent/审批后取消或提交都不会写回默认值，
@@ -325,18 +358,26 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   在弹窗内持久显示可读错误并允许重试；请求进行中禁用重复提交和
   `Browse…`，关闭/取消/重开/切换主机递增请求序号并取消在途上下文，
   迟到的回调不得改写 UI 或会话列表。
-- **Sidebar**：分组/平铺（`SidebarGrouped`）、显示 Needs You
-  区块（`ShowNeedsYou`）与 `Reset split widths`（重置为 248/320）
-  均即时生效、落盘并更新几何；宽度记忆仍走原有 `PaneWidths`。
-- **About**：显示 `Amate 0.2.9`（与 CLI/MCP 共享
-  `internal/version.Number` 常量）、主机 OS/arch、经 `connHost`
-  脱敏的 `Daemon: host:port — healthy` 状态与项目链接
+- **Sidebar**：分组/平铺（`SidebarGrouped`）、显示分支与状态
+  徽章（`ShowBranchStatus`，隐藏时侧栏元信息只保留会话计数）、
+  显示 Needs You 区块/手机顶栏提醒（`ShowNeedsYou`）与
+  `Reset split widths`（重置为 248/320）均即时生效、落盘并更新
+  几何；宽度记忆仍走原有 `PaneWidths`。
+- **About**：显示 `Amate 0.2.10`（与 CLI/MCP 共享
+  `internal/version.Number` 常量）、主机 OS/arch、home、daemon
+  workspace root、经 `connHost` 脱敏的 `Daemon: host:port — healthy`
+  状态、连接模式、当前偏好摘要与项目链接
   `https://github.com/Mintpix/Amate`；不展示任何令牌或完整 URL。
+  `Restore defaults` 为二次确认（先出现 `Confirm reset` / `Cancel`
+  警告条），确认后调用 `Store.ResetPreferences` 重置主题、密度、
+  字体、聊天/侧栏/代理偏好与路径覆写并显示 `Defaults restored`，
+  保留已保存主机、工作区、当前激活主机与 `LastCwds`。
 - **真实交互截图**：`AMATE_SCREENSHOT_DIR` 驱动
-  `TestRenderScreenshots`、`TestRenderChatShotsV027` 与
-  `TestRenderFullShots`，全部经真实
+  `TestRenderScreenshots`、`TestRenderChatShotsV027`、
+  `TestRenderFullShots` 与 `TestRenderSettingsV0210Shots`，全部经真实
   `NewApp`/`View→Start`/`SetBackend` 生命周期与真实点击生成
-  （桌面 Local、目录浏览器、Settings Agents/Appearance/Connections、
+  （桌面 Local、目录浏览器、Settings 七分区桌面/平板/390 手机
+  全量、主题 swatches、连接延迟、二次确认、运行状态/复制反馈、
   Tokyo Night 工作台、Chatbox 与运行时诊断、终端、Files/Markdown、
   Git/Patch、Brief 读写、Needs you 多项、平板工作台与 390 手机
   抽屉/Chat/终端/Inspector/设置导航，移动端不注册 Local）。
@@ -436,7 +477,7 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   `internal/androidnet` 原生模块向合并后的 manifest/res 注入
   `usesCleartextTraffic=true` 与允许明文的 `networkSecurityConfig`
   （`mygo.json` 关闭仅限回环的 `android.cleartextLocalhost`）。真实
-  `amate-0.2.9.apk` 已用 `apkanalyzer`/`unzip` 实证：manifest
+  `amate-0.2.10.apk` 已用 `apkanalyzer`/`unzip` 实证：manifest
   的 `<application>` 带 `android:usesCleartextTraffic="true"` 与
   `android:networkSecurityConfig="@xml/amate_network_security"`，
   且该资源含 `base-config cleartextTrafficPermitted="true"`，因此

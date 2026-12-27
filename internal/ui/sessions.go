@@ -292,6 +292,7 @@ func (a *App) createSession() {
 	}
 	gen := a.connGen
 	seq := a.newSessSeq
+	hostKey := a.currentHostKey()
 	agent := protocol.AgentPi
 	if a.newAgentSel.Peek() == 1 {
 		agent = protocol.AgentAgy
@@ -339,6 +340,14 @@ func (a *App) createSession() {
 			a.threads[info.ID] = NewSessionThread(info)
 		}
 		a.noteSessionMeta(info)
+		if store := a.cfg(); store != nil {
+			cwd := firstNonEmpty(info.Cwd, req.Cwd)
+			if cwd != "" {
+				if err := store.SetLastCwd(hostKey, cwd); err != nil {
+					a.persistErr.Set("Could not remember the last working directory")
+				}
+			}
+		}
 		a.threadsVer.Set(a.threadsVer.Peek() + 1)
 		a.sessionsVer.Set(a.sessionsVer.Peek() + 1)
 		a.selectSession(info.ID)

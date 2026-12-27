@@ -4,7 +4,10 @@ package ui
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
+	"time"
 
 	"amate/internal/client"
 	"amate/internal/config"
@@ -26,11 +29,16 @@ func (a *App) refreshHostInfo(gen int, b Backend) {
 	}
 	a.hostInfoSeq++
 	seq := a.hostInfoSeq
+	a.hostInfoBusy.Set(true)
 	var info protocol.HostInfo
 	var err error
 	a.guarded(gen, func() {
 		info, err = b.HostInfo(ctx)
-	}, func() bool { return seq == a.hostInfoSeq }, func() {
+	}, nil, func() {
+		if seq != a.hostInfoSeq {
+			return
+		}
+		a.hostInfoBusy.Set(false)
 		if err != nil {
 			a.hostInfoErr.Set("Host info unavailable")
 			return
@@ -139,6 +147,12 @@ func (a *App) settingsAgents() {
 		ui.Show(func() bool { return a.hostInfoErr.Get() != "" }, func() {
 			ui.Text(a.hostInfoErr).Style(s.FontSize(12), s.TextColor(s.Palette.Warning))
 		})
+		ui.Show(a.hostInfoBusy.Get, func() {
+			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.Icon(iconDot).Style(s.Width(8), s.Height(8), s.TextColor(s.Palette.Accent))
+				ui.Text("Detecting pi and agy on the host…").Style(smallMuted)
+			})
+		})
 		ui.DynamicOn(a.hostInfo.Get, func(infoPtr *protocol.HostInfo) {
 			if infoPtr == nil {
 				ui.Text("Connect to a host to inspect its installed agents.").Style(smallMuted)
@@ -157,42 +171,7 @@ func (a *App) settingsAgents() {
 			}
 		})
 		ui.Box().Style(s.Height(1), s.Background(borderColor))
-		ui.Text("Path overrides").Style(s.FontWeight(s.Semibold))
-		ui.Text("Overrides apply only to the desktop's built-in Local daemon. Remote hosts and mobile devices keep their own executable paths.").Style(smallMuted)
-		fieldLabel("pi executable override")
-		ui.TextInput(a.piPathIn).Placeholder("/usr/local/bin/pi").Label("pi executable override")
-		fieldLabel("agy executable override")
-		ui.TextInput(a.agyPathIn).Placeholder("/usr/local/bin/agy").Label("agy executable override")
-		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-			ui.PrimaryButton("Save agent paths").OnClick(a.saveAgentPaths)
-			ghostButton("Refresh detection").OnClick(func() {
-				if a.backend != nil && a.connState.Peek() == "online" {
-					a.refreshHostInfo(a.connGen, a.backend)
-				}
-			})
-		})
-		ui.Show(func() bool { return a.agentPathMsg.Get() != "" }, func() {
-			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Padding(4, 6),
-				s.Radius(6), s.Background(raisedColor)).Children(func() {
-				ui.Icon(func() *ui.SVG {
-					if a.agentPathOK.Get() {
-						return iconCheck
-					}
-					return iconAlert
-				}).Style(s.Width(12), s.Height(12), s.Dynamic(func() s.Attr {
-					if a.agentPathOK.Get() {
-						return s.TextColor(successColor)
-					}
-					return s.TextColor(s.Palette.Danger)
-				}))
-				ui.Text(a.agentPathMsg).Style(s.FontSize(12), s.Dynamic(func() s.Attr {
-					if a.agentPathOK.Get() {
-						return s.TextColor(successColor)
-					}
-					return s.TextColor(s.Palette.Danger)
-				}), s.Grow(1), s.MinWidth(0), s.Wrap(true))
-			})
-		})
+		a.settingsAgentPaths()
 		ui.Box().Style(s.Height(1), s.Background(borderColor))
 		ui.Text("Defaults").Style(s.FontWeight(s.Semibold))
 		ui.Text("Default agent").Style(smallMuted)
@@ -201,6 +180,89 @@ func (a *App) settingsAgents() {
 		seg.Choice(0).Label("Default agent: pi")
 		seg.Choice(1).Label("Default agent: agy")
 		ui.Switch(a.manualAppr, "Manual approvals (default)")
+		ui.Text("Default new-session working directory").Style(s.FontWeight(s.Semibold))
+		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+			ui.Segmented(a.cwdStrategySel, "Home", "Last directory", "Custom").Label("Default working directory")
+		})
+		ui.Show(func() bool { return a.cwdStrategySel.Get() == 2 }, func() {
+			fieldLabel("Custom working directory")
+			ui.TextInput(a.customCwdIn).Placeholder("/home/you/code").Label("Custom working directory")
+		})
+		ui.Text(func() string {
+			switch a.cwdStrategySel.Get() {
+			case 1:
+				return "New sessions start in the last folder you used successfully on this host."
+			case 2:
+				return "New sessions start in the custom folder above."
+			default:
+				return "New sessions start in the host user's home directory."
+			}
+		}).Style(smallMuted)
+	})
+}
+
+// settingsAgentPaths shows executable overrides on desktop hosts and a
+// read-only explanation on mobile, where paths belong to the remote host.
+func (a *App) settingsAgentPaths() {
+	if !a.localAvailable() {
+		ui.Text("Executable paths").Style(s.FontWeight(s.Semibold))
+		ui.Text("Executable paths belong to the host. This device connects to remote daemons and uses their configured pi and agy paths.").Style(smallMuted)
+		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+			ghostButton("Refresh detection").Disabled(a.hostInfoBusy.Get).OnClick(func() {
+				if a.backend != nil && a.connState.Peek() == "online" {
+					a.refreshHostInfo(a.connGen, a.backend)
+				}
+			})
+		})
+		return
+	}
+	ui.Text("Path overrides").Style(s.FontWeight(s.Semibold))
+	ui.Text("Overrides apply only to the desktop's built-in Local daemon. Remote hosts and mobile devices keep their own executable paths.").Style(smallMuted)
+	fieldLabel("pi executable override")
+	ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
+		ui.TextInput(a.piPathIn).Placeholder("/usr/local/bin/pi").Label("pi executable override").Style(s.Grow(1), s.MinWidth(180))
+		ghostPillButton("Reset pi to default").Style(s.Of(ghostPillStyle, s.MinHeight(28))).OnClick(func() {
+			a.piPathIn.Set("")
+			a.saveAgentPaths()
+		})
+	})
+	fieldLabel("agy executable override")
+	ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
+		ui.TextInput(a.agyPathIn).Placeholder("/usr/local/bin/agy").Label("agy executable override").Style(s.Grow(1), s.MinWidth(180))
+		ghostPillButton("Reset agy to default").Style(s.Of(ghostPillStyle, s.MinHeight(28))).OnClick(func() {
+			a.agyPathIn.Set("")
+			a.saveAgentPaths()
+		})
+	})
+	ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+		ui.PrimaryButton("Save agent paths").OnClick(a.saveAgentPaths)
+		ghostButton("Refresh detection").Disabled(a.hostInfoBusy.Get).OnClick(func() {
+			if a.backend != nil && a.connState.Peek() == "online" {
+				a.refreshHostInfo(a.connGen, a.backend)
+			}
+		})
+	})
+	ui.Show(func() bool { return a.agentPathMsg.Get() != "" }, func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Padding(4, 6),
+			s.Radius(6), s.Background(raisedColor), microMotion()).Children(func() {
+			ui.Icon(func() *ui.SVG {
+				if a.agentPathOK.Get() {
+					return iconCheck
+				}
+				return iconAlert
+			}).Style(s.Width(12), s.Height(12), s.Dynamic(func() s.Attr {
+				if a.agentPathOK.Get() {
+					return s.TextColor(successColor)
+				}
+				return s.TextColor(s.Palette.Danger)
+			}))
+			ui.Text(a.agentPathMsg).Style(s.FontSize(12), s.Dynamic(func() s.Attr {
+				if a.agentPathOK.Get() {
+					return s.TextColor(successColor)
+				}
+				return s.TextColor(s.Palette.Danger)
+			}), s.Grow(1), s.MinWidth(0), s.Wrap(true))
+		})
 	})
 }
 
@@ -210,19 +272,31 @@ func (a *App) settingsAgents() {
 func (a *App) testSavedHost(h config.HostConfig) {
 	label := firstNonEmpty(h.Name, connHost(h.URL))
 	gen := a.connGen
-	ctx := a.workCtxOrBG()
+	baseCtx := a.workCtxOrBG()
+	ctx, cancel := context.WithTimeout(baseCtx, 4*time.Second)
+	a.hostTest.Set("")
+	a.hostTesting.Set("Testing " + label + "…")
 	var ok bool
 	var err error
+	var elapsed time.Duration
 	a.guarded(gen, func() {
+		start := time.Now()
 		_, err = client.New(h.URL, h.Token).Health(ctx)
+		elapsed = time.Since(start)
+		cancel()
 		ok = err == nil
 	}, nil, func() {
+		a.hostTesting.Set("")
 		if ok {
-			a.hostTest.Set(label + ": healthy")
+			if elapsed < time.Millisecond {
+				a.hostTest.Set(label + ": Connected · <1 ms")
+				return
+			}
+			a.hostTest.Set(fmt.Sprintf("%s: Connected · %d ms", label, max(1, elapsed.Milliseconds())))
 			return
 		}
-		if err == context.DeadlineExceeded {
-			a.hostTest.Set(label + ": timed out")
+		if errors.Is(err, context.DeadlineExceeded) {
+			a.hostTest.Set(label + ": timed out after 4s")
 			return
 		}
 		a.hostTest.Set(label + ": cannot reach")

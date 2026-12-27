@@ -873,7 +873,7 @@ func (a *App) renderPureTerminal(ts *TerminalViewState) {
 					return "Starting terminal…"
 				}
 				return screen
-			}).Selectable().Style(s.Font("monospace"), s.FontSize(12), s.TextColor(terminalFg))
+			}).Selectable().Style(s.Font("monospace"), s.FontSize(a.codeFontDIP()), s.TextColor(terminalFg))
 		})
 		// A soft top border separates the scrollable terminal surface
 		// from the control strip below it.
@@ -909,8 +909,10 @@ func (a *App) renderPureTerminal(ts *TerminalViewState) {
 		})
 	})
 	ui.Watch(func() ui.Size { return root.Size().Get() }, func(sz, _ ui.Size) {
-		cols := int((sz.Width - 24) / 8)
-		rows := int((sz.Height - 110) / 16)
+		charW := a.codeFontDIP() * 0.62
+		lineH := a.codeFontDIP() * 1.45
+		cols := int((sz.Width - 24) / charW)
+		rows := int((sz.Height - 110) / lineH)
 		if cols < 20 {
 			cols = 20
 		}

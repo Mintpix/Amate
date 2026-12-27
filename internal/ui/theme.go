@@ -195,8 +195,11 @@ func applyThemeScheme(key string) (themeScheme, bool) {
 
 func themeForScheme(sc themeScheme, density string) *ui.Theme {
 	spacing := float32(4)
-	if density == "compact" {
+	switch density {
+	case "compact":
 		spacing = 3
+	case "spacious":
+		spacing = 5
 	}
 	t := ui.Theme{
 		Dark:           sc.Dark,

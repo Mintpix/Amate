@@ -37,6 +37,7 @@ func (a *App) renderTerminalPlatform(ts *TerminalViewState) {
 		conn := a.newDesktopConn(ts)
 		term, err := terminal.New(terminal.Options{
 			Conn:          conn,
+			Font:          terminal.Font{Size: a.codeFontDIP()},
 			NoExitMessage: false,
 			OnExit: func(code int) {
 				a.post(func() { ts.Alive.Set(false) })
@@ -57,6 +58,18 @@ func (a *App) renderTerminalPlatform(ts *TerminalViewState) {
 		return
 	}
 	a.renderPureTerminal(ts)
+}
+
+// applyDesktopTerminalFont updates already-open libghostty terminals so
+// a change to the terminal/code font size takes effect immediately.
+func (a *App) applyDesktopTerminalFont(size float32) {
+	for _, ws := range a.termWS {
+		for _, ts := range ws.Tabs.Peek() {
+			if term, ok := ts.desktop.(*terminal.Terminal); ok {
+				term.SetFont(terminal.Font{Size: size})
+			}
+		}
+	}
 }
 
 // desktopPTYConn adapts an amated terminal/session-PTY SSE stream to

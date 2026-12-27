@@ -181,6 +181,23 @@ type App struct {
 	// fontSizeSel is the persisted content zoom choice (12..18); the
 	// view applies it as a zoom factor.
 	fontSizeSel *ui.Signal[float32]
+	// Extended preference signals (v0.2.10): code/terminal font size,
+	// reduced motion, composer/chat defaults, sidebar badges, cwd policy
+	// and reset/feedback state.
+	codeFontSel      *ui.Signal[float32]
+	reduceMotion     *ui.Signal[bool]
+	sendShortcutSel  *ui.Signal[int]
+	autoScroll       *ui.Signal[bool]
+	expandThinking   *ui.Signal[bool]
+	expandTools      *ui.Signal[bool]
+	showProgress     *ui.Signal[bool]
+	showBranchStatus *ui.Signal[bool]
+	cwdStrategySel   *ui.Signal[int]
+	customCwdIn      *ui.Signal[string]
+	resetArmed       *ui.Signal[bool]
+	settingsNotice   *ui.Signal[string]
+	hostTesting      *ui.Signal[string]
+	hostInfoBusy     *ui.Signal[bool]
 	// onboardErr is the short human-readable connect failure shown
 	// inside the first-run card (never the sidebar).
 	onboardErr *ui.Signal[string]
@@ -210,7 +227,7 @@ type streamCtl struct {
 // NewApp returns an unconnected app. SetEndpoint and Connect, or
 // SetBackend in tests, then show View.
 func NewApp() *App {
-	return &App{
+	a := &App{
 		daemonURLIn:    ui.NewSignal(""),
 		endpointIn:     ui.NewSignal(""),
 		tokenIn:        ui.NewSignal(""),
@@ -295,6 +312,8 @@ func NewApp() *App {
 		drafts:         map[string]string{},
 		termWS:         map[string]*TerminalWorkspace{},
 	}
+	a.initPreferenceSignals()
+	return a
 }
 
 // Wide reports the split layout at tablet and desktop widths.
@@ -316,12 +335,9 @@ func (a *App) SetConfigStore(s *config.Store) {
 	a.themeName.Set(key)
 	a.darkMode.Set(sc.Dark)
 	a.themeSel.Set(themeSchemeIndex(key))
-	a.density = s.Density()
-	if a.density == "compact" {
-		a.densitySel.Set(1)
-	} else {
-		a.densitySel.Set(0)
-	}
+	density := s.Density()
+	a.density = density
+	a.densitySel.Set(densityIndex(density))
 	side, insp := s.PaneWidths()
 	a.sidebarWidth.Set(side)
 	a.inspWidth.Set(insp)
@@ -342,6 +358,7 @@ func (a *App) SetConfigStore(s *config.Store) {
 	// the loaded value instead of stomping it; 12..18 maps to 0..6.
 	idx := min(max(int(fs-12), 0), 6)
 	a.fontSel.Set(idx)
+	a.loadExtendedPrefs(s)
 	a.reloadHosts()
 }
 
@@ -382,18 +399,14 @@ func (a *App) applyTheme(storeKey, canonical string) {
 
 // applyDensity rebuilds the window theme spacing and repaints.
 func (a *App) applyDensity(density string) {
-	if density != "compact" {
+	if density != "compact" && density != "spacious" {
 		density = "comfortable"
 	}
 	if a.density == density {
 		return
 	}
 	a.density = density
-	if density == "compact" {
-		a.densitySel.Set(1)
-	} else {
-		a.densitySel.Set(0)
-	}
+	a.densitySel.Set(densityIndex(density))
 	a.cfgSave(func(s *config.Store) error { return s.SetDensity(density) })
 	sc, _ := findThemeScheme(a.currentScheme)
 	if a.ctx != nil {
@@ -404,13 +417,17 @@ func (a *App) applyDensity(density string) {
 	}
 }
 
-// densitySize picks a compact-aware metric so switching density changes
+// densitySize picks a density-aware metric so switching density changes
 // real row heights and gaps, not just the persisted setting.
 func (a *App) densitySize(comfortable, compact float32) float32 {
-	if a.density == "compact" {
+	switch a.density {
+	case "compact":
 		return compact
+	case "spacious":
+		return comfortable*1.15 + 1
+	default:
+		return comfortable
 	}
-	return comfortable
 }
 
 // SetOnAgentPathsChange registers the desktop host callback that applies

@@ -49,20 +49,26 @@ func (a *App) chatBody() {
 		}
 		tv := a.threadView(id)
 		ui.Column().Style(fillStyle).Children(func() {
-			ui.ScrollView().TrackScroll(tv.ChatScroll).Style(s.Grow(1)).FollowEnd().Children(func() {
-				// Comfortable centered reading column, max 820 DIPs.
-				ui.Column().Style(s.Align(s.Center)).Children(func() {
-					ui.Column().Style(s.MaxWidth(780), s.Width(s.Fill), s.Padding(20, 24), s.Gap(14)).Children(func() {
-						ui.Show(func() bool {
-							return len(tv.Rows.Get()) == 0 && !a.threadRunning(id)
-						}, func() {
-							ui.Text("No messages yet. Send a prompt below.").Style(muted)
-						}, func() {
-							ui.For(tv.Rows, func(r *ChatRow) string { return r.ID }, func(r *ChatRow) {
-								a.chatRow(r, id)
+			ui.DynamicOn(a.autoScroll.Get, func(follow bool) {
+				scroll := ui.ScrollView().TrackScroll(tv.ChatScroll).Style(s.Grow(1))
+				if follow {
+					scroll = scroll.FollowEnd()
+				}
+				scroll.Children(func() {
+					// Comfortable centered reading column, max 820 DIPs.
+					ui.Column().Style(s.Align(s.Center)).Children(func() {
+						ui.Column().Style(s.MaxWidth(780), s.Width(s.Fill), s.Padding(20, 24), s.Gap(14)).Children(func() {
+							ui.Show(func() bool {
+								return len(tv.Rows.Get()) == 0 && !a.threadRunning(id)
+							}, func() {
+								ui.Text("No messages yet. Send a prompt below.").Style(muted)
+							}, func() {
+								ui.For(tv.Rows, func(r *ChatRow) string { return r.ID }, func(r *ChatRow) {
+									a.chatRow(r, id)
+								})
 							})
+							a.runningStatusStrip()
 						})
-						a.runningStatusStrip()
 					})
 				})
 			})
@@ -114,8 +120,19 @@ func (a *App) chatRow(r *ChatRow, sid string) {
 							return "Copied"
 						}
 						return "Copy"
-					}).Style(ghostPillStyle).Tooltip("Copy reply").OnClick(func() { a.copyReply(r) }).Children(func() {
-						ui.Icon(iconCopy).Style(s.Width(11), s.Height(11))
+					}).Style(s.Dynamic(func() s.Attr {
+						if r.Copied.Get() {
+							return s.Of(ghostPillStyle, s.TextColor(successColor))
+						}
+						return ghostPillStyle
+					})).Tooltip("Copy reply").OnClick(func() { a.copyReply(r) }).Children(func() {
+						ui.Dynamic(func() {
+							if r.Copied.Get() {
+								ui.Icon(iconCheck).Style(s.Width(11), s.Height(11))
+								return
+							}
+							ui.Icon(iconCopy).Style(s.Width(11), s.Height(11))
+						})
 						ui.Text(func() string {
 							if r.Copied.Get() {
 								return "Copied"
@@ -138,6 +155,9 @@ func (a *App) chatRow(r *ChatRow, sid string) {
 						return
 					}
 					ui.Icon(iconChevronRight).Style(s.Width(10), s.Height(10), s.TextColor(s.Palette.TextMuted))
+				})
+				ui.Show(r.Streaming.Get, func() {
+					breathingDot(6, s.Palette.Accent)
 				})
 				ui.Text(func() string {
 					if r.Streaming.Get() {
@@ -471,6 +491,9 @@ func (a *App) approvalToolPermissionBody(req *protocol.ApprovalRequest) {
 func (a *App) runningStatusStrip() {
 	ui.Show(func() bool {
 		a.threadsVer.Get()
+		if a.showProgress == nil || !a.showProgress.Get() {
+			return false
+		}
 		id := a.activeID.Get()
 		if id == "" {
 			return false
@@ -482,7 +505,7 @@ func (a *App) runningStatusStrip() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center),
 			s.Padding(6, 10), s.Radius(8), s.Background(raisedColor),
 			s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
-			ui.Icon(iconDot).Style(s.Width(7), s.Height(7), s.TextColor(s.Palette.Accent))
+			breathingDot(7, s.Palette.Accent)
 			ui.Text(func() string {
 				label, _ := a.runningStatusParts()
 				return label
@@ -633,12 +656,25 @@ func (a *App) composerBar() {
 				if a.activeRunning() {
 					return "Steer — interject while the agent runs…"
 				}
-				return "Message (Shift+Enter for a new line)"
+				if a.sendShortcutSel != nil && a.sendShortcutSel.Get() == 1 {
+					return "Message (Ctrl+Enter to send · Enter for a new line)"
+				}
+				return "Message (Enter to send · Shift+Enter for a new line)"
 			})
-			// Enter sends; Shift+Enter inserts a newline; Cmd/Ctrl+Enter
-			// also sends through OnSubmit.
+			// Enter-send mode sends on plain Enter; Ctrl/Cmd+Enter always
+			// sends; Shift+Enter always inserts a newline.
 			in.OnTextKey(func(k ui.TextKey) bool {
-				if k.Key != ui.KeyEnter || k.Mods != 0 {
+				if k.Key != ui.KeyEnter {
+					return false
+				}
+				if k.Mods != 0 && k.Mods&ui.Shift == 0 && k.Mods&(ui.Ctrl|ui.Super) != 0 {
+					a.sendPrompt()
+					return true
+				}
+				if a.sendShortcutSel != nil && a.sendShortcutSel.Get() == 1 {
+					return false
+				}
+				if k.Mods != 0 {
 					return false
 				}
 				a.sendPrompt()
@@ -651,7 +687,12 @@ func (a *App) composerBar() {
 			// fully borderless so there is no double border, and
 			// MinHeight(0) keeps the empty composer one line high.
 			in.Style(s.Of(borderlessInputStyle(), s.Grow(1), s.MinWidth(0), s.MinHeight(0)))
-			in.Tooltip("Enter to send · Shift+Enter for a new line")
+			in.Tooltip(func() string {
+				if a.sendShortcutSel != nil && a.sendShortcutSel.Get() == 1 {
+					return "Ctrl+Enter sends · Enter for a new line"
+				}
+				return "Enter sends · Shift+Enter for a new line"
+			})
 			ui.Show(func() bool { return a.activeRunning() }, func() {
 				ui.ButtonBase().Label("Stop").Style(s.Of(
 					s.Padding(4, 8), s.Radius(6), s.Gap(4), s.Align(s.Center), s.Justify(s.Center),

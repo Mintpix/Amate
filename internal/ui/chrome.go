@@ -169,11 +169,24 @@ func (a *App) modeSegment(ws *TerminalWorkspace) {
 
 // --- view ---
 
+// applyUIFontSize zooms the content and recomputes code-surface sizes so
+// Terminal & code font stays independent of the interface font size.
+func (a *App) applyUIFontSize(fs float32) {
+	if a.ctx != nil {
+		a.ctx.SetZoom(fs / config.DefaultFontSize)
+	}
+	a.applyCodeFontSize()
+	if a.themeKey != nil {
+		a.themeKey.Set(a.themeKey.Peek() + 1)
+	}
+}
+
 // View is the window's view. It runs once; everything that changes is
 // bound to a signal.
 func (a *App) View() {
 	c := ui.Current()
 	a.ctx = c
+	a.registerShortcuts(c)
 	// Mirror the window size so non-view code (the inspector's
 	// sidebar auto-collapse) can read it without calling ui.Current.
 	ui.Watch(func() ui.Size { return c.Size().Get() }, func(sz, _ ui.Size) {
@@ -194,7 +207,7 @@ func (a *App) View() {
 	densitySeen := false
 	ui.Watch(a.densitySel.Get, func(sel, _ int) {
 		if densitySeen {
-			a.applyDensity(map[int]string{0: "comfortable", 1: "compact"}[sel])
+			a.applyDensity(densityKey(sel))
 		}
 		densitySeen = true
 	})
@@ -226,7 +239,7 @@ func (a *App) View() {
 			a.cfgSave(func(s *config.Store) error { return s.SetFontSize(fs) })
 		}
 		fontSeen = true
-		c.SetZoom(fs / 14)
+		a.applyUIFontSize(fs)
 	})
 	// Sidebar preferences persist on change (skip initial reassert).
 	groupSeen := false
@@ -251,6 +264,7 @@ func (a *App) View() {
 		}
 	})
 	a.watchNewSessionDialog()
+	a.watchPreferences()
 	sideSeen := false
 	ui.Watch(a.sidebarWidth.Get, func(_, _ float32) {
 		if sideSeen {
@@ -352,7 +366,7 @@ func (a *App) narrowTopBar() {
 			OnClick(func() { a.drawerOpen.Set(true) })
 		ui.Text(func() string { return a.activeTitle() }).Style(
 			s.FontWeight(s.Medium), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
-		ui.Show(func() bool { return len(a.needsYou.Get()) > 0 }, func() {
+		ui.Show(func() bool { return a.showNeedsYou.Get() && len(a.needsYou.Get()) > 0 }, func() {
 			ui.ButtonBase().Label("Needs you").Style(iconBtnNarrow).
 				Tooltip("Open Needs you").OnClick(func() { a.drawerOpen.Set(true) }).Children(func() {
 				ui.Row().Style(s.Gap(2), s.Align(s.Center)).Children(func() {

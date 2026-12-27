@@ -1,10 +1,13 @@
 package ui
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"testing"
 	"time"
 
+	"amate/internal/config"
 	"amate/internal/protocol"
 
 	"github.com/egoist/mygo/ui"
@@ -361,5 +364,227 @@ func TestRenderFullShots(t *testing.T) {
 		}
 		saveShot(t, tt, dir, "20-phone-settings-nav.png", 390, 844)
 		_ = a
+	}
+}
+
+// TestRenderSettingsV0210Shots renders the v0.2.10 settings center and
+// micro-interaction states across desktop, tablet and phone.
+func TestRenderSettingsV0210Shots(t *testing.T) {
+	dir := os.Getenv(shotEnv)
+	if dir == "" {
+		t.Skipf("set %s to render UI screenshots", shotEnv)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", dir, err)
+	}
+	openDesktopSection := func(tt *ui.Tester, tab, expect string) {
+		t.Helper()
+		click(t, tt, "Settings")
+		waitUI(t, tt, func() bool { return textsHave(tt, "Connections") })
+		if tab != "Connections" {
+			click(t, tt, tab)
+		}
+		waitUI(t, tt, func() bool { return textsHave(tt, expect) })
+	}
+	// 21) Connections: active Local plus a saved LAN host with a Test
+	// result showing latency.
+	{
+		a, _, tt := fullShotSeed(t, 1280, 800, false, func(m *shotMock) {
+			m.hostInfo.Warnings = []string{"pi: configured shim detail"}
+		})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		}))
+		t.Cleanup(srv.Close)
+		store := a.cfg()
+		h, _ := store.UpsertHost(config.HostConfig{Name: "studio-pc", URL: srv.URL, Token: "tok"})
+		_ = store.SetActiveHost(h.ID)
+		a.reloadHosts()
+		openDesktopSection(tt, "Connections", "studio-pc")
+		click(t, tt, "Test studio-pc")
+		waitUI(t, tt, func() bool { return textsHave(tt, "studio-pc: Connected") })
+		tt.Frame()
+		saveShot(t, tt, dir, "21-desktop-settings-connections-saved.png", 1280, 800)
+	}
+	// 22) Appearance: all five themes with swatches, font, density, code
+	// font, and Reduce Motion.
+	{
+		a, _, tt := fullShotSeed(t, 1280, 800, false, nil)
+		openDesktopSection(tt, "Appearance", "Theme: GitHub Dark")
+		click(t, tt, "Increase code font")
+		click(t, tt, "Spacious")
+		click(t, tt, "Reduce motion")
+		waitUI(t, tt, func() bool {
+			return a.codeFontSel.Peek() == 14 && a.density == "spacious" && a.reduceMotion.Peek()
+		})
+		tt.Frame()
+		saveShot(t, tt, dir, "22-desktop-settings-appearance.png", 1280, 800)
+	}
+	// 23) Agents: detection, overrides, defaults and cwd policy.
+	{
+		a, _, tt := fullShotSeed(t, 1280, 900, false, nil)
+		openDesktopSection(tt, "Agents", "Default working directory")
+		if got := a.hostInfo.Peek(); got.PiPath != "/home/pixel/.local/bin/pi" {
+			t.Fatalf("agents host info = %+v", got)
+		}
+		tt.Frame()
+		saveShot(t, tt, dir, "23-desktop-settings-agents.png", 1280, 900)
+	}
+	// 24) Chat & Composer preferences.
+	{
+		_, _, tt := fullShotSeed(t, 1280, 800, false, nil)
+		openDesktopSection(tt, "Chat & Composer", "Send shortcut")
+		tt.Frame()
+		saveShot(t, tt, dir, "24-desktop-settings-chat.png", 1280, 800)
+	}
+	// 25) Shortcuts cheat sheet.
+	{
+		_, _, tt := fullShotSeed(t, 1280, 800, false, nil)
+		openDesktopSection(tt, "Shortcuts", "Keyboard shortcuts")
+		tt.Frame()
+		saveShot(t, tt, dir, "25-desktop-settings-shortcuts.png", 1280, 800)
+	}
+	// 26) About with the double-confirmation reset prompt visible.
+	{
+		_, _, tt := fullShotSeed(t, 1280, 800, false, nil)
+		openDesktopSection(tt, "About", "Reset preferences")
+		click(t, tt, "Restore defaults")
+		waitUI(t, tt, func() bool { return textsHave(tt, "Confirm reset") })
+		tt.Frame()
+		saveShot(t, tt, dir, "26-desktop-settings-about-reset.png", 1280, 800)
+	}
+	// 27) Chat live status strip with breathing dots and Copied feedback.
+	{
+		a, _, tt := fullShotSeed(t, 1280, 720, false, nil)
+		click(t, tt, "Session: pi @ amate — UI polish")
+		waitUI(t, tt, func() bool { return a.activeID.Peek() == "s-1" })
+		th := resetShotThread(a, "s-1")
+		th.ApplyEvent(protocol.Event{Seq: 700, SessionID: "s-1", Type: protocol.EventUserMessage,
+			Text: "Summarize the UI polish for the release notes."})
+		th.ApplyEvent(protocol.Event{Seq: 701, SessionID: "s-1", Type: protocol.EventTextDone,
+			Text: "The tool card, composer and inspector now share one clean visual language."})
+		th.ApplyEvent(protocol.Event{Seq: 702, SessionID: "s-1", Type: protocol.EventStatusChanged,
+			Status: protocol.StatusRunning})
+		th.ApplyEvent(protocol.Event{Seq: 703, SessionID: "s-1", Type: protocol.EventStatusChanged,
+			Detail: "LSP ✓ · index ready · magpie worker"})
+		a.syncThreadByID("s-1")
+		tt.Frame()
+		waitUI(t, tt, func() bool { return textsHave(tt, "index ready") })
+		click(t, tt, "Copy")
+		waitUI(t, tt, func() bool { return textsHave(tt, "Copied") })
+		tt.Frame()
+		saveShot(t, tt, dir, "27-desktop-chat-running-copied.png", 1280, 720)
+	}
+	// Tablet settings: Appearance and Chat & Composer.
+	{
+		_, _, tt := fullShotSeed(t, 1024, 768, false, nil)
+		openDesktopSection(tt, "Appearance", "Theme: GitHub Dark")
+		tt.Frame()
+		saveShot(t, tt, dir, "28-tablet-settings-appearance.png", 1024, 768)
+	}
+	{
+		_, _, tt := fullShotSeed(t, 1024, 768, false, nil)
+		openDesktopSection(tt, "Chat & Composer", "Send shortcut")
+		tt.Frame()
+		saveShot(t, tt, dir, "29-tablet-settings-chat.png", 1024, 768)
+	}
+	// Phone settings across every new section, navigated by real taps.
+	phoneSection := func(tabIndex int, tabLabel, expect, name string) {
+		t.Helper()
+		a, _, tt := fullShotSeed(t, 390, 844, true, nil)
+		openPhoneSettings(t, tt)
+		if tabIndex != 0 {
+			click(t, tt, tabLabel)
+		}
+		waitUI(t, tt, func() bool {
+			tt.Frame()
+			return a.settingsTab.Peek() == tabIndex && textsHave(tt, expect)
+		})
+		for range 3 {
+			tt.Advance(150 * time.Millisecond)
+			tt.Frame()
+		}
+		saveShot(t, tt, dir, name, 390, 844)
+	}
+	phoneSection(0, "Connections", "Saved hosts", "30-phone-settings-connections.png")
+	phoneSection(1, "Appearance", "Theme: GitHub Dark", "31-phone-settings-appearance.png")
+	phoneSection(2, "Agents", "Default working directory", "32-phone-settings-agents.png")
+	phoneSection(3, "Chat & Composer", "Send shortcut", "33-phone-settings-chat.png")
+	phoneSection(4, "Sidebar", "Group sessions by Workspace", "34-phone-settings-sidebar.png")
+	phoneSection(5, "Shortcuts", "Keyboard shortcuts", "35-phone-settings-shortcuts.png")
+	phoneSection(6, "About", "Reset preferences", "36-phone-settings-about.png")
+	// 37) Desktop Sidebar settings.
+	{
+		_, _, tt := fullShotSeed(t, 1280, 720, false, nil)
+		openDesktopSection(tt, "Sidebar", "Group sessions by Workspace")
+		tt.Frame()
+		saveShot(t, tt, dir, "37-desktop-settings-sidebar.png", 1280, 720)
+	}
+	// 38) Tablet Connections with saved host latency.
+	{
+		a, _, tt := fullShotSeed(t, 1024, 768, false, nil)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		}))
+		t.Cleanup(srv.Close)
+		store := a.cfg()
+		h, _ := store.UpsertHost(config.HostConfig{Name: "studio-pc", URL: srv.URL, Token: "tok"})
+		_ = store.SetActiveHost(h.ID)
+		a.reloadHosts()
+		openDesktopSection(tt, "Connections", "studio-pc")
+		click(t, tt, "Test studio-pc")
+		waitUI(t, tt, func() bool { return textsHave(tt, "studio-pc: Connected") })
+		tt.Frame()
+		saveShot(t, tt, dir, "38-tablet-settings-connections-saved.png", 1024, 768)
+	}
+	// 39) Tablet Agents.
+	{
+		_, _, tt := fullShotSeed(t, 1024, 768, false, nil)
+		openDesktopSection(tt, "Agents", "Default working directory")
+		tt.Frame()
+		saveShot(t, tt, dir, "39-tablet-settings-agents.png", 1024, 768)
+	}
+	// 40) Tablet Sidebar.
+	{
+		_, _, tt := fullShotSeed(t, 1024, 768, false, nil)
+		openDesktopSection(tt, "Sidebar", "Group sessions by Workspace")
+		tt.Frame()
+		saveShot(t, tt, dir, "40-tablet-settings-sidebar.png", 1024, 768)
+	}
+	// 41) Tablet Shortcuts.
+	{
+		_, _, tt := fullShotSeed(t, 1024, 768, false, nil)
+		openDesktopSection(tt, "Shortcuts", "Keyboard shortcuts")
+		tt.Frame()
+		saveShot(t, tt, dir, "41-tablet-settings-shortcuts.png", 1024, 768)
+	}
+	// 42) Tablet About.
+	{
+		_, _, tt := fullShotSeed(t, 1024, 768, false, nil)
+		openDesktopSection(tt, "About", "Reset preferences")
+		tt.Frame()
+		saveShot(t, tt, dir, "42-tablet-settings-about.png", 1024, 768)
+	}
+	// 43) Phone stress: 18 DIP interface font + Spacious density.
+	{
+		a, _, tt := fullShotSeed(t, 390, 844, true, nil)
+		a.fontSizeSel.Set(18)
+		a.applyDensity("spacious")
+		for range 3 {
+			tt.Frame()
+		}
+		openPhoneSettings(t, tt)
+		click(t, tt, "Appearance")
+		waitUI(t, tt, func() bool {
+			tt.Frame()
+			return a.settingsTab.Peek() == 1 && textsHave(tt, "Theme: GitHub Dark")
+		})
+		for range 3 {
+			tt.Advance(150 * time.Millisecond)
+			tt.Frame()
+		}
+		saveShot(t, tt, dir, "43-phone-settings-font18-spacious.png", 390, 844)
 	}
 }

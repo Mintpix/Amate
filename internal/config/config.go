@@ -16,10 +16,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 
 	"amate/internal/hostpath"
@@ -44,20 +46,31 @@ type WorkspaceConfig struct {
 
 // Config is everything the client persists between runs.
 type Config struct {
-	Hosts          []HostConfig      `json:"hosts,omitempty"`
-	Workspaces     []WorkspaceConfig `json:"workspaces,omitempty"`
-	ActiveHostID   string            `json:"active_host_id,omitempty"`
-	Theme          string            `json:"theme,omitempty"` // legacy "dark"/"light" or a scheme key
-	Density        string            `json:"density,omitempty"`
-	FontSize       float32           `json:"font_size,omitempty"`
-	SidebarWidth   float32           `json:"sidebar_width,omitempty"`
-	InspectorWidth float32           `json:"inspector_width,omitempty"`
-	SidebarFlat    bool              `json:"sidebar_flat,omitempty"`
-	HideNeedsYou   bool              `json:"hide_needs_you,omitempty"`
-	DefaultAgent   string            `json:"default_agent,omitempty"` // pi | agy
-	ApprovalMode   string            `json:"approval_mode,omitempty"` // auto | manual
-	PiPath         string            `json:"pi_path,omitempty"`
-	AgyPath        string            `json:"agy_path,omitempty"`
+	Hosts             []HostConfig      `json:"hosts,omitempty"`
+	Workspaces        []WorkspaceConfig `json:"workspaces,omitempty"`
+	ActiveHostID      string            `json:"active_host_id,omitempty"`
+	Theme             string            `json:"theme,omitempty"`   // legacy "dark"/"light" or a scheme key
+	Density           string            `json:"density,omitempty"` // compact | comfortable | spacious
+	FontSize          float32           `json:"font_size,omitempty"`
+	CodeFontSize      float32           `json:"code_font_size,omitempty"`
+	ReduceMotion      bool              `json:"reduce_motion,omitempty"`
+	SidebarWidth      float32           `json:"sidebar_width,omitempty"`
+	InspectorWidth    float32           `json:"inspector_width,omitempty"`
+	SidebarFlat       bool              `json:"sidebar_flat,omitempty"`
+	HideNeedsYou      bool              `json:"hide_needs_you,omitempty"`
+	HideBranches      bool              `json:"hide_branch_status,omitempty"`
+	DefaultAgent      string            `json:"default_agent,omitempty"` // pi | agy
+	ApprovalMode      string            `json:"approval_mode,omitempty"` // auto | manual
+	PiPath            string            `json:"pi_path,omitempty"`
+	AgyPath           string            `json:"agy_path,omitempty"`
+	SendShortcut      string            `json:"send_shortcut,omitempty"` // enter | ctrl-enter
+	DisableAutoScroll bool              `json:"disable_auto_scroll,omitempty"`
+	ExpandThinking    bool              `json:"expand_thinking,omitempty"`
+	ExpandTools       bool              `json:"expand_tools,omitempty"`
+	HideProgress      bool              `json:"hide_progress,omitempty"`
+	CwdStrategy       string            `json:"cwd_strategy,omitempty"` // home | last | custom
+	CustomCwd         string            `json:"custom_cwd,omitempty"`
+	LastCwds          map[string]string `json:"last_cwds,omitempty"`
 }
 
 // Canonical theme scheme keys. Legacy "dark"/"light" remain accepted
@@ -75,6 +88,9 @@ const (
 	DefaultFontSize       = float32(14)
 	MinFontSize           = float32(12)
 	MaxFontSize           = float32(18)
+	DefaultCodeFontSize   = float32(13)
+	MinCodeFontSize       = float32(10)
+	MaxCodeFontSize       = float32(22)
 	DefaultSidebarWidth   = float32(248)
 	DefaultInspectorWidth = float32(320)
 )
@@ -147,6 +163,12 @@ func cloneConfig(cfg Config) Config {
 	out := cfg
 	out.Hosts = append([]HostConfig(nil), cfg.Hosts...)
 	out.Workspaces = append([]WorkspaceConfig(nil), cfg.Workspaces...)
+	if cfg.LastCwds != nil {
+		out.LastCwds = make(map[string]string, len(cfg.LastCwds))
+		for k, v := range cfg.LastCwds {
+			out.LastCwds[k] = v
+		}
+	}
 	return out
 }
 
@@ -291,6 +313,9 @@ func (s *Store) DeleteHost(id string) (bool, error) {
 				if c.ActiveHostID == id {
 					c.ActiveHostID = ""
 				}
+				if key := hostKeyForURL(h.URL); key != "" {
+					delete(c.LastCwds, key)
+				}
 				found = true
 				return
 			}
@@ -380,19 +405,20 @@ func (s *Store) SetTheme(theme string) error {
 	return s.update(func(c *Config) { c.Theme = theme })
 }
 
-// Density returns "compact" or "comfortable" (the default).
+// Density returns "compact", "comfortable" (the default) or "spacious".
 func (s *Store) Density() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.cfg.Density == "compact" {
-		return "compact"
+	switch s.cfg.Density {
+	case "compact", "spacious":
+		return s.cfg.Density
 	}
 	return "comfortable"
 }
 
-// SetDensity persists "compact" or "comfortable".
+// SetDensity persists a density choice.
 func (s *Store) SetDensity(density string) error {
-	if density != "compact" && density != "comfortable" {
+	if density != "compact" && density != "comfortable" && density != "spacious" {
 		return fmt.Errorf("unknown density %q", density)
 	}
 	return s.update(func(c *Config) { c.Density = density })
@@ -467,6 +493,203 @@ func clampFont(v float32) float32 {
 		return MaxFontSize
 	}
 	return v
+}
+
+// CodeFontSize returns the persisted terminal/code font size clamped
+// to 10..22 DIPs, or 13.
+func (s *Store) CodeFontSize() float32 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return clampCodeFont(s.cfg.CodeFontSize)
+}
+
+// SetCodeFontSize persists a terminal/code font size.
+func (s *Store) SetCodeFontSize(v float32) error {
+	return s.update(func(c *Config) { c.CodeFontSize = clampCodeFont(v) })
+}
+
+func clampCodeFont(v float32) float32 {
+	if v <= 0 {
+		return DefaultCodeFontSize
+	}
+	if v < MinCodeFontSize {
+		return MinCodeFontSize
+	}
+	if v > MaxCodeFontSize {
+		return MaxCodeFontSize
+	}
+	return v
+}
+
+// ReduceMotion reports the explicit reduced-motion preference.
+func (s *Store) ReduceMotion() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cfg.ReduceMotion
+}
+
+// SetReduceMotion persists the reduced-motion preference.
+func (s *Store) SetReduceMotion(v bool) error {
+	return s.update(func(c *Config) { c.ReduceMotion = v })
+}
+
+// SendShortcut returns "enter" (default) or "ctrl-enter".
+func (s *Store) SendShortcut() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cfg.SendShortcut == "ctrl-enter" {
+		return "ctrl-enter"
+	}
+	return "enter"
+}
+
+// SetSendShortcut persists the composer send shortcut mode.
+func (s *Store) SetSendShortcut(v string) error {
+	if v != "enter" && v != "ctrl-enter" {
+		return fmt.Errorf("unknown send shortcut %q", v)
+	}
+	return s.update(func(c *Config) { c.SendShortcut = v })
+}
+
+// AutoScroll reports whether the chat follows new output (default true).
+func (s *Store) AutoScroll() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.cfg.DisableAutoScroll
+}
+
+// SetAutoScroll persists the auto-scroll preference.
+func (s *Store) SetAutoScroll(v bool) error {
+	return s.update(func(c *Config) { c.DisableAutoScroll = !v })
+}
+
+// ExpandThinking reports whether new thinking cards start expanded.
+func (s *Store) ExpandThinking() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cfg.ExpandThinking
+}
+
+// SetExpandThinking persists the thinking-card default.
+func (s *Store) SetExpandThinking(v bool) error {
+	return s.update(func(c *Config) { c.ExpandThinking = v })
+}
+
+// ExpandTools reports whether new tool cards start expanded.
+func (s *Store) ExpandTools() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cfg.ExpandTools
+}
+
+// SetExpandTools persists the tool-card default.
+func (s *Store) SetExpandTools(v bool) error {
+	return s.update(func(c *Config) { c.ExpandTools = v })
+}
+
+// ShowProgress reports whether the live progress strip is shown (default true).
+func (s *Store) ShowProgress() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.cfg.HideProgress
+}
+
+// SetShowProgress persists the live-progress preference.
+func (s *Store) SetShowProgress(v bool) error {
+	return s.update(func(c *Config) { c.HideProgress = !v })
+}
+
+// ShowBranchStatus reports whether sidebar branch/status badges show (default true).
+func (s *Store) ShowBranchStatus() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.cfg.HideBranches
+}
+
+// SetShowBranchStatus persists the sidebar badge preference.
+func (s *Store) SetShowBranchStatus(v bool) error {
+	return s.update(func(c *Config) { c.HideBranches = !v })
+}
+
+// CwdStrategy returns "home" (default), "last" or "custom" and the
+// configured custom directory.
+func (s *Store) CwdStrategy() (strategy, custom string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch s.cfg.CwdStrategy {
+	case "last", "custom":
+		strategy = s.cfg.CwdStrategy
+	default:
+		strategy = "home"
+	}
+	return strategy, s.cfg.CustomCwd
+}
+
+// SetCwdStrategy persists the new-session working directory policy.
+func (s *Store) SetCwdStrategy(strategy string) error {
+	if strategy != "home" && strategy != "last" && strategy != "custom" {
+		return fmt.Errorf("unknown cwd strategy %q", strategy)
+	}
+	return s.update(func(c *Config) { c.CwdStrategy = strategy })
+}
+
+// SetCustomCwd persists the custom new-session directory.
+func (s *Store) SetCustomCwd(path string) error {
+	return s.update(func(c *Config) { c.CustomCwd = path })
+}
+
+// LastCwd returns the last successful new-session directory for hostKey.
+func (s *Store) LastCwd(hostKey string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cfg.LastCwds[hostKey]
+}
+
+// SetLastCwd records the last successful new-session directory for a host.
+func (s *Store) SetLastCwd(hostKey, path string) error {
+	if hostKey == "" || path == "" {
+		return nil
+	}
+	s.mu.Lock()
+	if s.cfg.LastCwds[hostKey] == path {
+		s.mu.Unlock()
+		return nil
+	}
+	s.mu.Unlock()
+	return s.update(func(c *Config) {
+		if c.LastCwds == nil {
+			c.LastCwds = map[string]string{}
+		}
+		c.LastCwds[hostKey] = path
+	})
+}
+
+// ResetPreferences restores default preferences while preserving user
+// data: saved connections, workspace folders and last-used directories.
+func (s *Store) ResetPreferences() error {
+	return s.update(func(c *Config) {
+		last := c.LastCwds
+		hosts := append([]HostConfig(nil), c.Hosts...)
+		workspaces := append([]WorkspaceConfig(nil), c.Workspaces...)
+		active := c.ActiveHostID
+		*c = Config{Hosts: hosts, Workspaces: workspaces, ActiveHostID: active, LastCwds: last}
+	})
+}
+
+func hostKeyForURL(raw string) string {
+	u := strings.TrimSpace(raw)
+	if u == "" {
+		return ""
+	}
+	if !strings.Contains(u, "://") {
+		u = "http://" + u
+	}
+	p, err := url.Parse(u)
+	if err != nil || p.Hostname() == "" {
+		return ""
+	}
+	return "endpoint:" + strings.ToLower(p.Scheme) + "://" +
+		strings.ToLower(p.Host) + strings.TrimRight(p.Path, "/")
 }
 
 // PaneWidths returns the persisted split widths, or the defaults.

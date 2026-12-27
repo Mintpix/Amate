@@ -420,7 +420,7 @@ func (a *App) workspaceGroup(w config.WorkspaceConfig, sessions []protocol.Sessi
 	_, meta := a.workspaceMeta(sessions)
 	ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Align(s.Center), s.Height(a.densitySize(34, 30)),
-			s.Padding(0, 4), s.Radius(6), s.Hover(s.Background(hoverColor))).Group().Children(func() {
+			s.Padding(0, 4), s.Radius(6), s.Hover(s.Background(hoverColor)), microMotion()).Group().Children(func() {
 			ui.ButtonBase().Label("Workspace: " + name).Style(s.Of(ghostStyle,
 				s.Grow(1), s.Justify(s.Start), s.Padding(0, 4), s.Height(30), s.MinWidth(0))).
 				OnClick(func() { a.toggleWorkspaceCollapsed(w) }).Children(func() {
@@ -442,8 +442,7 @@ func (a *App) workspaceGroup(w config.WorkspaceConfig, sessions []protocol.Sessi
 			ui.Row().Style(s.Gap(2), s.Align(s.Center)).Children(func() {
 				iconButton(iconPlus, "New session in "+name).Tooltip("New session here").
 					OnClick(func() {
-						a.cwdIn.Set(w.Path)
-						a.openNewSessionDialog()
+						a.openNewSessionDialogAt(w.Path)
 					})
 				iconButton(iconClose, "Close workspace "+name).Tooltip("Remove workspace group").
 					OnClick(func() { a.removeWorkspace(w) })
@@ -503,9 +502,15 @@ func (a *App) sessionRow(si protocol.SessionInfo) {
 		info = th.Info
 	}
 	title := sessionTitle(info)
-	subtitle := string(info.Status)
-	if info.Branch != "" {
-		subtitle = info.Branch + " · " + subtitle
+	subtitle := func() string {
+		if a.showBranchStatus != nil && !a.showBranchStatus.Get() {
+			return ""
+		}
+		s := string(info.Status)
+		if info.Branch != "" {
+			s = info.Branch + " · " + s
+		}
+		return s
 	}
 	mark := iconDot
 	markColor := s.TextColor(s.Palette.TextMuted)
@@ -521,7 +526,7 @@ func (a *App) sessionRow(si protocol.SessionInfo) {
 	}
 	ui.Row().Style(s.Dynamic(func() s.Attr {
 		base := s.Of(s.Gap(6), s.Align(s.Center), s.Padding(0, 4), s.Height(a.densitySize(40, 34)),
-			s.Radius(6), s.Hover(s.Background(hoverColor)))
+			s.Radius(6), s.Hover(s.Background(hoverColor)), microMotion())
 		if active.Get() {
 			return s.Of(base, s.Background(selectedColor))
 		}
@@ -537,8 +542,12 @@ func (a *App) sessionRow(si protocol.SessionInfo) {
 					}
 					return s.Attr{}
 				}))
-			ui.Text(subtitle).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted),
-				s.SingleLine(true), s.Ellipsis("…"))
+			ui.Show(func() bool {
+				return a.showBranchStatus == nil || a.showBranchStatus.Get()
+			}, func() {
+				ui.Text(subtitle()).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted),
+					s.SingleLine(true), s.Ellipsis("…"))
+			})
 		})
 		ui.Text(a.agentBadge(info.Agent)).Style(s.FontSize(10),
 			s.Font("monospace"), s.TextColor(s.Palette.TextMuted),

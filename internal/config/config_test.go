@@ -328,3 +328,94 @@ func TestMissingFileIsFresh(t *testing.T) {
 		t.Fatalf("fresh install reported LoadError %v", s.LoadError())
 	}
 }
+
+func TestPreferenceCenterFieldsPersistAndReset(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	s := OpenPath(path)
+	if s.CodeFontSize() != DefaultCodeFontSize || !s.AutoScroll() ||
+		!s.ShowProgress() || !s.ShowBranchStatus() || s.SendShortcut() != "enter" ||
+		s.ExpandThinking() || s.ExpandTools() || s.ReduceMotion() {
+		t.Fatal("unexpected fresh preference defaults")
+	}
+	if err := s.SetDensity("spacious"); err != nil {
+		t.Fatalf("SetDensity(spacious): %v", err)
+	}
+	if err := s.SetCodeFontSize(30); err != nil || s.CodeFontSize() != MaxCodeFontSize {
+		t.Fatalf("code font clamp = %v, %v", s.CodeFontSize(), err)
+	}
+	if err := s.SetCodeFontSize(4); err != nil || s.CodeFontSize() != MinCodeFontSize {
+		t.Fatalf("code font low clamp = %v, %v", s.CodeFontSize(), err)
+	}
+	if err := s.SetCodeFontSize(16); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.SetReduceMotion(true)
+	if err := s.SetSendShortcut("ctrl-enter"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetSendShortcut("bogus"); err == nil {
+		t.Fatal("accepted unknown send shortcut")
+	}
+	_ = s.SetAutoScroll(false)
+	_ = s.SetExpandThinking(true)
+	_ = s.SetExpandTools(true)
+	_ = s.SetShowProgress(false)
+	_ = s.SetShowBranchStatus(false)
+	if err := s.SetCwdStrategy("custom"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetCwdStrategy("bogus"); err == nil {
+		t.Fatal("accepted unknown cwd strategy")
+	}
+	_ = s.SetCustomCwd("/work/custom")
+	h, _ := s.UpsertHost(HostConfig{Name: "box", URL: "http://192.168.1.10:7777"})
+	_ = s.SetActiveHost(h.ID)
+	_ = s.AddWorkspace(WorkspaceConfig{Host: "endpoint:http://192.168.1.10:7777", Path: "/repo", Name: "repo"})
+	_ = s.SetLastCwd("endpoint:http://192.168.1.10:7777", "/repo/sub")
+	_ = s.SetLastCwd("endpoint:http://192.168.1.20:7777", "/other/proj")
+	s2 := OpenPath(path)
+	if s2.Density() != "spacious" || s2.CodeFontSize() != 16 || !s2.ReduceMotion() ||
+		s2.SendShortcut() != "ctrl-enter" || s2.AutoScroll() || !s2.ExpandThinking() ||
+		!s2.ExpandTools() || s2.ShowProgress() || s2.ShowBranchStatus() {
+		t.Fatalf("preferences did not round-trip: %+v", s2.cfg)
+	}
+	strategy, custom := s2.CwdStrategy()
+	if strategy != "custom" || custom != "/work/custom" {
+		t.Fatalf("cwd prefs = %q %q", strategy, custom)
+	}
+	if got := s2.LastCwd("endpoint:http://192.168.1.10:7777"); got != "/repo/sub" {
+		t.Fatalf("last cwd = %q", got)
+	}
+	if err := s2.ResetPreferences(); err != nil {
+		t.Fatal(err)
+	}
+	s3 := OpenPath(path)
+	if s3.Density() != "comfortable" || s3.CodeFontSize() != DefaultCodeFontSize ||
+		s3.ReduceMotion() || s3.SendShortcut() != "enter" || !s3.AutoScroll() ||
+		s3.ExpandThinking() || s3.ExpandTools() || !s3.ShowProgress() || !s3.ShowBranchStatus() {
+		t.Fatalf("reset left preferences: %+v", s3.cfg)
+	}
+	if len(s3.Hosts()) != 1 || len(s3.Workspaces()) != 1 {
+		t.Fatalf("reset dropped user data: hosts=%v ws=%v", s3.Hosts(), s3.Workspaces())
+	}
+	if active, ok := s3.ActiveHost(); !ok || active.ID != h.ID {
+		t.Fatalf("reset dropped active host: %+v ok=%v", active, ok)
+	}
+	if got := s3.LastCwd("endpoint:http://192.168.1.10:7777"); got != "/repo/sub" {
+		t.Fatalf("reset dropped last cwd: %q", got)
+	}
+	if got := s3.LastCwd("endpoint:http://192.168.1.20:7777"); got != "/other/proj" {
+		t.Fatalf("reset dropped other host last cwd: %q", got)
+	}
+	pi, agy := s3.AgentPaths()
+	if pi != "" || agy != "" {
+		t.Fatalf("reset kept path overrides: %q %q", pi, agy)
+	}
+	_, _ = s3.DeleteHost(h.ID)
+	if got := s3.LastCwd("endpoint:http://192.168.1.10:7777"); got != "" {
+		t.Fatalf("DeleteHost kept last cwd: %q", got)
+	}
+	if got := s3.LastCwd("endpoint:http://192.168.1.20:7777"); got != "/other/proj" {
+		t.Fatalf("DeleteHost dropped other host last cwd: %q", got)
+	}
+}

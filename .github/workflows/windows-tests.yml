@@ -127,3 +127,23 @@ jobs:
           go test -count=1 -v
           -run "TestAsyncStartupProgress|TestIdleStripHidden"
           ./internal/ui
+      - name: Test Windows preference persistence
+        run: >-
+          go test -count=1 -v
+          -run "TestPreferenceCenterFieldsPersistAndReset"
+          ./internal/config
+      - name: Test Windows settings center UI regressions
+        run: >-
+          go test -count=1 -v
+          -run "TestSettings(AppearanceChat|FiveSections|AgentsDetection)"
+          ./internal/ui
+      - name: Test Windows chat preference effects
+        run: >-
+          go test -count=1 -v
+          -run "TestChatPreferencesTakeEffect"
+          ./internal/ui
+      - name: Test Windows cwd policy and reset UI
+        run: >-
+          go test -count=1 -v
+          -run "TestCwdPolicyPathResetAboutRestoreAndShortcuts"
+          ./internal/ui

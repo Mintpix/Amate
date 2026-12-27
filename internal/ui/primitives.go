@@ -6,9 +6,22 @@
 package ui
 
 import (
+	"time"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+// microMotion is the shared restrained transition for hover, selected
+// and press feedback; MyGo's motion setting shortens it when Reduce
+// Motion is on.
+func microMotion() s.Attr {
+	return ui.Animate(&ui.Transition{
+		Animation: ui.Animation{Duration: 120 * time.Millisecond},
+		Colors:    true,
+		Opacity:   true,
+	})
+}
 
 var (
 	// ghostStyle is the default secondary text button: muted label,
@@ -18,7 +31,8 @@ var (
 		s.Padding(3, 8), s.Radius(6), s.Align(s.Center), s.Justify(s.Center),
 		s.Gap(5), s.FontSize(13), s.TextColor(s.Palette.TextMuted),
 		s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)),
-		s.Pressed(s.Background(selectedColor), s.TextColor(s.Palette.Text)),
+		s.Pressed(s.Background(selectedColor), s.TextColor(s.Palette.Text), s.Opacity(0.84)),
+		microMotion(),
 	)
 	// ghostPillStyle is the quieter inline-action variant used for
 	// one-word controls (Show/Hide, Raw, Yes/No, breadcrumbs, soft
@@ -27,14 +41,16 @@ var (
 		s.Padding(2, 7), s.Radius(6), s.Align(s.Center), s.Justify(s.Center),
 		s.FontSize(12), s.TextColor(s.Palette.TextMuted),
 		s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)),
-		s.Pressed(s.Background(selectedColor), s.TextColor(s.Palette.Text)),
+		s.Pressed(s.Background(selectedColor), s.TextColor(s.Palette.Text), s.Opacity(0.84)),
+		microMotion(),
 	)
 	// ghostIconStyle is the 28×28 icon-only target.
 	ghostIconStyle = s.Of(
 		s.Width(28), s.Height(28), s.Align(s.Center), s.Justify(s.Center),
 		s.Radius(6), s.TextColor(s.Palette.TextMuted),
 		s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)),
-		s.Pressed(s.Background(selectedColor), s.TextColor(s.Palette.Text)),
+		s.Pressed(s.Background(selectedColor), s.TextColor(s.Palette.Text), s.Opacity(0.84)),
+		microMotion(),
 	)
 	// ghostIconActive is the active-state variant of ghostIconStyle:
 	// a soft selected fill, used by the inspector rail, the mode
@@ -46,7 +62,8 @@ var (
 		s.Width(32), s.Height(32), s.Align(s.Center), s.Justify(s.Center),
 		s.Radius(6), s.TextColor(s.Palette.TextMuted),
 		s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)),
-		s.Pressed(s.Background(selectedColor), s.TextColor(s.Palette.Text)),
+		s.Pressed(s.Background(selectedColor), s.TextColor(s.Palette.Text), s.Opacity(0.84)),
+		microMotion(),
 	)
 )
 
@@ -57,19 +74,22 @@ func refreshGhostStyles() {
 		s.Padding(3, 8), s.Radius(6), s.Align(s.Center), s.Justify(s.Center),
 		s.Gap(5), s.FontSize(13), s.TextColor(s.Palette.TextMuted),
 		s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)),
-		s.Pressed(s.Background(selectedColor), s.TextColor(s.Palette.Text)),
+		s.Pressed(s.Background(selectedColor), s.TextColor(s.Palette.Text), s.Opacity(0.84)),
+		microMotion(),
 	)
 	ghostPillStyle = s.Of(
 		s.Padding(2, 7), s.Radius(6), s.Align(s.Center), s.Justify(s.Center),
 		s.FontSize(12), s.TextColor(s.Palette.TextMuted),
 		s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)),
-		s.Pressed(s.Background(selectedColor), s.TextColor(s.Palette.Text)),
+		s.Pressed(s.Background(selectedColor), s.TextColor(s.Palette.Text), s.Opacity(0.84)),
+		microMotion(),
 	)
 	ghostIconStyle = s.Of(
 		s.Width(28), s.Height(28), s.Align(s.Center), s.Justify(s.Center),
 		s.Radius(6), s.TextColor(s.Palette.TextMuted),
 		s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)),
-		s.Pressed(s.Background(selectedColor), s.TextColor(s.Palette.Text)),
+		s.Pressed(s.Background(selectedColor), s.TextColor(s.Palette.Text), s.Opacity(0.84)),
+		microMotion(),
 	)
 	ghostIconActive = s.Of(ghostIconStyle,
 		s.Background(selectedColor), s.TextColor(s.Palette.Text))
@@ -77,7 +97,8 @@ func refreshGhostStyles() {
 		s.Width(32), s.Height(32), s.Align(s.Center), s.Justify(s.Center),
 		s.Radius(6), s.TextColor(s.Palette.TextMuted),
 		s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)),
-		s.Pressed(s.Background(selectedColor), s.TextColor(s.Palette.Text)),
+		s.Pressed(s.Background(selectedColor), s.TextColor(s.Palette.Text), s.Opacity(0.84)),
+		microMotion(),
 	)
 }
 

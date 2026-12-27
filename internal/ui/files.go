@@ -364,7 +364,8 @@ func (a *App) fileContentView(tv *ThreadView) {
 	// content) or it paints nothing.
 	h := float32(160)
 	if f.LineCount > 0 {
-		if want := float32(f.LineCount)*18 + 24; want > h {
+		lineH := a.codeFontDIP() * 1.45
+		if want := float32(f.LineCount)*lineH + 24; want > h {
 			h = want
 		}
 	}
@@ -372,7 +373,7 @@ func (a *App) fileContentView(tv *ThreadView) {
 		h = 480
 	}
 	ui.Box().Style(s.Width(s.Fill), s.Height(h)).Children(func() {
-		editor.View(fileEditorState(f)).Style(s.Width(s.Fill), s.Height(s.Fill))
+		editor.View(a.fileEditorState(f)).Style(s.Width(s.Fill), s.Height(s.Fill))
 	})
 }
 
@@ -392,11 +393,23 @@ func (a *App) copyFilePath(tv *ThreadView, p string) {
 	})
 }
 
-// fileEditorState builds the read-only editor.State for an open file.
+// fileEditorState builds the read-only editor.State for an open file
+// with the default 13 DIP code font (tests and plain callers).
 func fileEditorState(f *protocol.FileReadResponse) *editor.State {
+	return fileEditorStateAt(f, 13)
+}
+
+func (a *App) fileEditorState(f *protocol.FileReadResponse) *editor.State {
+	return fileEditorStateAt(f, a.codeFontDIP())
+}
+
+func fileEditorStateAt(f *protocol.FileReadResponse, size float32) *editor.State {
 	buf := editor.NewBuffer(f.Content)
 	buf.SetLanguage(editor.LanguageFor(f.Path))
-	return &editor.State{Buffer: buf, ReadOnly: true, LineNumbers: editor.LineNumbersOn}
+	return &editor.State{
+		Buffer: buf, ReadOnly: true, LineNumbers: editor.LineNumbersOn,
+		Font: editor.Font{Size: size},
+	}
 }
 
 func humanBytes(n int64) string {

@@ -327,6 +327,19 @@ func openPhoneDrawer(t *testing.T, tt *ui.Tester) {
 	waitUI(t, tt, func() bool { return textsHave(tt, "Workspaces") })
 }
 
+// openPhoneSettings opens the drawer, taps Settings and advances daily
+// past the drawer close transition so the section nav is clickable.
+func openPhoneSettings(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	openPhoneDrawer(t, tt)
+	click(t, tt, "Settings")
+	for range 4 {
+		tt.Advance(150 * time.Millisecond)
+		tt.Frame()
+	}
+	waitUI(t, tt, func() bool { return textsHave(tt, "Connections") })
+}
+
 // clickPhoneSession picks a session row from the open phone drawer and
 // advances past the drawer close animation.
 func clickPhoneSession(t *testing.T, tt *ui.Tester, label string) {

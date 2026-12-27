@@ -15,6 +15,7 @@ func TestAgentsTabShowsSavedFeedback(t *testing.T) {
 	m.hostInfo = protocol.HostInfo{OS: "linux", Arch: "amd64", PiPath: "/usr/bin/pi", PiFound: true}
 	a := NewApp()
 	a.SetConfigStore(store)
+	a.SetLocalEndpoint("http://127.0.0.1:51234", "loctok")
 	a.SetEndpoint("http://127.0.0.1:7777", "tok")
 	a.SetBackend(m)
 	a.newWorkCtx()
