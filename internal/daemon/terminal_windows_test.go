@@ -49,6 +49,9 @@ func TestHelperTerminalConPTY(t *testing.T) {
 	go func() {
 		<-sigCh
 		fmt.Print("ctrl-c-seen\r\n")
+		// Give ConPTY a moment to forward the console output before
+		// the process exits and tears the pseudoconsole down.
+		time.Sleep(200 * time.Millisecond)
 		os.Exit(0)
 	}()
 	fmt.Print("shell ready\r\n")
