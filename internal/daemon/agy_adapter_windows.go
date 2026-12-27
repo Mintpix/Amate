@@ -3,6 +3,7 @@
 package daemon
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -34,17 +36,80 @@ type winAgyProcess struct {
 	closeInOnce  sync.Once
 	closeOutOnce sync.Once
 
+	writeMu     sync.Mutex
+	win32Input  atomic.Bool
+	modeProbeMu sync.Mutex
+	modeProbe   []byte
+
 	procMu   sync.Mutex
 	proc     windows.Handle
 	waitOnce sync.Once
 	waitErr  error
 }
 
-func (p *winAgyProcess) ReadOutput(buf []byte) (int, error) { return p.outputRead.Read(buf) }
+// win32CtrlC is the ConPTY win32-input-mode key sequence for Ctrl+C:
+// VK_C (67), scan code 46, UnicodeChar ETX (3), LEFT_CTRL_PRESSED (8).
+const win32CtrlC = "\x1b[67;46;3;1;8;1_\x1b[67;46;3;0;8;1_"
 
+func (p *winAgyProcess) ReadOutput(buf []byte) (int, error) {
+	n, err := p.outputRead.Read(buf)
+	if n > 0 && !p.win32Input.Load() {
+		p.modeProbeMu.Lock()
+		p.modeProbe = append(p.modeProbe, buf[:n]...)
+		if bytes.Contains(p.modeProbe, []byte("\x1b[?9001h")) {
+			p.win32Input.Store(true)
+			p.modeProbe = nil
+		} else if len(p.modeProbe) > 32 {
+			p.modeProbe = append([]byte(nil), p.modeProbe[len(p.modeProbe)-32:]...)
+		}
+		p.modeProbeMu.Unlock()
+	}
+	return n, err
+}
+
+func writeAll(f *os.File, b []byte) error {
+	for len(b) > 0 {
+		n, err := f.Write(b)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return errors.New("short write to ConPTY input")
+		}
+		b = b[n:]
+	}
+	return nil
+}
+
+// WriteInput writes terminal input to the pseudoconsole. Once ConPTY
+// has requested win32-input-mode (it emits CSI ?9001h at startup), ETX
+// is emitted as a real Ctrl+C key sequence so cooked console programs
+// receive CTRL_C_EVENT instead of a literal 0x03 byte.
 func (p *winAgyProcess) WriteInput(b []byte) error {
-	_, err := p.inputWrite.Write(b)
-	return err
+	if len(b) == 0 {
+		return nil
+	}
+	p.writeMu.Lock()
+	defer p.writeMu.Unlock()
+	if !p.win32Input.Load() || !bytes.ContainsRune(b, 0x03) {
+		return writeAll(p.inputWrite, b)
+	}
+	for len(b) > 0 {
+		i := bytes.IndexByte(b, 0x03)
+		if i < 0 {
+			return writeAll(p.inputWrite, b)
+		}
+		if i > 0 {
+			if err := writeAll(p.inputWrite, b[:i]); err != nil {
+				return err
+			}
+		}
+		if err := writeAll(p.inputWrite, []byte(win32CtrlC)); err != nil {
+			return err
+		}
+		b = b[i+1:]
+	}
+	return nil
 }
 
 func (p *winAgyProcess) Resize(cols, rows int) error {

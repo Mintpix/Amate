@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"strings"
@@ -151,6 +152,36 @@ func waitConPTYTermDead(t *testing.T, h *TerminalHub, id string) {
 		time.Sleep(15 * time.Millisecond)
 	}
 	t.Fatalf("terminal %s still alive", id)
+}
+
+func TestTerminalConPTYWin32CtrlCInputEncoding(t *testing.T) {
+	read := func(win32 bool, input string) string {
+		t.Helper()
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := &winAgyProcess{inputWrite: w}
+		p.win32Input.Store(win32)
+		if err := p.WriteInput([]byte(input)); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		got, err := io.ReadAll(r)
+		_ = r.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(got)
+	}
+	if got := read(false, "a\x03b"); got != "a\x03b" {
+		t.Fatalf("pre-win32 input = %q", got)
+	}
+	if got := read(true, "a\x03b"); got != "a"+win32CtrlC+"b" {
+		t.Fatalf("win32 input = %q", got)
+	}
 }
 
 func TestTerminalConPTYConsoleInputResizeExit(t *testing.T) {

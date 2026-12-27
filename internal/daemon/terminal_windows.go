@@ -23,7 +23,10 @@ func defaultShell() string {
 func (p *winAgyProcess) Read(b []byte) (int, error) { return p.ReadOutput(b) }
 
 func (p *winAgyProcess) Write(b []byte) (int, error) {
-	return p.inputWrite.Write(b)
+	if err := p.WriteInput(b); err != nil {
+		return 0, err
+	}
+	return len(b), nil
 }
 
 func (p *winAgyProcess) cancelRead()  { p.CancelRead() }
