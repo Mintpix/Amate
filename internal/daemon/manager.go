@@ -136,8 +136,8 @@ func (m *Manager) HostInfo() protocol.HostInfo {
 	if agy.Warning != "" {
 		info.Warnings = append(info.Warnings, "agy: "+agy.Warning)
 	}
-	if runtime.GOOS == "windows" {
-		info.Warnings = append(info.Warnings, "agy: interactive PTY unavailable on windows; agy sessions cannot start on this host")
+	if w := conPTYHostWarning(); w != "" {
+		info.Warnings = append(info.Warnings, w)
 	}
 	return info
 }

@@ -137,8 +137,9 @@ Store 串行化 seq 分配 + 文件追加，因此 `events.jsonl` 顺序始终�
   `pi_found`/`agy_found` 只表示已解析到入口命令路径（直接可执行
   目标，或尚未解析成功的受控 shell 回退）；它不代表命令已实际
   启动或启动成功，需结合 `*_is_shim`/`*_shim_resolved`/`warnings`
-  判断解析质量。Windows 上即使发现 `agy`，也会在 `warnings` 中
-  明确说明交互式 PTY 不可用、agy 会话无法启动。
+  判断解析质量。Windows（支持 ConPTY 的版本）与 Unix 同样支持 `agy`
+  会话；主机信息不再一律附加 Windows PTY 不可用警告，仅在旧版
+  Windows 缺少 ConPTY 入口时列出对应能力警告。
 - `GET /api/v1/fs/dirs?path=<dir>` —— 主机目录浏览，返回规范化的
   `path`（符号链接解析后的真实路径）、`parent`、仅真实子目录的
   `entries`（`name`、`path`、`is_git`，隐藏 `.git`/`.amate-worktrees`）
@@ -406,9 +407,9 @@ RPC 模式没有会话头部记录；会话 id / 文件来自 `get_state`。运�
 
 ### `agy`——PTY + hook + transcript
 
-未修改的 `agy` 二进制在真实 PTY（`creack/pty`）中，子环境携带
-`AMATE_DAEMON_URL`、`AMATE_SESSION_ID`、`AMATE_TOKEN`。一个小的
-`amate hook` 转发器（见下文“Hook 接线”）注册到会话的 hook 配置，
+未修改的 `agy` 二进制在真实 PTY（Unix `creack/pty`，Windows 纯 Go
+ConPTY）中，子环境携带 `AMATE_DAEMON_URL`、`AMATE_SESSION_ID`、
+`AMATE_TOKEN`。一个小的 hook 转发器（见下文“Hook 接线”）注册到会话的 hook 配置，
 把每个 hook 负载 POST 到 `POST /api/v1/hooks/agy`，并按 agy 的
 hook 结果 schema 把守护进程的 JSON 答案打印到 stdout。
 
@@ -451,21 +452,42 @@ hook 上 `bind`：优先解析为同目录的 `transcript_full.jsonl`
 文本）；`Abort` 写 `\x03`。`Snapshot()` 返回最近终端文本的有界
 （64 KiB）环形缓冲——transcript 数据不可用时的回退 UI。
 
+Windows 适配器与 Unix 共享同一生命周期（hook 注册/释放、transcript、
+审批、输入/尺寸/快照/关闭与并发互斥），仅 PTY 传输由 ConPTY 实现：
+通过 `CreatePseudoConsole`/`ResizePseudoConsole`/`ClosePseudoConsole`
+与 `UpdateProcThreadAttribute(PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE)`
+创建子进程，使用同步管道与经校验/去重/排序的显式双 NUL UTF-16
+环境块；子进程自然退出后立即关闭 pseudoconsole 让输出排空并到达
+EOF，最终流回放携带 `Closed` 标记。pseudoconsole 句柄的 resize 与
+关闭互斥并在关闭前清零，避免复用已关闭句柄；重复 `Start` 明确
+拒绝；关闭路径先终止进程，再关闭写入端并限定时间等待排空，避免
+阻塞写阻止终止。旧版 Windows 缺少 ConPTY 入口时 `Start` 明确报错
+而不是 panic，且仅在能力探测失败时由 HostInfo 提示警告。独立 shell
+终端在 Windows 仍使用普通 stdin/stdout 管道，与 agy ConPTY 路径
+互不混淆。
+
 ### Hook 接线（agy）
 
 `agy` 运行 hook 命令，每个事件在 stdin/stdout 上交换一个 JSON 文档
 （输入携带 `hookEventName`、`conversationId`、`transcriptPath`、
 `toolCall`、`error`、`cwd`、...；输出是事件的结果 schema）。转发器
-入口是 `amate hook`（stdin JSON → 带
-`Authorization: Bearer $AMATE_TOKEN` 的 `POST /api/v1/hooks/agy`
-→ stdout JSON）。
+入口是 `amate hook`，或桌面可执行文件的专用 `hook` 参数（stdin JSON
+→ 带 `Authorization: Bearer $AMATE_TOKEN` 的
+`POST /api/v1/hooks/agy` → stdout JSON）。桌面入口在 MyGo/Local
+初始化前分派，直接复用 `internal/hookforward`；Windows 上 GUI 与 CLI
+文件名大小写不敏感相同，因此 Local 显式以带平台引号的
+`ManagerOptions.AgyHookCommand` 指向当前桌面可执行文件。
 
 注册：会话 `Start` 时，适配器把单个 `"amate"` 条目合并进
 `<workspace>/.agents/hooks.json`（按 agy 的 `agy-customizations`
 技能文档，这是工作区定制根）。注册是**硬性要求**——没有它 `Start`
 失败，因为没有 hook 的 agy 是没有审批门的代理。转发器命令解析顺序：
-`cfg.HookCommand`（测试）、守护进程可执行文件旁的 `bin/amate`、
-PATH 上的 `amate`——没有静默回退。
+`cfg.HookCommand`（测试/Local 显式设置）；Unix 默认先找守护进程可
+执行文件旁的 `amate`、PATH 上的 `amate`；Windows 默认找同目录的
+`amate.exe`、PATH 上的 `amate.exe`。两者都不回退当前可执行文件，
+因为守护进程本身没有 `hook` 分派；桌面 Local 显式设置带平台引号的
+当前可执行文件 + `hook`（避免误调用同名 GUI）。无可用入口时明确
+失败，没有静默回退。
 
 注册由**一个**覆盖整个注册表操作的全局锁协调——查找、引用计数、
 文件 IO 和释放——因此同一工作区的并发会话绝不能拆分注册或交错

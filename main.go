@@ -27,6 +27,11 @@ func nativeThemeFor(store *config.Store) mygo.ThemeSource {
 }
 
 func main() {
+	// Dedicated hook argument dispatch happens before MyGo or Local
+	// initialization so an agent hook never opens the GUI window.
+	if handled, code := maybeForwardHook(os.Args, os.Stdin, os.Stdout); handled {
+		os.Exit(code)
+	}
 	a := amateui.NewApp()
 	// Persisted hosts/settings; degrades to memory-only where the
 	// platform has no config dir.

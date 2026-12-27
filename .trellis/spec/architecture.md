@@ -23,8 +23,10 @@
      JSONL；支持 `prompt`、`steer`、`follow_up`、`abort`、
      `get_state`、`extension_ui_request`/`extension_ui_response`、
      `agent_settled`）。
-   - **`agy`**：真实 PTY（`//go:build !android && !ios`）运行未修改的
-     官方 `agy` 二进制 + 自定义 `amate hook`
+   - **`agy`**：真实 PTY（Unix `creack/pty` / Windows 纯 Go ConPTY，
+     `//go:build !android && !ios`）运行未修改的
+     官方 `agy` 二进制 + 自定义 `amate hook`（桌面 Local 显式使用
+     当前可执行文件的内置 `hook` 参数；守护进程默认不猜测当前可执行文件）
      （`SessionStart`、`PreInvocation`、`PreToolUse` 始终输出显式
      `{"decision":"allow"}` 或桥接的 `"deny"`，`PostToolUse`、
      `Stop`）+ 实时 `transcript_full.jsonl` 跟踪器，把结构化消息

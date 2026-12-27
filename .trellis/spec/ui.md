@@ -29,10 +29,13 @@ MyGo 客户端是单代码库原生应用（`main.go` + `internal/ui`），通�
 | `main_mobile.go` | 移动空实现（零 daemon 依赖） | `android || ios` |
 
 仅宿主代码（`internal/daemon`、`cmd/`）带 `!android && !ios`；
-`internal/daemon` 支持 Windows 编译：PTY/信号拆 `_unix.go` /
-`_windows.go`，Windows 终端降级为 `os.Pipe`（无窗口 resize，标为
-metadata no-op），agy 附件与 PTY 操作失败时明确报
-`interactive PTY unavailable on windows`，绝不 panic。
+`internal/daemon` 支持 Windows 编译：共享 agy 生命周期在
+`agy_adapter.go`，PTY 传输按平台拆分（Unix `creack/pty`，Windows 纯 Go
+ConPTY 且 `CGO_ENABLED=0`）。Windows 独立 shell 终端仍使用
+`os.Pipe`（无窗口 resize，标为 metadata no-op）；agy 在 Windows 通过
+ConPTY 支持启动、交互输入、resize、快照、hook 与 bounded 关闭，
+旧版系统缺少 ConPTY 入口时明确报错而不 panic。桌面入口在启动 UI 前
+分派 `hook` 参数，Local 显式传入带平台引号的 agy hook 命令。
 
 ## 主题与图标（`theme.go`、`icons.go`）
 
@@ -214,8 +217,7 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
 - **Agents**：进入时刷新 `Backend.HostInfo`（`GET /api/v1/host/info`），
   显示 `pi`/`agy` 探测路径与 `found`/`not found`/`shim resolved`
   徽章（主机 OS/arch 显示在 About）；`info.Warnings` 全部作为独立警告文本展示（不
-  仅在未找到时显示，也不把 pi 的警告归到 agy，因此 Windows 上已找到
-  agy 但 PTY 不可用的警告仍可见）。可保存 `pi`/`agy` 可执行路径覆盖：
+  仅在未找到时显示，也不把 pi 的警告归到 agy）。可保存 `pi`/`agy` 可执行路径覆盖：
   desktop 回调在现有 `daemon.Manager` 上原子更新加锁的路径快照，
   **不重启 daemon、不改变端点/令牌、不中断已有会话**；`HostInfo` 与
   新建会话读取同一份快照，已有适配器保持原配置；启动时从配置载入，
@@ -223,15 +225,20 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   界面明确提示覆盖仅作用于桌面 Local，远程 daemon 与移动端保持
   自己的路径。可设默认 Agent `pi|agy` 与审批模式 `auto|manual`
   （持久化）。`Refresh detection` 重新拉取主机信息。
-- **新建会话草稿隔离**：New session 弹窗使用独立的
+- **新建会话草稿与错误恢复**：New session 弹窗使用独立的
   `newAgentSel`/`newManualAppr` 草稿信号，打开时从持久化默认值
   初始化；临时切换 Agent/审批后取消或提交都不会写回默认值，
   `CreateSessionRequest` 使用草稿值；从 `Browse…` 返回保留草稿，
-  重新打开从保存的默认值重置。
+  重新打开从保存的默认值重置。选择 `pi`/`agy` 分段选项绝不会关闭
+  弹窗；提交只触发创建请求，成功后才关闭并选中新会话。创建失败
+  （例如 agy 启动失败）时弹窗保持打开，保留 cwd/agent/审批草稿，
+  在弹窗内持久显示可读错误并允许重试；请求进行中禁用重复提交和
+  `Browse…`，关闭/取消/重开/切换主机递增请求序号并取消在途上下文，
+  迟到的回调不得改写 UI 或会话列表。
 - **Sidebar**：分组/平铺（`SidebarGrouped`）、显示 Needs You
   区块（`ShowNeedsYou`）与 `Reset split widths`（重置为 248/320）
   均即时生效、落盘并更新几何；宽度记忆仍走原有 `PaneWidths`。
-- **About**：显示 `Amate 0.2.3`（与 CLI/MCP 共享
+- **About**：显示 `Amate 0.2.4`（与 CLI/MCP 共享
   `internal/version.Number` 常量）、主机 OS/arch、经 `connHost`
   脱敏的 `Daemon: host:port — healthy` 状态与项目链接
   `https://github.com/Mintpix/Amate`；不展示任何令牌或完整 URL。

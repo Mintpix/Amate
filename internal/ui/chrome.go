@@ -250,6 +250,7 @@ func (a *App) View() {
 			a.onDirBrowserClosed()
 		}
 	})
+	a.watchNewSessionDialog()
 	sideSeen := false
 	ui.Watch(a.sidebarWidth.Get, func(_, _ float32) {
 		if sideSeen {

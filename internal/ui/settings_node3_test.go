@@ -112,7 +112,7 @@ func TestSettingsAgentsDetectionOverridesAndDefaults(t *testing.T) {
 		}
 		mb.hostInfo.Warnings = []string{
 			"pi: configured shim detail",
-			"agy: interactive PTY unavailable on windows; agy sessions cannot start on this host",
+			"agy: trusted cmd.exe shim fallback",
 		}
 	})
 	var gotPi, gotAgy string
@@ -125,7 +125,7 @@ func TestSettingsAgentsDetectionOverridesAndDefaults(t *testing.T) {
 		return textsHave(tt, "/usr/local/bin/pi") && textsHave(tt, "/opt/agy/bin/agy") &&
 			textsHave(tt, "shim resolved") && textsHave(tt, "found") &&
 			textsHave(tt, "pi: configured shim detail") &&
-			textsHave(tt, "agy: interactive PTY unavailable on windows; agy sessions cannot start on this host") &&
+			textsHave(tt, "agy: trusted cmd.exe shim fallback") &&
 			textsHave(tt, "Overrides apply only to the desktop's built-in Local daemon. Remote hosts and mobile devices keep their own executable paths.")
 	})
 	typeInto(t, tt, "pi executable override", `C:\Tools\pi.exe`)

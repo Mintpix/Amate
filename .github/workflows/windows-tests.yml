@@ -1,0 +1,71 @@
+name: Windows Tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'internal/daemon/**'
+      - 'internal/hookforward/**'
+      - 'internal/ui/**'
+      - 'main*.go'
+      - 'hook_entry*.go'
+      - 'cmd/**'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/windows-tests.yml'
+  pull_request:
+    paths:
+      - 'internal/daemon/**'
+      - 'internal/hookforward/**'
+      - 'internal/ui/**'
+      - 'main*.go'
+      - 'hook_entry*.go'
+      - 'cmd/**'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/windows-tests.yml'
+  workflow_dispatch:
+
+jobs:
+  windows-conpty:
+    runs-on: windows-latest
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build all packages
+        run: go build ./...
+      - name: Test Windows ConPTY agy adapter
+        run: >-
+          go test -count=1 -v
+          -run "TestAgyAdapterConPTY|TestWindowsAgy|TestConPTYProbe"
+          ./internal/daemon
+      - name: Test Windows env and hook command
+        run: >-
+          go test -count=1 -v
+          -run "TestBuildWindowsEnvBlock|TestHookCommandWindows"
+          ./internal/daemon
+      - name: Test Windows host info capability
+        run: >-
+          go test -count=1 -v
+          -run "TestHostInfoConPTY"
+          ./internal/daemon
+      - name: Test Windows server agy session and hook
+        run: >-
+          go test -count=1 -v
+          -run "TestServerAgySessionAndHook"
+          ./internal/daemon
+      - name: Test Windows hook dispatch and hook forwarding
+        run: >-
+          go test -count=1 -v
+          -run "TestMaybeForwardHook|TestLocalAgyHookCommand|TestHook"
+          . ./cmd/amate
+      - name: Test New Session modal UI regressions
+        run: >-
+          go test -count=1 -v
+          -run "TestNewSession"
+          ./internal/ui

@@ -6,16 +6,13 @@
 package main
 
 import (
-	"bytes"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"os/exec"
-	"time"
 
+	"amate/internal/hookforward"
 	appversion "amate/internal/version"
 )
 
@@ -175,111 +172,8 @@ func doctor(out *outWriter) int {
 // to an explicit deny. Other events degrade to "{}" so the agent
 // continues without injected steps.
 func hookForwarder(in io.Reader, out *outWriter) int {
-	daemonURL := os.Getenv("AMATE_DAEMON_URL")
-	sessionID := os.Getenv("AMATE_SESSION_ID")
-	token := os.Getenv("AMATE_TOKEN")
-
-	payload, err := io.ReadAll(in)
-	if err != nil {
-		// Read was interrupted mid-event: we cannot know whether
-		// this was a PreToolUse, so fail closed (deny) — never
-		// emit "{}" for a partial event.
-		out.printf("%s\n", `{"decision":"deny","reason":"hook input read failed"}`)
-		return 0
-	}
-	if len(bytes.TrimSpace(payload)) == 0 {
-		out.print("{}\n")
-		return 0
-	}
-
-	// The agy event name lives inside the payload as hookEventName.
-	var head struct {
-		Event string `json:"hookEventName"`
-	}
-	parseOK := json.Unmarshal(payload, &head) == nil
-	isPreTool := head.Event == "PreToolUse" || !parseOK
-
-	writeFailClosed := func(reason string) int {
-		if isPreTool {
-			res, _ := json.Marshal(map[string]any{
-				"decision": "deny", "reason": reason})
-			out.printf("%s\n", res)
-		} else {
-			out.print("{}\n")
-		}
-		return 0 // exit 0: a nonzero exit would fail the hook OPEN
-	}
-
-	if !parseOK {
-		// Cannot read the event name — it may be a PreToolUse. Fail
-		// closed (deny) BEFORE forwarding anything to the daemon.
-		return writeFailClosed("unparseable hook payload")
-	}
-
-	if daemonURL == "" {
-		return writeFailClosed("AMATE_DAEMON_URL unset")
-	}
-
-	body := map[string]any{
-		"session_id": sessionID,
-		"event":      head.Event,
-		"payload":    json.RawMessage(payload),
-	}
-	data, err := json.Marshal(body)
-	if err != nil {
-		return writeFailClosed(err.Error())
-	}
-
-	req, err := http.NewRequest("POST", daemonURL+"/api/v1/hooks/agy", bytes.NewReader(data))
-	if err != nil {
-		return writeFailClosed(err.Error())
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	// PreToolUse in manual mode blocks on a human decision, so allow a
-	// long but bounded wait (hooks.json gives the command 600s).
-	client := &http.Client{Timeout: 120 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		return writeFailClosed("daemon unreachable: " + err.Error())
-	}
-	defer func() { _ = resp.Body.Close() }() // best-effort release
-	resBody, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return writeFailClosed(err.Error())
-	}
-	if resp.StatusCode != http.StatusOK {
-		return writeFailClosed(fmt.Sprintf("daemon status %d", resp.StatusCode))
-	}
-	resBody = bytes.TrimSpace(resBody)
-	if !validHookResult(resBody, head.Event == "PreToolUse") {
-		return writeFailClosed("daemon returned an invalid hook result")
-	}
-	out.printf("%s\n", resBody)
+	hookforward.Forward(in, out)
 	return 0
-}
-
-// validHookResult checks the daemon answered with a JSON object, and
-// for PreToolUse that it carries a usable `decision` enum — anything
-// else would fail open inside agy.
-func validHookResult(body []byte, isPreTool bool) bool {
-	res := map[string]any{}
-	if err := json.Unmarshal(body, &res); err != nil {
-		return false
-	}
-	if res == nil { // JSON `null`
-		return false
-	}
-	if !isPreTool {
-		return true
-	}
-	switch res["decision"] {
-	case "allow", "deny", "ask", "force_ask":
-		return true
-	}
-	return false
 }
 
 func main() {

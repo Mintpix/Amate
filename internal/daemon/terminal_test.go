@@ -398,7 +398,7 @@ func TestAgySessionPTYAttach(t *testing.T) {
 	waitStreamText(t, s, cur, "echo: hi there")
 
 	adapter.fdMu.Lock()
-	f := adapter.ptmx
+	f := adapter.proc.(*unixAgyProcess).ptmx
 	adapter.fdMu.Unlock()
 	assertPTYNonblock(t, f)
 	if err := adapter.ResizePTY(90, 30); err != nil {

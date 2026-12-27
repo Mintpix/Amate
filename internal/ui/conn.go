@@ -269,6 +269,9 @@ func (a *App) beginWith(b Backend, req connectReq) {
 	a.dirLoading.Set(false)
 	a.dirReady.Set(false)
 	a.cwdIn.Set("")
+	a.cancelNewSessionRequest()
+	a.newSessDlg.Set(false)
+	a.newSessErr.Set("")
 
 	ctx := a.newWorkCtx()
 	a.run(func() {

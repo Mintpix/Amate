@@ -4,24 +4,18 @@ package daemon
 
 import (
 	"os"
-	"runtime"
 	"testing"
 
 	"amate/internal/protocol"
 )
 
-// requireAgyPTY skips on Windows: the Windows agy adapter explicitly
-// reports that a real PTY is unavailable, so PTY-backed session tests
-// only apply to Unix hosts.
+// requireAgyPTY is kept as a capability hook for PTY-backed session
+// tests; Windows ConPTY supports the same fake agy helper.
 func requireAgyPTY(t *testing.T) {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("agy requires a real PTY (unix only)")
-	}
 }
 
-// fakeAgyConfig builds the shared agy test config on every platform;
-// the fake process itself (TestHelperAgyPTY) only exists on unix.
+// fakeAgyConfig builds the shared agy test config on every platform.
 func fakeAgyConfig(t *testing.T, mode protocol.ApprovalMode) AgyConfig {
 	t.Helper()
 	return AgyConfig{

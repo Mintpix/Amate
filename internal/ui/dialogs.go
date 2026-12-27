@@ -16,12 +16,43 @@ import (
 func (a *App) openNewSessionDialog() {
 	a.drawerOpen.Set(false)
 	a.sheetOpen.Set(false)
+	a.cancelNewSessionRequest()
 	// Initialize the per-dialog draft from persisted defaults without
 	// sharing the Settings signals: temporary changes in New session
 	// must never rewrite defaults (and Cancel leaves them untouched).
+	a.newSessErr.Set("")
 	a.newAgentSel.Set(a.agentSel.Peek())
 	a.newManualAppr.Set(a.manualAppr.Peek())
 	a.newSessDlg.Set(true)
+}
+
+// cancelNewSessionRequest invalidates any in-flight create callback,
+// cancels its work context, and clears the busy guard. The persistent
+// error signal is left alone so reopening after Browse preserves it.
+func (a *App) cancelNewSessionRequest() {
+	a.newSessSeq++
+	if a.newSessCancel != nil {
+		a.newSessCancel()
+		a.newSessCancel = nil
+	}
+	a.newSessBusy.Set(false)
+}
+
+// onNewSessionDialogClosed handles × / Cancel / Escape / backdrop for
+// the New session modal: stale callbacks must never mutate the UI.
+func (a *App) onNewSessionDialogClosed() {
+	a.cancelNewSessionRequest()
+}
+
+// watchNewSessionDialog registers the modal close watcher.
+func (a *App) watchNewSessionDialog() {
+	newSessSeen := false
+	ui.Watch(a.newSessDlg.Get, func(open, _ bool) {
+		if newSessSeen && !open {
+			a.onNewSessionDialogClosed()
+		}
+		newSessSeen = true
+	})
 }
 
 func dialogHeader(title, closeLabel string, close func()) {
@@ -67,10 +98,12 @@ func (a *App) newSessionDialog() {
 		fieldLabel("Working directory (optional)")
 		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
 			ui.TextInput(a.cwdIn).Placeholder("/path/to/workspace").Label("Working directory")
-			ghostButton("Browse…").Label("Browse working directory").OnClick(func() {
-				a.newSessDlg.Set(false)
-				a.openDirBrowser(dirModeSession, true)
-			})
+			ghostButton("Browse…").Label("Browse working directory").
+				Disabled(func() bool { return a.newSessBusy.Get() }).
+				OnClick(func() {
+					a.newSessDlg.Set(false)
+					a.openDirBrowser(dirModeSession, true)
+				})
 		})
 		fieldLabel("Agent")
 		agentSeg := ui.Segmented(a.newAgentSel, "pi", "agy")
@@ -78,12 +111,18 @@ func (a *App) newSessionDialog() {
 		agentSeg.Choice(0).Label("New session agent: pi")
 		agentSeg.Choice(1).Label("New session agent: agy")
 		ui.Switch(a.newManualAppr, "Manual approvals")
+		ui.Show(func() bool { return a.newSessErr.Get() != "" }, func() {
+			ui.Text(a.newSessErr).Label("New session error").
+				Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+		})
+		ui.Show(a.newSessBusy.Get, func() {
+			ui.Text("Creating session…").Style(smallMuted)
+		})
 		ui.Row().Style(s.Gap(8), s.Justify(s.End), s.Padding(4, 0, 0, 0)).Children(func() {
 			ghostButton("Cancel").OnClick(func() { a.newSessDlg.Set(false) })
-			ui.PrimaryButton("Create session").OnClick(func() {
-				a.newSessDlg.Set(false)
-				a.createSession()
-			})
+			ui.PrimaryButton("Create session").
+				Disabled(func() bool { return a.newSessBusy.Get() }).
+				OnClick(a.createSession)
 		})
 	})
 }

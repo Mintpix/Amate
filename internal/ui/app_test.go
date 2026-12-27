@@ -74,6 +74,9 @@ type mockBackend struct {
 	dirErrs        map[string]error
 	dirCalls       []string
 	createReqs     []protocol.CreateSessionRequest
+	createErr      error
+	createGate     chan struct{}
+	createEntered  chan struct{}
 	deleted        []string
 }
 
@@ -137,8 +140,25 @@ func (m *mockBackend) ListSessions(ctx context.Context) ([]protocol.SessionInfo,
 }
 func (m *mockBackend) CreateSession(ctx context.Context, req protocol.CreateSessionRequest) (protocol.SessionInfo, error) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	m.createReqs = append(m.createReqs, req)
+	gate := m.createGate
+	entered := m.createEntered
+	err := m.createErr
+	m.mu.Unlock()
+	if entered != nil {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+	}
+	if gate != nil {
+		<-gate
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err != nil {
+		return protocol.SessionInfo{}, err
+	}
 	info := protocol.SessionInfo{ID: fmt.Sprintf("s-%d", len(m.sessions)+1), Agent: req.Agent,
 		Cwd: req.Cwd, ApprovalMode: req.ApprovalMode, Status: protocol.StatusIdle}
 	m.sessions = append(m.sessions, info)

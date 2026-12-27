@@ -68,6 +68,11 @@ type App struct {
 	manualAppr    *ui.Signal[bool]
 	newAgentSel   *ui.Signal[int]
 	newManualAppr *ui.Signal[bool]
+	newSessErr    *ui.Signal[string]
+	newSessBusy   *ui.Signal[bool]
+	newSessSeq    int
+	newSessCancel context.CancelFunc
+	newSessDone   chan struct{} // optional test seam: closed after create post is queued
 
 	connErr      *ui.Signal[string]
 	persistErr   *ui.Signal[string] // a save that failed after a live connect
@@ -205,6 +210,8 @@ func NewApp() *App {
 		manualAppr:     ui.NewSignal(false),
 		newAgentSel:    ui.NewSignal(0),
 		newManualAppr:  ui.NewSignal(false),
+		newSessErr:     ui.NewSignal(""),
+		newSessBusy:    ui.NewSignal(false),
 		connErr:        ui.NewSignal(""),
 		persistErr:     ui.NewSignal(""),
 		connDetail:     ui.NewSignal(""),

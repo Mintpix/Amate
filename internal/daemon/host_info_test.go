@@ -128,15 +128,35 @@ func TestHostInfoMissingOverrideWarns(t *testing.T) {
 	if info.PiFound || info.AgyFound {
 		t.Fatalf("missing overrides should not be found: %+v", info)
 	}
-	if len(info.Warnings) < 2 {
-		t.Fatalf("expected warnings for pi and agy: %+v", info.Warnings)
+	wantWarnings := 2
+	if conPTYHostWarning() != "" {
+		wantWarnings++
+	}
+	if len(info.Warnings) != wantWarnings {
+		t.Fatalf("expected pi/agy warnings plus optional ConPTY warning: %+v", info.Warnings)
 	}
 	joined := strings.Join(info.Warnings, "\n")
 	if !strings.Contains(joined, "pi") || !strings.Contains(joined, "agy") {
 		t.Fatalf("warnings: %v", info.Warnings)
 	}
-	if runtime.GOOS == "windows" && !strings.Contains(strings.ToLower(joined), "pty") {
-		t.Fatalf("windows host info must disclose agy PTY unavailability: %v", info.Warnings)
+	if w := conPTYHostWarning(); w != "" && !strings.Contains(joined, w) {
+		t.Fatalf("HostInfo missing ConPTY warning %q: %v", w, info.Warnings)
+	}
+}
+
+// The ConPTY capability warning is present only when this Windows
+// version lacks the ConPTY entry points; supported hosts stay clean.
+func TestHostInfoConPTYWarningMatchesCapability(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "no-such-pi")
+	ts := hostTestServer(t, "", missing, missing)
+	info := decodeHostInfo(t, getWithToken(t, ts.URL+"/api/v1/host/info", ""))
+	joined := strings.Join(info.Warnings, "\n")
+	w := conPTYHostWarning()
+	if w == "" && strings.Contains(joined, "ConPTY unavailable on this Windows version") {
+		t.Fatalf("unexpected ConPTY warning on supported host: %v", info.Warnings)
+	}
+	if w != "" && !strings.Contains(joined, w) {
+		t.Fatalf("missing ConPTY warning %q: %v", w, info.Warnings)
 	}
 }
 

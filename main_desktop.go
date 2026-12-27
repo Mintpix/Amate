@@ -61,10 +61,11 @@ func startLocalDaemonManaged(ctx context.Context, piPath, agyPath string) (url, 
 	daemonURL := "http://" + ln.Addr().String()
 
 	mgr := daemon.NewManager(store, daemon.ManagerOptions{
-		DaemonURL: daemonURL,
-		Token:     token,
-		PiPath:    piPath,
-		AgyPath:   agyPath,
+		DaemonURL:      daemonURL,
+		Token:          token,
+		PiPath:         piPath,
+		AgyPath:        agyPath,
+		AgyHookCommand: localAgyHookCommand(),
 	})
 	srv := daemon.NewServer(mgr, token)
 	httpSrv := &http.Server{
@@ -107,6 +108,17 @@ func startLocalDaemonManaged(ctx context.Context, piPath, agyPath string) (url, 
 	}
 	updatePaths = func(pi, agy string) { mgr.UpdateAgentPaths(pi, agy) }
 	return daemonURL, token, updatePaths, stop, nil
+}
+
+// localAgyHookCommand points agy hooks at this desktop executable
+// with the dedicated hook argument; on Windows this avoids relying on
+// PATH resolution of the case-insensitively identical GUI binary.
+func localAgyHookCommand() string {
+	exe, err := os.Executable()
+	if err != nil || exe == "" {
+		return ""
+	}
+	return daemon.HookCommandForExecutable(exe)
 }
 
 // resolveLocalDataDir picks the persistent Local-mode data directory:

@@ -263,12 +263,16 @@ func (a *App) forgetSession(id string) {
 }
 
 func (a *App) createSession() {
+	if a.newSessBusy.Peek() {
+		return
+	}
 	b := a.backend
 	if b == nil {
-		a.connErr.Set("connect to a daemon first")
+		a.newSessErr.Set("Connect to a daemon before creating a session")
 		return
 	}
 	gen := a.connGen
+	seq := a.newSessSeq
 	agent := protocol.AgentPi
 	if a.newAgentSel.Peek() == 1 {
 		agent = protocol.AgentAgy
@@ -277,21 +281,44 @@ func (a *App) createSession() {
 	if a.newManualAppr.Peek() {
 		req.ApprovalMode = protocol.ApprovalManual
 	}
-	ctx := a.workCtxOrBG()
+	ctx, cancel := context.WithCancel(a.workCtxOrBG())
+	a.newSessCancel = cancel
+	a.newSessErr.Set("")
+	a.newSessBusy.Set(true)
 	var info protocol.SessionInfo
 	var cerr error
-	a.guarded(gen, func() {
+	done := a.newSessDone
+	a.newSessDone = nil
+	a.guardedDone(gen, done, func() {
 		info, cerr = b.CreateSession(ctx, req)
-	}, nil, func() {
+	}, func() bool { return seq == a.newSessSeq && a.newSessDlg.Peek() }, func() {
+		cancel()
+		a.newSessCancel = nil
+		a.newSessBusy.Set(false)
 		if cerr != nil {
-			a.connErr.Set(cerr.Error())
+			a.newSessErr.Set("Could not create session: " + cerr.Error() + ". Check agent settings and try again.")
 			return
 		}
+		a.newSessErr.Set("")
+		a.newSessDlg.Set(false)
 		list := append([]protocol.SessionInfo(nil), a.sessions.Peek()...)
-		list = append(list, info)
+		found := false
+		for _, si := range list {
+			if si.ID == info.ID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			list = append(list, info)
+		}
 		a.sessionsSeq++
 		a.sessions.Set(list)
-		a.threads[info.ID] = NewSessionThread(info)
+		if th := a.threads[info.ID]; th != nil {
+			th.Info = info
+		} else {
+			a.threads[info.ID] = NewSessionThread(info)
+		}
 		a.noteSessionMeta(info)
 		a.threadsVer.Set(a.threadsVer.Peek() + 1)
 		a.sessionsVer.Set(a.sessionsVer.Peek() + 1)
