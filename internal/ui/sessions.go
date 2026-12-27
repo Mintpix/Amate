@@ -1,0 +1,383 @@
+// Sessions, streaming, prompts, and approvals.
+package ui
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"amate/internal/protocol"
+
+	"github.com/egoist/mygo/ui"
+)
+
+func (a *App) refreshSessions(gen int, b Backend) {
+	ctx := a.workCtx
+	if ctx == nil {
+		return
+	}
+	a.sessionsSeq++
+	seq := a.sessionsSeq
+	var list []protocol.SessionInfo
+	var err error
+	a.guarded(gen, func() {
+		list, err = b.ListSessions(ctx)
+	}, func() bool { return seq == a.sessionsSeq }, func() {
+		if err != nil {
+			if ctx.Err() == nil {
+				a.sessionsErr.Set(err.Error())
+			}
+			return
+		}
+		a.sessionsErr.Set("")
+		seen := make(map[string]bool, len(list))
+		for i, info := range list {
+			seen[info.ID] = true
+			th := a.threads[info.ID]
+			if th == nil {
+				th = NewSessionThread(info)
+				a.threads[info.ID] = th
+			} else {
+				// A slow list reply must not regress status that SSE
+				// already advanced past the server's snapshot.
+				if th.LastSeq() > info.LastSeq {
+					info.Status = th.Info.Status
+					info.NeedsYouReason = th.Info.NeedsYouReason
+				}
+				list[i] = info
+				th.Info = info
+			}
+			if tv := a.views[info.ID]; tv != nil {
+				a.syncThread(tv)
+			}
+		}
+		a.sessions.Set(list)
+		for id := range a.threads {
+			if seen[id] {
+				continue
+			}
+			a.forgetSession(id)
+		}
+		a.threadsVer.Set(a.threadsVer.Peek() + 1)
+	})
+}
+
+func (a *App) refreshNeedsYou(gen int, b Backend) {
+	ctx := a.workCtx
+	if ctx == nil {
+		return
+	}
+	a.needsSeq++
+	seq := a.needsSeq
+	var items []protocol.NeedsYouItem
+	var nerr error
+	a.guarded(gen, func() {
+		items, nerr = b.NeedsYou(ctx)
+	}, func() bool { return seq == a.needsSeq }, func() {
+		if nerr == nil {
+			a.needsYou.Set(items)
+		}
+	})
+}
+
+func (a *App) refreshActive() {
+	if a.backend == nil {
+		return
+	}
+	gen, b := a.connGen, a.backend
+	a.refreshSessions(gen, b)
+	a.refreshNeedsYou(gen, b)
+	id := a.activeID.Peek()
+	if id == "" {
+		return
+	}
+	if th := a.threads[id]; th != nil {
+		a.startStream(gen, b, th)
+	}
+}
+
+func (a *App) startPoll(gen int, b Backend) {
+	if !a.async || a.workCtx == nil {
+		return
+	}
+	ctx := a.workCtx
+	go func() {
+		tick := time.NewTicker(5 * time.Second)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				a.post(func() {
+					if a.live(gen) {
+						a.refreshSessions(gen, b)
+						a.refreshNeedsYou(gen, b)
+					}
+				})
+			}
+		}
+	}()
+}
+
+func (a *App) activeThread() *SessionThread {
+	return a.threads[a.activeID.Get()]
+}
+
+func (a *App) selectSession(id string) {
+	if id == "" {
+		return
+	}
+	old := a.activeID.Peek()
+	if old != id {
+		if old != "" {
+			a.drafts[old] = a.composer.Peek()
+		}
+		a.activeID.Set(id)
+		a.composer.Set(a.drafts[id])
+	}
+	a.drawerOpen.Set(false)
+	a.sheetOpen.Set(false)
+	a.approvalIn = map[string]*ui.Signal[string]{}
+	a.inspSeq++
+	a.ptySeq++
+	a.gitSeq++
+	a.filesSeq++
+	a.gitDiffSeq++
+	th := a.threads[id]
+	if th == nil {
+		th = NewSessionThread(protocol.SessionInfo{ID: id})
+		a.threads[id] = th
+	}
+	a.threadView(id)
+	if tv := a.views[id]; tv != nil {
+		tv.Git.ConfirmDiscard.Set("")
+	}
+	// Keep the open inspector across session switches (Condr behavior),
+	// downgrading a stale PTY pane to Git, then reload the actually
+	// open pane for the new session.
+	a.prunePanes()
+	if p := a.inspector.Peek(); p != paneNone {
+		a.loadPane(p)
+	} else if a.sheetOpen.Peek() && a.sheetPane.Peek() != paneNone {
+		a.loadPane(a.sheetPane.Peek())
+	}
+	if a.backend != nil {
+		a.startStream(a.connGen, a.backend, th)
+	}
+}
+
+func (a *App) startStream(gen int, b Backend, th *SessionThread) {
+	if a.stream.cancel != nil {
+		a.stream.cancel()
+		a.stream = streamCtl{}
+	}
+	parent := a.workCtx
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithCancel(parent)
+	a.streamSeq++
+	seq := a.streamSeq
+	a.stream = streamCtl{ctx: ctx, cancel: cancel, sid: th.Info.ID, seq: seq,
+		replayDone: make(chan struct{})}
+	a.replayAndStream(gen, b, th, ctx, seq)
+}
+
+func (a *App) replayAndStream(gen int, b Backend, th *SessionThread, sctx context.Context, sseq int) {
+	sid := th.Info.ID
+	done := a.stream.replayDone
+	a.run(func() {
+		res, err := b.Events(sctx, sid, th.LastSeq())
+		a.post(func() {
+			if !a.live(gen) || a.activeID.Peek() != sid || a.stream.seq != sseq || sctx.Err() != nil {
+				return
+			}
+			if err == nil {
+				th.ApplyEvents(res.Events)
+				a.syncThreadByID(sid)
+			}
+		})
+		close(done)
+		if sctx.Err() != nil || !a.async {
+			return
+		}
+		go a.streamLoop(gen, b, th, sid, sctx, sseq)
+	})
+}
+
+func (a *App) streamLoop(gen int, b Backend, th *SessionThread, sid string, ctx context.Context, sseq int) {
+	backoff := 200 * time.Millisecond
+	for {
+		_, err := b.StreamEvents(ctx, sid, th.LastSeq(), func(ev protocol.Event) {
+			a.post(func() {
+				if a.live(gen) && a.activeID.Peek() == sid && a.stream.seq == sseq && ctx.Err() == nil {
+					th.ApplyEvent(ev)
+					a.syncThreadByID(sid)
+				}
+			})
+		})
+		if ctx.Err() != nil {
+			return
+		}
+		a.post(func() {
+			if err != nil && ctx.Err() == nil && a.live(gen) && a.activeID.Peek() == sid && a.stream.seq == sseq {
+				a.connErr.Set(err.Error())
+			}
+		})
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(backoff):
+			if backoff *= 2; backoff > 3*time.Second {
+				backoff = 3 * time.Second
+			}
+		}
+	}
+}
+
+func (a *App) forgetSession(id string) {
+	delete(a.threads, id)
+	delete(a.views, id)
+	delete(a.drafts, id)
+	a.closeSessionTerminals(id)
+	if a.activeID.Peek() != id {
+		return
+	}
+	a.activeID.Set("")
+	a.inspector.Set(paneNone)
+	a.sheetOpen.Set(false)
+	a.composer.Set("")
+	a.streamSeq++
+	if a.stream.cancel != nil {
+		a.stream.cancel()
+		a.stream = streamCtl{}
+	}
+	a.inspSeq++
+	a.ptySeq++
+	a.gitSeq++
+	a.filesSeq++
+	a.gitDiffSeq++
+}
+
+func (a *App) createSession() {
+	b := a.backend
+	if b == nil {
+		a.connErr.Set("connect to a daemon first")
+		return
+	}
+	gen := a.connGen
+	agent := protocol.AgentPi
+	if a.agentSel.Peek() == 1 {
+		agent = protocol.AgentAgy
+	}
+	req := protocol.CreateSessionRequest{Agent: agent, Cwd: strings.TrimSpace(a.cwdIn.Peek())}
+	if a.manualAppr.Peek() {
+		req.ApprovalMode = protocol.ApprovalManual
+	}
+	ctx := a.workCtxOrBG()
+	var info protocol.SessionInfo
+	var cerr error
+	a.guarded(gen, func() {
+		info, cerr = b.CreateSession(ctx, req)
+	}, nil, func() {
+		if cerr != nil {
+			a.connErr.Set(cerr.Error())
+			return
+		}
+		list := append([]protocol.SessionInfo(nil), a.sessions.Peek()...)
+		list = append(list, info)
+		a.sessionsSeq++
+		a.sessions.Set(list)
+		a.threads[info.ID] = NewSessionThread(info)
+		a.selectSession(info.ID)
+	})
+}
+
+func (a *App) deleteSession(id string) {
+	b := a.backend
+	if b == nil {
+		return
+	}
+	gen := a.connGen
+	ctx := a.workCtxOrBG()
+	var derr error
+	a.guarded(gen, func() {
+		derr = b.DeleteSession(ctx, id)
+	}, nil, func() {
+		if derr != nil {
+			return
+		}
+		a.forgetSession(id)
+		list := a.sessions.Peek()
+		out := make([]protocol.SessionInfo, 0, len(list))
+		for _, si := range list {
+			if si.ID != id {
+				out = append(out, si)
+			}
+		}
+		a.sessionsSeq++
+		a.sessions.Set(out)
+	})
+}
+
+func (a *App) sendPrompt() {
+	text := strings.TrimSpace(a.composer.Peek())
+	id := a.activeID.Peek()
+	th := a.threads[id]
+	if text == "" || id == "" || th == nil || a.backend == nil {
+		return
+	}
+	running := th.Info.Status == protocol.StatusRunning
+	gen := a.connGen
+	b := a.backend
+	a.composer.Set("")
+	a.drafts[id] = ""
+	a.callError(gen, func(ctx context.Context) error {
+		return b.SendPrompt(ctx, id, text, running)
+	})
+}
+
+func (a *App) abortActive() {
+	if a.backend == nil || a.activeID.Peek() == "" {
+		return
+	}
+	gen, id := a.connGen, a.activeID.Peek()
+	b := a.backend
+	a.callError(gen, func(ctx context.Context) error {
+		return b.Abort(ctx, id)
+	})
+}
+
+func (a *App) sendKeys(keys string) {
+	if a.backend == nil || a.activeID.Peek() == "" {
+		return
+	}
+	gen, id := a.connGen, a.activeID.Peek()
+	b := a.backend
+	a.callError(gen, func(ctx context.Context) error {
+		return b.SendKeys(ctx, id, keys)
+	})
+}
+
+func (a *App) approvalSignal(id string) *ui.Signal[string] {
+	if s, ok := a.approvalIn[id]; ok {
+		return s
+	}
+	s := ui.NewSignal("")
+	a.approvalIn[id] = s
+	return s
+}
+
+func (a *App) resolveApproval(req *protocol.ApprovalRequest, dec protocol.ResolveApprovalRequest) {
+	if a.backend == nil || req == nil {
+		return
+	}
+	gen := a.connGen
+	reqID := req.ID
+	b := a.backend
+	a.approvalSignal(reqID).Set("")
+	a.callError(gen, func(ctx context.Context) error {
+		return b.ResolveApproval(ctx, reqID, dec)
+	})
+}

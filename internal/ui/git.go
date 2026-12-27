@@ -49,27 +49,29 @@ func (a *App) loadGitPane(gen int, id string, tv *ThreadView, pseq int, ctx cont
 		close(done)
 		return
 	}
-	a.run(func() {
-		st, serr := b.GitStatus(ctx, id)
-		log, lerr := b.GitLog(ctx, id, 30)
-		err := serr
+	var (
+		st  protocol.GitStatus
+		log protocol.GitLogResponse
+		err error
+	)
+	a.guardedDone(gen, done, func() {
+		var lerr error
+		st, err = b.GitStatus(ctx, id)
+		log, lerr = b.GitLog(ctx, id, 30)
 		if err == nil {
 			err = lerr
 		}
-		a.post(func() {
-			if !a.live(gen) || a.activeID.Peek() != id || a.gitSeq != pseq {
-				return
-			}
-			tv.Git.Busy.Set(false)
-			if err != nil && ctx.Err() == nil {
-				tv.Git.Err.Set(err.Error())
-				return
-			}
-			tv.Git.Err.Set("")
-			tv.Git.Status.Set(&st)
-			tv.Git.Log.Set(&log)
-		})
-		close(done)
+	}, func() bool {
+		return a.activeID.Peek() == id && a.gitSeq == pseq
+	}, func() {
+		tv.Git.Busy.Set(false)
+		if err != nil && ctx.Err() == nil {
+			tv.Git.Err.Set(err.Error())
+			return
+		}
+		tv.Git.Err.Set("")
+		tv.Git.Status.Set(&st)
+		tv.Git.Log.Set(&log)
 	})
 }
 
@@ -102,18 +104,18 @@ func (a *App) loadGitDiff(sid string, staged bool, path string) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	a.run(func() {
-		d, err := b.DiffScoped(ctx, sid, staged, path)
-		a.post(func() {
-			if !a.live(gen) || a.activeID.Peek() != sid || a.gitDiffSeq != seq {
-				return
-			}
-			if err != nil && ctx.Err() == nil {
-				tv.Git.Err.Set(err.Error())
-				return
-			}
-			tv.Git.Patch.Set(&d)
-		})
+	var d protocol.WorkspaceDiff
+	var derr error
+	a.guarded(gen, func() {
+		d, derr = b.DiffScoped(ctx, sid, staged, path)
+	}, func() bool {
+		return a.activeID.Peek() == sid && a.gitDiffSeq == seq
+	}, func() {
+		if derr != nil && ctx.Err() == nil {
+			tv.Git.Err.Set(derr.Error())
+			return
+		}
+		tv.Git.Patch.Set(&d)
 	})
 }
 
@@ -171,24 +173,23 @@ func (a *App) gitMutation(sid string, fn func(context.Context, Backend) error, a
 	tv.Git.ConfirmDiscard.Set("")
 	tv.Git.Patch.Set(nil)
 	a.gitDiffSeq++
-	a.run(func() {
-		err := fn(ctx, b)
-		a.post(func() {
-			if !a.live(gen) || a.views[sid] != tv {
-				return
-			}
-			tv.Git.Writing.Set(false)
-			if err != nil {
-				tv.Git.Err.Set(err.Error())
-				return
-			}
-			for _, f := range after {
-				f()
-			}
-			if a.activeID.Peek() == sid {
-				a.loadPane(paneGit)
-			}
-		})
+	var merr error
+	a.guarded(gen, func() {
+		merr = fn(ctx, b)
+	}, func() bool {
+		return a.views[sid] == tv
+	}, func() {
+		tv.Git.Writing.Set(false)
+		if merr != nil {
+			tv.Git.Err.Set(merr.Error())
+			return
+		}
+		for _, f := range after {
+			f()
+		}
+		if a.activeID.Peek() == sid {
+			a.loadPane(paneGit)
+		}
 	})
 }
 

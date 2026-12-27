@@ -1,0 +1,234 @@
+// Inspector: pane icons/labels, meta line, and the Diff/Brief/PTY
+// inspector bodies.
+package ui
+
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
+)
+
+// paneIcon is the rail and pane-header icon for an inspector pane.
+func paneIcon(p inspectorPane) *ui.SVG {
+	switch p {
+	case paneFiles:
+		return iconFiles
+	case paneGit:
+		return iconGitCommit
+	case paneDiff:
+		return iconDiff
+	case paneBrief:
+		return iconBrief
+	case panePTY:
+		return iconPty
+	}
+	return iconDot
+}
+
+// paneLabel names an inspector pane for accessibility.
+func paneLabel(p inspectorPane) string {
+	switch p {
+	case paneFiles:
+		return "Files"
+	case paneGit:
+		return "Git"
+	case paneDiff:
+		return "Diff"
+	case paneBrief:
+		return "Brief"
+	case panePTY:
+		return "PTY"
+	}
+	return "Inspector"
+}
+
+// inspectorPane is the right column's surface; the fixed rail lives
+// beside it (wideView) so collapsing never hides the rail.
+func (a *App) inspectorPane() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0),
+		s.Background(chromeColor),
+		s.BorderWidth(s.Pad(0, 0, 0, 1)), s.BorderColor(borderColor)).Children(func() {
+		// Viewer header: pane icon + name, refresh and close.
+		ui.Row().Style(paneHeaderStyle).Children(func() {
+			ui.Dynamic(func() {
+				ui.Icon(paneIcon(a.inspector.Get())).Style(s.Width(14), s.Height(14),
+					s.TextColor(s.Palette.TextMuted))
+			})
+			ui.Text(func() string { return paneLabel(a.inspector.Get()) }).
+				Style(s.FontWeight(s.Medium), s.SingleLine(true))
+			ui.Text(func() string { return a.paneMeta(a.inspector.Get()) }).
+				Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted),
+					s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
+			iconButton(iconRefresh, "Reload pane").Tooltip("Reload").
+				OnClick(func() { a.loadPane(a.inspector.Peek()) })
+			iconButton(iconClose, "Close pane").Tooltip("Close").
+				OnClick(func() { a.inspector.Set(paneNone) })
+		})
+		ui.ScrollView().Style(s.Grow(1), s.Padding(10)).Children(func() {
+			// Rebind on session AND pane so a session switch remounts
+			// the pane against the new threadView.
+			ui.DynamicOn(a.activeID.Get, func(id string) {
+				if id == "" {
+					return
+				}
+				ui.DynamicOn(a.inspector.Get, func(p inspectorPane) { a.inspectorView(p) })
+			})
+		})
+	})
+}
+
+// paneMeta is the viewer header's secondary text per pane: the
+// session's Git branch, the open Files dir, or the PTY id.
+func (a *App) paneMeta(p inspectorPane) string {
+	a.threadsVer.Get()
+	tv := a.views[a.activeID.Peek()]
+	if tv == nil {
+		return ""
+	}
+	switch p {
+	case paneGit, paneDiff:
+		if st := tv.Git.Status.Get(); st != nil && st.Branch != "" {
+			return st.Branch
+		}
+		if d := tv.Diff.Get(); d != nil && d.Branch != "" {
+			return d.Branch
+		}
+		th := a.threads[a.activeID.Peek()]
+		if th != nil {
+			return th.Info.Branch
+		}
+	case paneFiles:
+		if f := tv.Files.File.Get(); f != nil {
+			return f.Path
+		}
+		if d := tv.Files.Path.Get(); d != "" {
+			return "/" + d
+		}
+		return "/"
+	case paneBrief:
+		if b := tv.Brief.Get(); b != nil {
+			return b.Title
+		}
+	case panePTY:
+		if id := a.activeID.Peek(); id != "" {
+			return id
+		}
+	}
+	return ""
+}
+
+func (a *App) inspectorView(p inspectorPane) {
+	switch p {
+	case paneDiff:
+		a.diffInspector()
+	case paneBrief:
+		a.briefInspector()
+	case paneGit:
+		a.gitInspector()
+	case paneFiles:
+		a.filesInspector()
+	case panePTY:
+		a.ptyInspector()
+	default:
+		ui.Text("Choose Diff, Git, Files, Brief or PTY.").Style(muted)
+	}
+}
+
+func (a *App) diffInspector() {
+	tv := a.threadView(a.activeID.Peek())
+	ui.Show(func() bool { return tv.PaneErr.Get() != "" }, func() {
+		ui.Text(tv.PaneErr).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+	})
+	ui.Show(func() bool { return tv.Diff.Get() == nil }, func() {
+		ui.Text("Loading diff…").Style(muted)
+	}, func() {
+		ui.Dynamic(func() {
+			d := tv.Diff.Get()
+			if d == nil {
+				return
+			}
+			ui.Text("Workspace diff").Style(s.FontWeight(s.Semibold))
+			ui.Text(func() string {
+				if d.Branch != "" {
+					return d.Branch
+				}
+				return d.Cwd
+			}).Style(smallMuted)
+			ui.ScrollView().Style(s.Grow(1), s.Gap(6)).Children(func() {
+				for _, f := range d.Files {
+					file := f
+					open := ui.NewSignal(false)
+					ui.Column().Style(cardStyle, s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
+						ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+							ui.Icon(gitMark(file.Status)).Style(s.Width(13), s.Height(13),
+								gitMarkColor(file.Status))
+							ui.Text(file.Path).Style(s.FontSize(12), s.Grow(1), s.MinWidth(0),
+								s.SingleLine(true), s.Ellipsis("…"))
+							ui.Text(diffCounts(file.Added, file.Removed)).Style(s.FontSize(11),
+								s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+							ui.Button(func() string {
+								if open.Get() {
+									return "Hide"
+								}
+								return "Show"
+							}).OnClick(func() { open.Set(!open.Get()) })
+						})
+						ui.Show(open, func() {
+							a.patchView(file.Patch, 240)
+						})
+					})
+				}
+				if len(d.Files) == 0 {
+					ui.Text("Working tree clean").Style(muted)
+				}
+			})
+		})
+	})
+}
+
+func (a *App) briefInspector() {
+	tv := a.threadView(a.activeID.Peek())
+	ui.Show(func() bool { return tv.Brief.Get() == nil }, func() {
+		ui.Text("No brief for this session.").Style(muted)
+	}, func() {
+		ui.Dynamic(func() {
+			b := tv.Brief.Get()
+			if b == nil {
+				return
+			}
+			ui.Text(b.Goal).Style(smallMuted)
+			ui.ScrollView().Style(s.Grow(1)).Children(func() {
+				markdown.View(b.PlanMarkdown, &a.md)
+			})
+			if len(b.AcceptanceCriteria) > 0 {
+				ui.Text("Acceptance").Style(gitSectionStyle)
+				for i, c := range b.AcceptanceCriteria {
+					ui.Row().Style(s.Gap(6)).Children(func() {
+						ui.Icon(iconCheck).Style(s.Width(12), s.Height(12),
+							s.TextColor(successColor))
+						ui.Textf("%d. %s", i+1, c).Style(s.FontSize(12), s.Grow(1))
+					})
+				}
+			}
+		})
+	})
+}
+
+func (a *App) ptyInspector() {
+	tv := a.threadView(a.activeID.Peek())
+	ui.Show(func() bool { return tv.SnapErr.Get() != "" }, func() {
+		ui.Text(tv.SnapErr).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+	})
+	// Dark mono snapshot surface, as the terminal workspace.
+	ui.ScrollView().Style(s.Grow(1), s.Padding(6), s.Radius(8),
+		s.Background(deepTerminalBg)).Children(func() {
+		ui.Text(tv.Snapshot).Selectable().Style(s.Font("monospace"), s.FontSize(11),
+			s.TextColor(terminalFg))
+	})
+	ui.Row().Style(s.Gap(4), s.Overflow(s.ScrollX), s.Padding(4, 0, 0, 0)).Children(func() {
+		for _, key := range []string{"Enter", "Esc", "y", "n", "1", "2", "Ctrl-C"} {
+			k := key
+			ui.Button(k).OnClick(func() { a.sendKeys(k) })
+		}
+	})
+}

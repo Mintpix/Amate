@@ -44,10 +44,14 @@ func (a *App) loadFilesPane(gen int, id string, tv *ThreadView, pseq int, ctx co
 	if f := tv.Files.File.Peek(); f != nil {
 		openFile = f.Path
 	}
-	a.run(func() {
-		tree, err := b.FileTree(ctx, id, dir)
-		var file *protocol.FileReadResponse
-		var ferr error
+	var (
+		tree protocol.FileTreeResponse
+		err  error
+		file *protocol.FileReadResponse
+		ferr error
+	)
+	a.guardedDone(gen, done, func() {
+		tree, err = b.FileTree(ctx, id, dir)
 		if err == nil && openFile != "" {
 			f, e := b.ReadFile(ctx, id, openFile)
 			if e == nil {
@@ -56,29 +60,26 @@ func (a *App) loadFilesPane(gen int, id string, tv *ThreadView, pseq int, ctx co
 				ferr = e
 			}
 		}
-		a.post(func() {
-			if !a.live(gen) || a.activeID.Peek() != id || a.filesSeq != pseq {
-				return
+	}, func() bool {
+		return a.activeID.Peek() == id && a.filesSeq == pseq
+	}, func() {
+		tv.Files.Busy.Set(false)
+		if err != nil && ctx.Err() == nil {
+			tv.Files.Err.Set(err.Error())
+			return
+		}
+		tv.Files.Err.Set("")
+		tv.Files.Tree.Set(&tree)
+		// Deliver the re-read only while the same file is still
+		// open; a Back click since the request started wins.
+		cur := tv.Files.File.Peek()
+		if openFile != "" && cur != nil && cur.Path == openFile {
+			if ferr != nil {
+				tv.Files.Err.Set(ferr.Error())
+			} else if file != nil {
+				tv.Files.File.Set(file)
 			}
-			tv.Files.Busy.Set(false)
-			if err != nil && ctx.Err() == nil {
-				tv.Files.Err.Set(err.Error())
-				return
-			}
-			tv.Files.Err.Set("")
-			tv.Files.Tree.Set(&tree)
-			// Deliver the re-read only while the same file is still
-			// open; a Back click since the request started wins.
-			cur := tv.Files.File.Peek()
-			if openFile != "" && cur != nil && cur.Path == openFile {
-				if ferr != nil {
-					tv.Files.Err.Set(ferr.Error())
-				} else if file != nil {
-					tv.Files.File.Set(file)
-				}
-			}
-		})
-		close(done)
+		}
 	})
 }
 
@@ -127,19 +128,19 @@ func (a *App) filesOpenFile(sid, filePath string) {
 	}
 	tv.Files.Busy.Set(true)
 	tv.Files.Err.Set("")
-	a.run(func() {
-		f, err := b.ReadFile(ctx, sid, filePath)
-		a.post(func() {
-			if !a.live(gen) || a.activeID.Peek() != sid || a.filesSeq != seq {
-				return
-			}
-			tv.Files.Busy.Set(false)
-			if err != nil && ctx.Err() == nil {
-				tv.Files.Err.Set(err.Error())
-				return
-			}
-			tv.Files.File.Set(&f)
-		})
+	var f protocol.FileReadResponse
+	var ferr error
+	a.guarded(gen, func() {
+		f, ferr = b.ReadFile(ctx, sid, filePath)
+	}, func() bool {
+		return a.activeID.Peek() == sid && a.filesSeq == seq
+	}, func() {
+		tv.Files.Busy.Set(false)
+		if ferr != nil && ctx.Err() == nil {
+			tv.Files.Err.Set(ferr.Error())
+			return
+		}
+		tv.Files.File.Set(&f)
 	})
 }
 
