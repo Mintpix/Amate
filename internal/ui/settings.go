@@ -208,7 +208,7 @@ func (a *App) settingsView() {
 		ui.DynamicOn(a.winSize.Get, func(sz ui.Size) {
 			wide := sz.Width >= 720
 			body := func() {
-				ui.ScrollView().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+				ui.ScrollView().Label("Settings content").Style(s.Grow(1), s.MinWidth(0)).Children(func() {
 					ui.DynamicOn(a.settingsTab.Get, func(tab int) {
 
 						switch tab {
@@ -455,27 +455,29 @@ func (a *App) settingsSidebar() {
 	})
 }
 
-// settingsChoices renders a compact single-choice group as wrapping
-// buttons so all labels stay reachable at large font sizes on phones.
-func (a *App) settingsChoices(selected *ui.Signal[int], labels []string) ui.Element {
-	return ui.Row().Style(s.Gap(4), s.Wrap(true), s.Align(s.Center)).Children(func() {
-		for i, label := range labels {
-			idx, name := i, label
-			ui.ButtonBase().Label(name).Style(s.Dynamic(func() s.Attr {
-				base := s.Of(s.Padding(4, 10), s.Radius(6), s.FontSize(13),
-					s.Background(raisedColor), s.TextColor(s.Palette.TextMuted),
-					s.BorderWidth(1), s.BorderColor(borderColor),
-					s.Hover(s.Background(hoverColor)), microMotion())
-				if selected.Get() == idx {
-					return s.Of(base, s.Background(selectedColor),
-						s.BorderColor(s.Palette.Accent), s.TextColor(s.Palette.Text))
-				}
-				return base
-			})).OnClick(func() { selected.Set(idx) }).Children(func() {
+// settingsChoices renders a radio group as wrapping segments so all
+// labels stay reachable at large font sizes on phones while keeping
+// arrow-key navigation and assistive selection semantics.
+func (a *App) settingsChoices(selected *ui.Signal[int], group string, labels []string) ui.Element {
+	seg := ui.SegmentedBase(selected)
+	seg.Group.Label(group).Style(s.Width(s.Fill), s.Gap(4), s.Wrap(true), s.Align(s.Center)).Children(func() {
+		for _, label := range labels {
+			name := label
+			seg.Segment().Label(name).Style(s.Of(
+				s.MinHeight(32), s.Padding(5, 10), s.Radius(6), s.FontSize(13),
+				s.Background(raisedColor), s.TextColor(s.Palette.TextMuted),
+				s.BorderWidth(1), s.BorderColor(borderColor),
+				s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)),
+				s.Pressed(s.Background(selectedColor), s.TextColor(s.Palette.Text)),
+				s.Checked(s.Background(selectedColor), s.TextColor(s.Palette.Text),
+					s.BorderColor(s.Palette.Accent)),
+				microMotion(),
+			)).Children(func() {
 				ui.Text(name).Style(s.SingleLine(true))
 			})
 		}
 	})
+	return seg.Group
 }
 
 // selectThemeIndex applies one of the five persisted schemes live.
@@ -526,16 +528,24 @@ func (a *App) settingsAppearance() {
 			})
 		}
 		ui.Text("Interface font size").Style(s.FontWeight(s.Semibold))
-		a.settingsChoices(a.fontSel, []string{"12", "13", "14", "15", "16", "17", "18"})
+		a.settingsChoices(a.fontSel, "Font size", []string{"12", "13", "14", "15", "16", "17", "18"})
 		ui.Text("Interface density").Style(s.FontWeight(s.Semibold))
-		a.settingsChoices(a.densitySel, []string{"Compact", "Comfortable", "Spacious"})
+		a.settingsChoices(a.densitySel, "Density", []string{"Compact", "Comfortable", "Spacious"})
 		ui.Text("Spacing, row heights and control padding follow density across the whole workbench.").Style(smallMuted)
 		ui.Text("Terminal & code font size").Style(s.FontWeight(s.Semibold))
 		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-			ghostPillButton("−").Label("Decrease code font").OnClick(func() { a.adjustCodeFont(-1) })
+			codeStep := func(symbol, label string, delta float32) ui.Element {
+				return ui.ButtonBase().Label(label).Style(s.Of(ghostPillStyle,
+					s.Width(32), s.Height(32), s.MinHeight(32),
+					s.Align(s.Center), s.Justify(s.Center),
+				)).OnClick(func() { a.adjustCodeFont(delta) }).Children(func() {
+					ui.Text(symbol).Style(s.SingleLine(true), s.FontSize(14))
+				})
+			}
+			codeStep("−", "Decrease code font", -1)
 			ui.Text(func() string { return fmt.Sprintf("%.0f px", a.codeFontSel.Get()) }).
 				Style(s.Font("monospace"), s.FontWeight(s.Semibold), s.Padding(3, 8))
-			ghostPillButton("+").Label("Increase code font").OnClick(func() { a.adjustCodeFont(1) })
+			codeStep("+", "Increase code font", 1)
 			ui.Text("10–22 px").Style(smallMuted)
 		})
 		ui.Text("Applies to Markdown code blocks, the file viewer, and terminals.").Style(smallMuted)

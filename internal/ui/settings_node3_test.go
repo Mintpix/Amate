@@ -684,14 +684,9 @@ func TestPhoneNeedsYouToggleHidesTopBarAlertAndSidebarSection(t *testing.T) {
 	if _, ok := tt.Find("Needs you"); ok {
 		t.Fatal("phone top bar still shows Needs you after disabling")
 	}
-	a.drawerOpen.Set(true)
-	for range 4 {
-		tt.Advance(150 * time.Millisecond)
-		tt.Frame()
-	}
-	waitUI(t, tt, func() bool { return textsHave(tt, "Workspaces") })
-	if _, ok := tt.Find("Needs you"); ok {
-		t.Fatal("phone drawer still shows Needs you after disabling")
+	openPhoneDrawer(t, tt)
+	if _, ok := tt.Find("Needs you ("); ok {
+		t.Fatal("phone drawer still shows Needs you section after disabling")
 	}
 	click(t, tt, "Settings")
 	for range 4 {
@@ -717,12 +712,25 @@ func TestPhoneNeedsYouToggleHidesTopBarAlertAndSidebarSection(t *testing.T) {
 
 func TestPhoneSettingsNavTouchTargetsAtFont18Spacious(t *testing.T) {
 	a, _, tt := seedShotApp(t, 390, 844, true)
-	a.fontSizeSel.Set(18)
-	a.applyDensity("spacious")
+	openPhoneSettings(t, tt)
+	click(t, tt, "Appearance")
+	waitUI(t, tt, func() bool {
+		tt.Frame()
+		return a.settingsTab.Peek() == 1 && textsHave(tt, "Theme: GitHub Dark")
+	})
+	click(t, tt, "Spacious")
+	waitUI(t, tt, func() bool {
+		return a.densitySel.Peek() == 2 && a.density == "spacious" &&
+			a.cfg().Density() == "spacious"
+	})
+	click(t, tt, "18")
+	waitUI(t, tt, func() bool {
+		return a.fontSel.Peek() == 6 && a.fontSizeSel.Peek() == 18 &&
+			a.cfg().FontSize() == 18
+	})
 	for range 3 {
 		tt.Frame()
 	}
-	openPhoneSettings(t, tt)
 	for _, sec := range settingsSections {
 		r, ok := tt.Find(sec.title)
 		if !ok {
@@ -732,6 +740,49 @@ func TestPhoneSettingsNavTouchTargetsAtFont18Spacious(t *testing.T) {
 			t.Fatalf("settings nav %q clipped or too small at 390: %+v", sec.title, r)
 		}
 	}
+	for _, size := range []string{"12", "13", "14", "15", "16", "17", "18"} {
+		r, ok := tt.Find(size)
+		if !ok || r.W <= 0 || r.H < 30 || r.X < -0.5 || r.X+r.W > 391 || r.Y+r.H > 845 {
+			t.Fatalf("font choice %q clipped or too small at 18/spacious: %+v ok=%v", size, r, ok)
+		}
+	}
+	scrollSettingsToLabel(t, tt, "Spacious")
+	if !tt.Checked("Spacious") {
+		t.Fatal("Spacious is not the checked density choice at 390 DIP")
+	}
+	for _, name := range []string{"Compact", "Comfortable", "Spacious"} {
+		r, ok := tt.Find(name)
+		if !ok || r.W <= 0 || r.H < 30 {
+			t.Fatalf("density choice %q too small: %+v ok=%v", name, r, ok)
+		}
+	}
+	click(t, tt, "Comfortable")
+	waitUI(t, tt, func() bool {
+		return a.densitySel.Peek() == 1 && a.cfg().Density() == "comfortable"
+	})
+	click(t, tt, "Spacious")
+	waitUI(t, tt, func() bool {
+		return a.densitySel.Peek() == 2 && a.cfg().Density() == "spacious"
+	})
+	scrollSettingsToLabel(t, tt, "Increase code font")
+	for _, name := range []string{"Decrease code font", "Increase code font"} {
+		r, ok := tt.Find(name)
+		if !ok || r.W < 30 || r.H < 30 {
+			t.Fatalf("code font button %q too small: %+v ok=%v", name, r, ok)
+		}
+	}
+	before := a.codeFontSel.Peek()
+	click(t, tt, "Increase code font")
+	waitUI(t, tt, func() bool {
+		return a.codeFontSel.Peek() == before+1 &&
+			a.cfg().CodeFontSize() == before+1
+	})
+	scrollSettingsToLabel(t, tt, "Decrease code font")
+	click(t, tt, "Decrease code font")
+	waitUI(t, tt, func() bool {
+		return a.codeFontSel.Peek() == before &&
+			a.cfg().CodeFontSize() == before
+	})
 	click(t, tt, "About")
 	waitUI(t, tt, func() bool {
 		return a.settingsTab.Peek() == 6 && textsHave(tt, "Reset preferences")

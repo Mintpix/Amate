@@ -125,9 +125,9 @@ Local 显式传入带平台引号的 agy hook 命令。
   不显示原始端点 URL。Offline 卡与首启卡共用居中可滚动容器。
 - **Settings 中心**（整列替换工作区）：固定七分区左导航
   `Connections` / `Appearance` / `Agents` / `Chat & Composer` /
-  `Sidebar` / `Shortcuts` / `About`（窄屏改为两行换行的分段
-  导航，390 DIP 下全部标签可见）；`← Back` 与右上角 `×` 均可
-  关闭并清理编辑态。Connections 顶置只读 **`Local (This Machine)`**（带
+  `Sidebar` / `Shortcuts` / `About`（窄屏改为自动换行的分段
+  导航，390 DIP 常规字号下两行、18 DIP 字号下三行，全部标签可见）；
+  `← Back` 与右上角 `×` 均可关闭并清理编辑态。Connections 顶置只读 **`Local (This Machine)`**（带
   `Built-in` 标记，不可删，非激活时提供 `Switch to Local`），其下
   为已保存局域网主机（唯一 Active 标记 / 非激活时 Connect / Edit /
   Test / Delete）与新增/编辑表单（保存也走 intentSave）；完整
@@ -215,7 +215,8 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
 - **Composer 与发送失败**：Composer 为增长受限的多行 `TextArea`
   （`Lines(1,8)`、`MinHeight(0)`）：`Enter` 发送、`Shift+Enter`
   插入换行、Cmd/Ctrl+Enter 也提交；运行中发送保持 steer 语义并显示
-  `Steer — interject while the agent runs…` 提示与 `Stop`；发送
+  `Steer — interject while running…` 等随发送模式变化的短占位提示
+  （避免平板窄栏换行裁切）与 `Stop`；发送
   失败必须在输入框上方持久显示错误（含实际原因、`Retry`、
   `Dismiss error`），恢复草稿而不是静默丢弃。
 - **长对话导航**：线程 `ScrollView` 绑定 `ChatScroll`；离底部超过
@@ -292,9 +293,9 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
 
 - **七分区导航**：`Connections` / `Appearance` / `Agents` /
   `Chat & Composer` / `Sidebar` / `Shortcuts` / `About`；桌面/平板
-  为左侧导航 + 可滚内容两栏，窄屏为两行换行的分段导航（390 DIP
-  下七个标签全部可见且不截断）；`← Back` 与右上角 `×` 均可关闭
-  并清理编辑态/确认态；所有新增偏好字段持久化到
+  为左侧导航 + 可滚内容两栏，窄屏为自动换行的分段导航（390 DIP
+  常规字号下两行、18 DIP 字号下三行，七个标签全部可见且不截断）；
+  `← Back` 与右上角 `×` 均可关闭并清理编辑态/确认态；所有新增偏好字段持久化到
   `internal/config`（`config.json`），重启后完整恢复。
 - **Connections**：置顶只读 `Local (This Machine)`，已保存 LAN
   主机支持添加/编辑/删除/连接（`Active` 仅由 `connectedURL` 判
@@ -307,7 +308,9 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   `Context.SetTheme`、更新全局颜色/终端底色并重建 UI，同时原子
   写盘（兼容旧 `dark`/`light`）。界面字号 12–18（默认 14）、
   密度 `compact`/`comfortable`/`spacious`（默认 comfortable，
-  行高/控件内边距/卡片间距按密度切换）、终端/代码字号 10–22
+  行高/控件内边距/卡片间距按密度切换）均用 `ui.SegmentedBase`
+  单选组渲染为可换行分段（保留方向键/Home/End 与无障碍
+  radio 语义，每项触控目标 ≥32 DIP，390 DIP 大字号下不裁切）、终端/代码字号 10–22
   （默认 13，实际驱动 Markdown 代码块、文件编辑器 `editor.Font`、
   纯 Go 终端渲染与已打开桌面终端的 `SetFont`）；`Reduce motion`
   持久化并调用 `Context.SetMotion(MotionReduced|MotionSystem)`，

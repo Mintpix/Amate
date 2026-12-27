@@ -227,6 +227,9 @@ func seedShotApp(t *testing.T, w, h float32, mobile bool) (*App, *shotMock, *ui.
 	m.fileReads["internal/ui/chat.go"] = protocol.FileReadResponse{
 		Path: "internal/ui/chat.go", Size: 6100, LineCount: 5,
 		Content: "package ui\n\nimport \"github.com/egoist/mygo/ui\"\n\nfunc (a *App) chatBody() {\n\tui.DynamicOn(a.activeID.Get, func(id string) { /* … */ })\n}\n"}
+	m.fileReads["main.go"] = protocol.FileReadResponse{
+		Path: "main.go", Size: 214, LineCount: 5,
+		Content: "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"Amate\")\n}\n"}
 	m.termChunks["t-1"] = []protocol.TerminalChunk{}
 	m.ptyChunks["s-2"] = []protocol.TerminalChunk{{
 		Seq: 1,
@@ -327,7 +330,7 @@ func openPhoneDrawer(t *testing.T, tt *ui.Tester) {
 	waitUI(t, tt, func() bool { return textsHave(tt, "Workspaces") })
 }
 
-// openPhoneSettings opens the drawer, taps Settings and advances daily
+// openPhoneSettings opens the drawer, taps Settings and advances
 // past the drawer close transition so the section nav is clickable.
 func openPhoneSettings(t *testing.T, tt *ui.Tester) {
 	t.Helper()
@@ -338,6 +341,43 @@ func openPhoneSettings(t *testing.T, tt *ui.Tester) {
 		tt.Frame()
 	}
 	waitUI(t, tt, func() bool { return textsHave(tt, "Connections") })
+}
+
+// scrollSettingsToLabel scrolls the settings body until label is fully
+// inside the settings viewport.
+func scrollSettingsToLabel(t *testing.T, tt *ui.Tester, label string) {
+	t.Helper()
+	for range 120 {
+		content, ok := tt.Find("Settings content")
+		if !ok {
+			t.Fatalf("settings scroll viewport missing: %v", tt.Texts())
+		}
+		el, found := tt.Find(label)
+		if found && el.H > 0 && el.Y >= content.Y-0.5 && el.Y+el.H <= content.Y+content.H+0.5 {
+			return
+		}
+		dy := float32(24)
+		if found && el.Y < content.Y {
+			dy = -24
+		}
+		tt.Scroll(ui.Point{X: content.X + content.W/2, Y: content.Y + content.H/2}, 0, dy)
+		tt.Frame()
+	}
+	t.Fatalf("could not scroll %q into the settings viewport", label)
+}
+
+// scrollSettingsToBottom scrolls the settings body to its end.
+func scrollSettingsToBottom(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	content, ok := tt.Find("Settings content")
+	if !ok {
+		t.Fatalf("settings scroll viewport missing: %v", tt.Texts())
+	}
+	p := ui.Point{X: content.X + content.W/2, Y: content.Y + content.H/2}
+	for range 12 {
+		tt.Scroll(p, 0, 500)
+		tt.Frame()
+	}
 }
 
 // clickPhoneSession picks a session row from the open phone drawer and

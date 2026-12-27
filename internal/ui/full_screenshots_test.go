@@ -238,7 +238,10 @@ func TestRenderFullShots(t *testing.T) {
 		click(t, tt, "Files")
 		waitUI(t, tt, func() bool { return textsHave(tt, "main.go") })
 		click(t, tt, "main.go")
-		waitUI(t, tt, func() bool { return textsHave(tt, "Copy path") })
+		waitUI(t, tt, func() bool {
+			f := a.views["s-1"].Files.File.Get()
+			return f != nil && f.Size == 214 && textsHave(tt, "Copy path")
+		})
 		tt.Frame()
 		saveShot(t, tt, dir, "12-tablet-workbench-files.png", 1024, 768)
 	}
@@ -567,24 +570,33 @@ func TestRenderSettingsV0210Shots(t *testing.T) {
 		tt.Frame()
 		saveShot(t, tt, dir, "42-tablet-settings-about.png", 1024, 768)
 	}
-	// 43) Phone stress: 18 DIP interface font + Spacious density.
+	// 43) Phone stress: 18 DIP interface font + Spacious density chosen
+	// through the real controls, persisted in the config store.
 	{
 		a, _, tt := fullShotSeed(t, 390, 844, true, nil)
-		a.fontSizeSel.Set(18)
-		a.applyDensity("spacious")
-		for range 3 {
-			tt.Frame()
-		}
 		openPhoneSettings(t, tt)
 		click(t, tt, "Appearance")
 		waitUI(t, tt, func() bool {
 			tt.Frame()
 			return a.settingsTab.Peek() == 1 && textsHave(tt, "Theme: GitHub Dark")
 		})
+		click(t, tt, "Spacious")
+		waitUI(t, tt, func() bool {
+			return a.densitySel.Peek() == 2 && a.density == "spacious" &&
+				a.cfg().Density() == "spacious"
+		})
+		click(t, tt, "18")
+		waitUI(t, tt, func() bool {
+			return a.fontSel.Peek() == 6 && a.fontSizeSel.Peek() == 18 &&
+				a.cfg().FontSize() == 18
+		})
 		for range 3 {
 			tt.Advance(150 * time.Millisecond)
 			tt.Frame()
 		}
 		saveShot(t, tt, dir, "43-phone-settings-font18-spacious.png", 390, 844)
+		scrollSettingsToBottom(t, tt)
+		tt.Frame()
+		saveShot(t, tt, dir, "44-phone-settings-font18-spacious-lower.png", 390, 844)
 	}
 }

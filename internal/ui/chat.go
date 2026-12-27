@@ -654,12 +654,12 @@ func (a *App) composerBar() {
 			s.FocusWithin(s.BorderColor(s.Palette.Focus))).Children(func() {
 			in := ui.TextArea(a.composer).Placeholder(func() string {
 				if a.activeRunning() {
-					return "Steer — interject while the agent runs…"
+					return "Steer — interject while running…"
 				}
 				if a.sendShortcutSel != nil && a.sendShortcutSel.Get() == 1 {
-					return "Message (Ctrl+Enter to send · Enter for a new line)"
+					return "Ctrl+Enter sends · Enter newline"
 				}
-				return "Message (Enter to send · Shift+Enter for a new line)"
+				return "Enter sends · Shift+Enter newline"
 			})
 			// Enter-send mode sends on plain Enter; Ctrl/Cmd+Enter always
 			// sends; Shift+Enter always inserts a newline.
