@@ -1,137 +1,122 @@
 # Amate
 
-Amate 将无头守护进程（**`amated`**）与单代码库原生客户端配对，
-让编码代理可以从桌面、手机以及其他代理访问。
+Amate 是一个面向编码代理的本地优先跨平台工作台：把 `pi`、`agy` 的原生会话带到
+macOS、Windows、Android 手机和平板上，既能开箱即用地在本机使用，也能直接通过局域网
+连接另一台机器上的无头守护进程。
 
-- **`amated`**（`cmd/amated`）——纯 Go 无头守护进程，提供局域网 HTTP +
-  SSE API（`/api/v1`）：会话、提示、审批、需要你、等待、差异、简报以及
-  每会话事件流。
-- **代理**——`pi` 通过 `pi --mode rpc` 原生驱动；`agy` 在真实 PTY 中
-  原样运行，带 hook 回调和实时 `transcript_full.jsonl` 转发。没有 ACP，
-  没有额外代理后端，没有二维码。
-- **客户端应用**（`main.go` + `internal/ui` + `internal/client`）——同一
-  MyGo 代码库，编译到 macOS（`darwin/universal`）、Windows
-  （`windows/amd64`）和 Android（`apk`，手机 + 平板）。局域网直连
-  URL + 可选令牌——没有二维码配对。流式 Markdown 聊天、可折叠的
-  思考/工具卡片、内联审批、差异/简报/PTY 面板、实时聊天/终端工作区、
-  完整 Git 与工作区文件检查器、响应式 720-DIP 断点，以及桌面、
-  Android 平板和手机抽屉上的同等功能。
-- **`amate` CLI + MCP**（`cmd/amate`、`internal/mcp`）——六个协作原语
-  （`session_*`、`brief_*`）既是脚本化 CLI，也是内置 stdio MCP 服务器，
-  另带内嵌的 `skills/amate` 代理技能。
-- **没有编排角色扮演**——只有六个克制的原语；没有 Team/Swarm/Army
-  角色扮演。
+## 核心特性
 
-## 快速开始
+- **桌面零配置本地模式**：桌面应用启动时自动拉起内置的本机守护进程，无需手动配置
+  地址或令牌，即可立刻创建会话。
+- **局域网多机连接**：手机、平板或另一台电脑直接填写主机地址与令牌，即可查看和控制
+  主机上的编码代理。
+- **原生聊天与终端切换**：`pi` 通过原生 RPC 驱动，`agy` 在真实 PTY（Windows 上为
+  ConPTY）中运行；同一会话支持流式 Markdown 聊天、可折叠的思考/工具卡片、内联
+  审批以及实时终端工作区。
+- **Workspace 目录管理**：按目录组织会话、折叠/移除分组、浏览主机目录并直接指定
+  新会话的工作目录。
+- **检查器**：内置 Git 变更、差异（Diff）、工作区文件（Files）和简报（Brief）视图。
+- **多套主题与响应式布局**：内置多套明暗主题；桌面、平板和手机共享功能，窄屏自动
+  切换为抽屉与底部弹层。
+- **跨平台**：macOS、Windows、Android（手机和平板）使用同一套原生 UI 代码库；
+  Android/iOS 为纯局域网客户端，不内置守护进程。
+
+## 安装
+
+### Windows（Scoop）
+
+```powershell
+scoop install https://raw.githubusercontent.com/Mintpix/Amate/main/scoop/amate.json
+```
+
+也可以把仓库中的 `scoop/` 目录添加为本地 bucket 后执行 `scoop install amate`。
+Windows 安装器未做 Authenticode 签名，首次运行可能触发 SmartScreen 提示。
+
+### GitHub Releases
+
+从 [GitHub Releases](https://github.com/Mintpix/Amate/releases/latest) 下载对应平台
+的安装包：
+
+- macOS：`amate-<version>.dmg`
+- Windows：`amate-setup-<version>-amd64.exe`
+- Android：`amate-<version>.apk`
+
+macOS 构建为 ad hoc 签名、未公证，首次打开可能需要在系统设置中允许运行。
+
+## 快速上手
+
+### 桌面：开箱即用的本地模式
+
+打开桌面应用即可使用。应用会在本机自动启动内置 `amated`（回环随机端口与随机临时
+令牌），并把本地数据持久化到用户数据目录。在设置中可以：
+
+- 配置 `pi` / `agy` 可执行文件路径与默认审批策略；
+- 切换主题、界面密度和侧边栏偏好；
+- 管理已保存的远程主机。
+
+### 手机、平板或另一台电脑连接局域网主机
+
+在需要运行代理的主机上启动无头守护进程：
 
 ```sh
-direnv allow            # 或：nix develop
-
-# 先构建——agy hook 转发会调用 `amate`，所以二进制必须在守护进程
-# 启动 agy 会话之前存在：
-just build-daemon       # bin/amated
-just build-cli          # bin/amate
-export PATH="$PWD/bin:$PATH"
-
-# 终端 1——amated 在前台运行（仅回环；`just daemon` 转发参数：
-# `just daemon --addr 0.0.0.0:7777 --token s3cret` 会在局域网上
-# 暴露 API）：
-just daemon             # amated 监听 http://127.0.0.1:7777
-# 或直接：./bin/amated --addr 0.0.0.0:7777 --token s3cret
-
-# 终端 2——需要自己的 PATH（或直接调用 ./bin/amate）：
-export PATH="$PWD/bin:$PATH"
-amate skill install     # ~/.agents/skills/amate/SKILL.md
-amate session spawn --agent pi --prompt "fix the tests" --wait
-amate session read <id>            # 最近一轮摘要 + 差异统计
-amate needs-you                    # 审批请求 id 会出现在这里
-amate session read <id> --mode diff   # 决定前先检查
-amate approve <request_id> --allow    # 显式决定——没有默认值
-just build-macos        # build/darwin-universal/Amate.app
-just build-windows      # build/windows-amd64/Amate.exe
-nix develop .#android -c just build-android
-#   APK 构建（局域网明文策略随包生成——见状态）
+./bin/amated --addr 0.0.0.0:7777 --token 'choose-a-long-secret'
 ```
 
-`amate mcp` 是长期运行的 stdio JSON-RPC 服务器（8 个工具）——把它
-注册到代理宿主的 MCP 配置中，而不是当前台命令运行。典型的宿主侧
-片段如下（具体配置键因宿主而异——见宿主文档）：
+`agy` 会话的 hook 转发需要 `amate` 可执行文件位于 `amated` 同目录或 `PATH` 中。
+然后在 Amate 的连接页填写 `http://<主机局域网 IP>:7777` 和相同的令牌即可连接；
+Android 手机和平板同样直接输入该地址。
+
+> 安全提示：局域网连接使用明文 HTTP，Bearer 令牌会暴露在链路上，请只在可信网络中
+> 使用。Android 构建允许明文 HTTP 以便访问局域网 `amated`。
+
+### 可选：CLI、MCP 与代理技能
+
+`amate` CLI 与内置 MCP 服务器提供会话、等待、读取、简报与审批等协作原语：
+
+```sh
+export AMATE_DAEMON_URL=http://127.0.0.1:7777
+export AMATE_TOKEN='choose-a-long-secret'
+
+./bin/amate skill install          # 安装捆绑的代理技能
+./bin/amate session spawn --agent pi --prompt "修复失败的测试" --wait
+./bin/amate session list
+./bin/amate needs-you
+./bin/amate approve <request_id> --allow
+```
+
+`amate mcp` 是长期运行的 stdio JSON-RPC 服务器；需要时把它注册到代理宿主的 MCP
+配置中：
 
 ```jsonc
-// 说明性 MCP 服务器注册——请适配你的宿主：
-{ "amate": { "command": "amate", "args": ["mcp"],
-            "env": { "AMATE_DAEMON_URL": "http://127.0.0.1:7777" } } }
+{
+  "amate": {
+    "command": "amate",
+    "args": ["mcp"],
+    "env": { "AMATE_DAEMON_URL": "http://127.0.0.1:7777" }
+  }
+}
 ```
 
-守护进程配置：`amated --addr` 默认回环 `127.0.0.1:7777`；
-`--token <secret>` 启用 Bearer 认证。局域网访问：
-`just daemon --addr 0.0.0.0:7777 --token <secret>`（或
-`./bin/amated --addr 0.0.0.0:7777 --token <secret>`），在
-`AMATE_DAEMON_URL` 中填局域网可达的主机，并在 `AMATE_TOKEN` 中填
-同一令牌。环境变量——或每个 amate 守护进程命令（`session`、
-`brief`、`needs-you`、`approve`、`mcp`）上的 `--url` / `--token`
-——用于配置 CLI；应用则读取它们或使用自己的连接栏。
+## 本地开发与构建
 
-## 发布
+项目使用 Nix + `just` 管理工具链：
 
-`.github/workflows/release.yml` 采用 MyGo 官方发布模式：推 `v*` tag
-或在 Actions 手动 Run workflow（可选
-`platform` 子集）都会先按 `mygo.json` 的 `version` 建 draft release
-（dispatch 时缺 tag 会自动在触发提交上补打），然后各平台并行构建：
+```sh
+direnv allow                        # 或：nix develop
 
-- **产物就三个 + 校验**：`amate-<ver>.dmg`（macOS）、
-  `amate-setup-<ver>-amd64.exe`（Windows NSIS 安装器）、
-  `amate-<ver>.apk`（upload 签名的 Android），各配 `.sha256`。
-- **Windows / macOS / Android**：各自行 `mygo build` 后用
-  `gh release upload` 把单个产物与 `.sha256` 传进 draft——不用
-  `-upload`（它会顺带传更新清单、安装脚本、tar 包）。
-- **发布**：按 `.trellis/spec/guides/publish.md` 核对 draft 六资产，
-  公开并设为 latest，然后回填 Scoop 校验和。
+just doctor
+just test
+just lint
 
-所需 secrets：`MYGO_UPDATER_PRIVATE_KEY`（`mygo keygen` 私钥，签名
-更新文件）；Android 三个 `ANDROID_KEYSTORE_B64` /
-`ANDROID_KEYSTORE_PASSWORD` / `ANDROID_KEY_ALIAS`（可选
-`ANDROID_KEY_PASSWORD`）。keystore 只在 `RUNNER_TEMP` 短暂解码
-（`umask 077`），注入 `mygo.json` 构建后由 EXIT trap 还原并清除。
+just build-daemon                   # bin/amated
+just build-cli                      # bin/amate
+just build-macos                    # build/darwin-universal/Amate.app
+just build-windows                  # build/windows-amd64/Amate.exe
+nix develop .#android -c just build-android
+```
 
-未签名边界：macOS 为 ad hoc 签名、未公证（配 Developer ID 后可换
-真签名与公证）；Windows 安装器无 Authenticode 签名——首次运行会有
-Gatekeeper / SmartScreen 提示。
+完整架构、协议、UI 与 CLI 契约见 `.trellis/spec/`。
 
-目录布局：
+## 许可证
 
-- `internal/protocol`——共享线上类型
-- `internal/termemu`——纯 Go VT100/ANSI 模拟器，供桌面回退和
-  Android/iOS 共用
-- `internal/daemon`、`internal/mcp`、`cmd/amated`、`cmd/amate`——
-  仅宿主侧服务端包（命令带 `!android && !ios`）
-- `internal/client`、`internal/ui`、`main.go`——MyGo 客户端应用，
-  可移植到所有目标
-- `skills/amate`——内嵌代理技能（由 `amate skill install` 安装）
-
-规范契约位于 `.trellis/spec/`（`architecture.md`、`protocol.md`、
-`ui.md`、`cli.md`）。
-
-## 状态
-
-- M0–M3（基础、守护进程、客户端 UI、CLI/MCP/技能）和 M4-A/B
-  （PTY 终端、Git/文件 API 与 UI、纯 Go VT100 模拟器、聊天/终端
-  工作区、Git/文件检查器）已实现，并通过 `go test`、race 测试、
-  vet 以及 macOS/Windows 交叉构建验证。客户端使用 MyGo v1
-  （`github.com/egoist/mygo@v1.0.0-beta.16`），采用信号、`Show`、
-  `For` 和 `Dynamic`。
-- **Android 构建**：APK/AAB 在树内构建（`build/android/`）。
-  打包 APK 声明 `minSdk 26`、`targetSdk 36`、`compileSdk 36`、
-  `INTERNET`/`ACCESS_NETWORK_STATE` 权限，并携带 `arm64-v8a`、
-  `armeabi-v7a` 和 `x86_64` 应用 ABI（没有 libghostty-vt）。
-  `internal/androidnet` 原生模块向合并后的 manifest/res 注入
-  `usesCleartextTraffic=true` 与允许明文的 `networkSecurityConfig`，
-  `mygo.json` 关闭仅限回环的 `android.cleartextLocalhost`；已用
-  `aapt2`/`apkanalyzer`/`unzip` 对真实 APK 实证，局域网明文 HTTP
-  （如 `http://192.168.x.x:7777`）已放行；明文策略同时暴露 Bearer
-  令牌，仅限可信局域网，且静态 APK 验证不等同于真机运行验证。
-  Android 终端使用纯 Go `internal/termemu` 渲染器，而非 libghostty-vt。
-- **Windows 终端与子进程**：agy 会话和独立 shell 终端使用同一纯 Go
-  ConPTY 传输（交互输入、Ctrl+C、resize、`CGO_ENABLED=0`），原生
-  Windows CI 覆盖回归；GUI 拉起的 `pi`/`git` 子进程带
-  `CREATE_NO_WINDOW`，并覆盖盘符根目录、反斜杠、Unicode 与空格路径。
+MIT

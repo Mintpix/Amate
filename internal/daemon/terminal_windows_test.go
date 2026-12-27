@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"strings"
 	"sync"
 	"testing"
@@ -44,16 +43,6 @@ func TestHelperTerminalConPTY(t *testing.T) {
 			info.Size.X, info.Size.Y, winCols, winRows)
 	}
 	printSize()
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, os.Interrupt)
-	go func() {
-		<-sigCh
-		fmt.Print("ctrl-c-seen\r\n")
-		// Give ConPTY a moment to forward the console output before
-		// the process exits and tears the pseudoconsole down.
-		time.Sleep(200 * time.Millisecond)
-		os.Exit(0)
-	}()
 	fmt.Print("shell ready\r\n")
 	if os.Getenv("GO_AMATE_FAKE_TERM_NOREAD") == "1" {
 		time.Sleep(10 * time.Minute)
@@ -253,10 +242,17 @@ func TestTerminalConPTYCtrlC(t *testing.T) {
 	}
 	s, _ := h.Stream(info.ID)
 	waitWinStreamText(t, s, 0, "shell ready")
+	if err := h.Input(info.ID, protocol.TerminalInputRequest{Text: "ping\r"}); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = waitWinStreamText(t, s, 0, "echo: ping")
+	// Ctrl+C must interrupt the foreground console process. The Go
+	// runtime's default Windows console handler terminates it on
+	// CTRL_C_EVENT; wait for the stream to close and the terminal to
+	// become dead instead of racing a pre-exit stdout line.
 	if err := h.Input(info.ID, protocol.TerminalInputRequest{Text: "\x03"}); err != nil {
 		t.Fatal(err)
 	}
-	waitWinStreamText(t, s, 0, "ctrl-c-seen")
 	waitWinStreamClosed(t, s)
 	waitConPTYTermDead(t, h, info.ID)
 }
