@@ -30,10 +30,10 @@ func TestManagerUpdateAgentPathsKeepsExistingRuntime(t *testing.T) {
 		PiPath:  "old-pi",
 		AgyPath: "old-agy",
 		NewPiRuntime: func(_ string, cfg PiConfig, sink EventSink) SessionRuntime {
-			return &captureRuntime{stubRuntime: stubRuntime{sink: sink}, binary: cfg.Binary}
+			return &captureRuntime{sink: sink, binary: cfg.Binary}
 		},
 		NewAgyRuntime: func(_ string, cfg AgyConfig, sink EventSink) SessionRuntime {
-			return &captureRuntime{stubRuntime: stubRuntime{sink: sink}, binary: cfg.Binary}
+			return &captureRuntime{sink: sink, binary: cfg.Binary}
 		},
 	})
 	t.Cleanup(func() { m.Close(context.Background()) })
@@ -102,9 +102,7 @@ func TestManagerHostInfoAgentPathsAreConsistentSnapshot(t *testing.T) {
 
 	var wg sync.WaitGroup
 	stop := make(chan struct{})
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for {
 			select {
 			case <-stop:
@@ -114,8 +112,8 @@ func TestManagerHostInfoAgentPathsAreConsistentSnapshot(t *testing.T) {
 				m.UpdateAgentPaths(piA, agyA)
 			}
 		}
-	}()
-	for i := 0; i < 500; i++ {
+	})
+	for range 500 {
 		info := m.HostInfo()
 		switch {
 		case info.PiPath == piA && info.AgyPath == agyA:

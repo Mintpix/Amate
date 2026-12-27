@@ -334,13 +334,7 @@ func (a *App) SetConfigStore(s *config.Store) {
 	a.agyPathIn.Set(agy)
 	// Keep the font selector in step so its first watcher fire reasserts
 	// the loaded value instead of stomping it; 12..18 maps to 0..6.
-	idx := int(fs - 12)
-	if idx < 0 {
-		idx = 0
-	}
-	if idx > 6 {
-		idx = 6
-	}
+	idx := min(max(int(fs-12), 0), 6)
 	a.fontSel.Set(idx)
 	a.reloadHosts()
 }

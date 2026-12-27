@@ -169,7 +169,7 @@ func TestPatchViewMountsDiffView(t *testing.T) {
 	if !textsHave(ttm, "f.go") || !textsHave(ttm, "g.go") {
 		t.Fatalf("multi-file names missing, texts %q", ttm.Texts())
 	}
-	// Unparseable input renders the raw patch text.
+	// Unparsable input renders the raw patch text.
 	tt2 := ui.NewTester(func() { a.patchView("@@ fallback patch", 200) }, 800, 600)
 	tt2.Frame()
 	if !textsHave(tt2, "@@ fallback patch") {

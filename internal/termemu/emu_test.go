@@ -160,7 +160,7 @@ func TestUTF8SplitCJKAndCombining(t *testing.T) {
 
 func TestScrollbackIsBounded(t *testing.T) {
 	e := New(4, 2)
-	for i := 0; i < maxScrollback+20; i++ {
+	for range maxScrollback + 20 {
 		write(t, e, "x\n")
 	}
 	if len(e.scrollback) > maxScrollback {
@@ -218,7 +218,7 @@ func TestResizeShrinkBoundsMainScreenAndAnchors(t *testing.T) {
 	// A full screen anchors at the last line: shrinking keeps the
 	// bottom and moves the dropped top into scrollback.
 	e = New(4, 40)
-	for i := 0; i < 39; i++ {
+	for i := range 39 {
 		write(t, e, fmt.Sprintf("L%02d\r\n", i))
 	}
 	write(t, e, "L39")

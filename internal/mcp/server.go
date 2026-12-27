@@ -184,7 +184,7 @@ func isJSONObject(raw json.RawMessage) bool {
 	if len(raw) == 0 {
 		return false
 	}
-	var v map[string]json.RawMessage
+	v := map[string]json.RawMessage{}
 	return json.Unmarshal(raw, &v) == nil && v != nil
 }
 
@@ -264,8 +264,7 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage) (any, *rp
 		// Argument VALIDATION failures are protocol params errors
 		// (-32602); real backend EXECUTION failures are MCP tool
 		// errors carried as isError results.
-		var argErr *argError
-		if errors.As(err, &argErr) {
+		if _, ok := errors.AsType[*argError](err); ok {
 			return nil, &rpcError{Code: codeInvalidParams, Message: err.Error()}
 		}
 		return toolResult(err.Error(), true), nil

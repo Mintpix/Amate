@@ -52,7 +52,7 @@ func TestWideActiveControlsInside(t *testing.T) {
 		click(t, tt, "Session: pi @ amate — UI polish")
 		waitUI(t, tt, func() bool { return textsHave(tt, "What changed") })
 		click(t, tt, "Git") // open the inspector the way the user would
-		for i := 0; i < 3; i++ {
+		for range 3 {
 			tt.Frame()
 		}
 		// Below 960 the inspector auto-collapses the sidebar, so its
@@ -140,7 +140,7 @@ func TestPhoneComposerAndApprovalInside(t *testing.T) {
 	openPhoneDrawer(t, tt)
 	clickPhoneSession(t, tt, "Session: pi @ amate — UI polish")
 	waitUI(t, tt, func() bool { return textsHave(tt, "What changed") })
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		tt.Frame()
 	}
 	for _, lab := range []string{"Message", "Allow", "Deny", "Cancel"} {

@@ -92,7 +92,7 @@ func shimVars(content []byte, shimPath, ext string) map[string]string {
 		text = strings.ReplaceAll(text, `\`, "/")
 	}
 	if ext == ".ps1" {
-		for _, line := range strings.Split(text, "\n") {
+		for line := range strings.SplitSeq(text, "\n") {
 			m := shimPSAssignRE.FindStringSubmatch(line)
 			if m == nil {
 				continue
@@ -105,7 +105,7 @@ func shimVars(content []byte, shimPath, ext string) map[string]string {
 		}
 		return vars
 	}
-	for _, line := range strings.Split(text, "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		line = strings.TrimSpace(strings.TrimSuffix(line, "\r"))
 		m := shimBatchSetRE.FindStringSubmatch(line)
 		if m == nil {
@@ -131,7 +131,7 @@ func parseShimCalls(shimPath, content, ext string, vars map[string]string) []shi
 		text = strings.ReplaceAll(text, `\`, "/")
 	}
 	var calls []shimCall
-	for _, rawLine := range strings.Split(text, "\n") {
+	for rawLine := range strings.SplitSeq(text, "\n") {
 		calls = append(calls, parseShimLine(rawLine, ext, vars, shimDir)...)
 	}
 	return calls

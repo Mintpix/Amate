@@ -380,20 +380,21 @@ func (a *App) workspaceMeta(sessions []protocol.SessionInfo) (branch, meta strin
 			needs++
 		}
 	}
-	meta = fmt.Sprintf("%d session", len(sessions))
+	suffix := ""
 	if len(sessions) != 1 {
-		meta += "s"
+		suffix = "s"
 	}
+	parts := []string{fmt.Sprintf("%d session%s", len(sessions), suffix)}
 	if running > 0 {
-		meta += fmt.Sprintf(" · %d running", running)
+		parts = append(parts, fmt.Sprintf("%d running", running))
 	}
 	if needs > 0 {
-		meta += fmt.Sprintf(" · %d needs you", needs)
+		parts = append(parts, fmt.Sprintf("%d needs you", needs))
 	}
 	if branch != "" {
-		meta = branch + " · " + meta
+		parts = append([]string{branch}, parts...)
 	}
-	return branch, meta
+	return branch, strings.Join(parts, " · ")
 }
 
 // workspaceGroup renders one workspace folder heading and, unless

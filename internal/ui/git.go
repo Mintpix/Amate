@@ -456,17 +456,14 @@ func gitMarkColor(status string) s.Attr {
 
 // diffCounts renders "+N −N", omitting a zero side.
 func diffCounts(added, removed int) string {
-	out := ""
+	parts := make([]string, 0, 2)
 	if added > 0 {
-		out += fmt.Sprintf("+%d", added)
+		parts = append(parts, fmt.Sprintf("+%d", added))
 	}
 	if removed > 0 {
-		if out != "" {
-			out += " "
-		}
-		out += fmt.Sprintf("−%d", removed)
+		parts = append(parts, fmt.Sprintf("−%d", removed))
 	}
-	return out
+	return strings.Join(parts, " ")
 }
 
 // patchView renders a unified diff: editor.DiffView per parsed file
@@ -504,7 +501,7 @@ func (a *App) patchView(patch string, h float32) {
 	// Fallback: the raw patch on the dark output surface, lines
 	// tinted by +/- as a plain readable diff.
 	ui.ScrollView().Style(s.Height(h)).Children(func() {
-		for _, line := range strings.Split(strings.TrimRight(patch, "\n"), "\n") {
+		for line := range strings.SplitSeq(strings.TrimRight(patch, "\n"), "\n") {
 			l := line
 			color := terminalFg
 			if strings.HasPrefix(l, "+") && !strings.HasPrefix(l, "+++") {

@@ -346,7 +346,7 @@ func TestAgyAdapterConPTY(t *testing.T) {
 }
 
 func TestAgyAdapterConPTYStartCloseBounded(t *testing.T) {
-	for iter := 0; iter < 4; iter++ {
+	for iter := range 4 {
 		cs := &collectSink{}
 		cfg := conPTYConfig(t, t.TempDir())
 		a := NewAgyAdapter(fmt.Sprintf("agy-fast-%d", iter), cfg, cs.sink)
@@ -417,7 +417,7 @@ func TestAgyAdapterConPTYBlockedWriteShutdownBounded(t *testing.T) {
 }
 
 func TestAgyAdapterConPTYConcurrentResizeClose(t *testing.T) {
-	for iter := 0; iter < 4; iter++ {
+	for iter := range 4 {
 		cfg := conPTYConfig(t, t.TempDir())
 		a := NewAgyAdapter(fmt.Sprintf("agy-resize-%d", iter), cfg, nil).(*agyAdapter)
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -427,11 +427,11 @@ func TestAgyAdapterConPTYConcurrentResizeClose(t *testing.T) {
 		}
 		waitConPTYSnapshot(t, a, "agy ready")
 		var wg sync.WaitGroup
-		for j := 0; j < 4; j++ {
+		for j := range 4 {
 			wg.Add(1)
 			go func(n int) {
 				defer wg.Done()
-				for k := 0; k < 20; k++ {
+				for range 20 {
 					_ = a.ResizePTY(80+n, 24)
 				}
 			}(j)

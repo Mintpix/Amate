@@ -212,13 +212,13 @@ func TestTabletAndPhoneTerminalGitFilesParity(t *testing.T) {
 				t.Fatalf("phone: Git did not open a sheet")
 			}
 			if a.sheetOpen.Peek() {
-				for i := 0; i < 4; i++ {
+				for range 4 {
 					tt.Advance(300 * time.Millisecond)
 					tt.Frame()
 				}
 				click(t, tt, "Close")
 				tt.Frame()
-				for i := 0; i < 4; i++ {
+				for range 4 {
 					tt.Advance(300 * time.Millisecond)
 					tt.Frame()
 				}

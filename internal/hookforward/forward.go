@@ -22,6 +22,13 @@ import (
 //	AMATE_DAEMON_URL — daemon base URL, e.g. http://127.0.0.1:7777
 //	AMATE_SESSION_ID — owning session
 //	AMATE_TOKEN      — bearer token (optional)
+//
+// writeLine writes one hook response line. A stdout write failure cannot
+// change the exit-0 hook contract.
+func writeLine(out io.Writer, s string) {
+	_, _ = io.WriteString(out, s+"\n")
+}
+
 func Forward(in io.Reader, out io.Writer) {
 	daemonURL := os.Getenv("AMATE_DAEMON_URL")
 	sessionID := os.Getenv("AMATE_SESSION_ID")
@@ -32,11 +39,11 @@ func Forward(in io.Reader, out io.Writer) {
 		// Read was interrupted mid-event: we cannot know whether
 		// this was a PreToolUse, so fail closed (deny) — never
 		// emit "{}" for a partial event.
-		_, _ = fmt.Fprintln(out, `{"decision":"deny","reason":"hook input read failed"}`)
+		writeLine(out, `{"decision":"deny","reason":"hook input read failed"}`)
 		return
 	}
 	if len(bytes.TrimSpace(payload)) == 0 {
-		_, _ = fmt.Fprintln(out, "{}")
+		writeLine(out, "{}")
 		return
 	}
 
@@ -51,9 +58,9 @@ func Forward(in io.Reader, out io.Writer) {
 		if isPreTool {
 			res, _ := json.Marshal(map[string]any{
 				"decision": "deny", "reason": reason})
-			_, _ = fmt.Fprintln(out, string(res))
+			writeLine(out, string(res))
 		} else {
-			_, _ = fmt.Fprintln(out, "{}")
+			writeLine(out, "{}")
 		}
 	}
 
@@ -112,7 +119,7 @@ func Forward(in io.Reader, out io.Writer) {
 		writeFailClosed("daemon returned an invalid hook result")
 		return
 	}
-	_, _ = fmt.Fprintln(out, string(resBody))
+	writeLine(out, string(resBody))
 }
 
 // ValidHookResult checks the daemon answered with a JSON object, and

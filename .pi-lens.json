@@ -1,0 +1,64 @@
+{
+  "$schema": "https://raw.githubusercontent.com/apmantza/pi-lens/master/docs/schema/pi-lens-config-v1.json",
+  "ignore": [".trellis/scripts/**"],
+  "dispatch": {
+    "disabledRunners": ["golangci-lint"]
+  },
+  "lsp": {
+    "serverOverrides": {
+      "go": {
+        "env": {
+          "CGO_ENABLED": "1"
+        },
+        "initializationOptions": {
+          "env": {
+            "CGO_ENABLED": "1"
+          }
+        }
+      }
+    }
+  },
+  "rules": {
+    "go-project-false-positives": {
+      "disable": [
+        "go-ignored-call-result",
+        "go-context-background-handler",
+        "go-goroutine-loop-capture",
+        "go-bare-error",
+        "waitgroup-done-scope",
+        "gorm-n-plus-one",
+        "go-path-traversal",
+        "go-time-sleep-test",
+        "unused",
+        "typecheck",
+        "Semgrep:go.lang.security.audit.dangerous-exec-command.dangerous-exec-command"
+      ]
+    },
+    "unchecked-numeric-parse-python": {
+      "ignorePaths": [".trellis/scripts/**"]
+    },
+    "python-optional-type": {
+      "ignorePaths": [".trellis/scripts/**"]
+    },
+    "go list:unknown": {
+      "ignorePaths": [
+        "/main.go",
+        "/main_mobile.go",
+        "/main_android.go",
+        "/hook_entry_mobile.go"
+      ]
+    },
+    "typos:unknown": {
+      "ignorePaths": [".trellis/**"]
+    },
+    "go-no-underscore-func-name": {
+      "ignorePaths": ["internal/androidnet/androidnet_native.go"]
+    },
+    "string-concat-in-loop": {
+      "ignorePaths": ["internal/client/summary.go"]
+    },
+    "go-no-fmt-println": {
+      "ignorePaths": ["internal/client/summary.go"]
+    }
+  }
+}

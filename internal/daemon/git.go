@@ -272,7 +272,7 @@ func validRelPath(p string) error {
 		return fmt.Errorf("absolute path %q not allowed", p)
 	}
 	slash := filepath.ToSlash(p)
-	for _, part := range strings.Split(slash, "/") {
+	for part := range strings.SplitSeq(slash, "/") {
 		switch part {
 		case ".", "..":
 			return fmt.Errorf("path %q has a traversal component", p)
@@ -839,7 +839,7 @@ func ReadGitLog(ctx context.Context, cwd string, limit int) (protocol.GitLogResp
 		return res, err
 	}
 	res.Commits = []protocol.GitLogEntry{}
-	for _, rec := range strings.Split(string(out), logEnd) {
+	for rec := range strings.SplitSeq(string(out), logEnd) {
 		f := strings.Split(rec, logSep)
 		if len(f) < 7 || f[0] == "" {
 			continue
@@ -857,7 +857,7 @@ func ReadGitLog(ctx context.Context, cwd string, limit int) (protocol.GitLogResp
 			e.Date = t
 		}
 		if f[5] != "" {
-			for _, r := range strings.Split(f[5], ", ") {
+			for r := range strings.SplitSeq(f[5], ", ") {
 				e.Refs = append(e.Refs, strings.TrimSpace(r))
 			}
 		}

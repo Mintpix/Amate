@@ -64,7 +64,7 @@ func TestFilesInspectorNavigationAndViewer(t *testing.T) {
 	click(t, tt, "← Back")
 	tt.Frame()
 	click(t, tt, "internal/")
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		tt.Frame()
 	}
 	if !textsHave(tt, "ui.go") {
@@ -78,7 +78,7 @@ func TestFilesInspectorNavigationAndViewer(t *testing.T) {
 		t.Fatalf("breadcrumb to root failed, texts %q", tt.Texts())
 	}
 	click(t, tt, "internal/")
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		tt.Frame()
 	}
 	click(t, tt, "Up")

@@ -261,7 +261,7 @@ func (s *Server) sessionStream(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		for _, ev := range evs {
 			data, _ := json.Marshal(ev)
-			if _, err := fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", ev.Seq, ev.Type, data); err != nil {
+			if err := writeSSEEvent(w, ev.Seq, string(ev.Type), data); err != nil {
 				return // client gone
 			}
 		}
@@ -285,7 +285,7 @@ func (s *Server) sessionStream(w http.ResponseWriter, r *http.Request) {
 		for _, ev := range evs {
 			last = ev.Seq
 			data, _ := json.Marshal(ev)
-			if _, err := fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", ev.Seq, ev.Type, data); err != nil {
+			if err := writeSSEEvent(w, ev.Seq, string(ev.Type), data); err != nil {
 				writeErr = err
 				return
 			}
@@ -313,7 +313,7 @@ func (s *Server) sessionStream(w http.ResponseWriter, r *http.Request) {
 			drain() // final tail: persist happens before doneCh closes
 			return
 		case <-ping.C:
-			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
+			if _, err := io.WriteString(w, ": ping\n\n"); err != nil {
 				return // client gone
 			}
 			flusher.Flush()
@@ -321,6 +321,11 @@ func (s *Server) sessionStream(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+func writeSSEEvent(w io.Writer, seq int64, event string, data []byte) error {
+	_, err := io.WriteString(w, fmt.Sprintf("id: %d\nevent: %s\ndata: %s\n\n", seq, event, data))
+	return err
 }
 
 func (s *Server) sendPrompt(w http.ResponseWriter, r *http.Request) {

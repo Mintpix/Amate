@@ -271,7 +271,7 @@ func TestTerminalConPTYBlockedWriteBounded(t *testing.T) {
 	chunk := strings.Repeat("x", 1<<20)
 	writeDone := make(chan error, 1)
 	go func() {
-		for i := 0; i < 16; i++ {
+		for range 16 {
 			if err := h.Input(info.ID, protocol.TerminalInputRequest{Text: chunk}); err != nil {
 				writeDone <- err
 				return
@@ -303,19 +303,17 @@ func TestTerminalConPTYBlockedWriteBounded(t *testing.T) {
 }
 
 func TestTerminalConPTYConcurrentCreateCloseAll(t *testing.T) {
-	for iter := 0; iter < 3; iter++ {
+	for iter := range 3 {
 		h := testConPTYHub(t)
 		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 		var wg sync.WaitGroup
 		errs := make(chan error, 4)
-		for i := 0; i < 4; i++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+		for range 4 {
+			wg.Go(func() {
 				if _, err := h.Create(ctx, protocol.CreateTerminalRequest{Cwd: t.TempDir()}, ""); err != nil && !strings.Contains(err.Error(), "terminal hub closed") {
 					errs <- err
 				}
-			}()
+			})
 		}
 		time.Sleep(20 * time.Millisecond)
 		closeDone := make(chan struct{})
@@ -344,7 +342,7 @@ func TestTerminalConPTYDeleteBounded(t *testing.T) {
 	h := testConPTYHub(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	for iter := 0; iter < 3; iter++ {
+	for iter := range 3 {
 		info, err := h.Create(ctx, protocol.CreateTerminalRequest{Cwd: t.TempDir()}, "")
 		if err != nil {
 			t.Fatal(err)

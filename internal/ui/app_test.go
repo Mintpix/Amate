@@ -644,7 +644,7 @@ func selectSession(t *testing.T, tt *ui.Tester, a *App, id string) {
 		if !a.drawerOpen.Peek() {
 			click(t, tt, "☰")
 		}
-		for i := 0; i < 3; i++ {
+		for range 3 {
 			tt.Advance(300 * time.Millisecond)
 			tt.Frame()
 		}
@@ -656,7 +656,7 @@ func selectSession(t *testing.T, tt *ui.Tester, a *App, id string) {
 	click(t, tt, "Session: "+name)
 	tt.Frame()
 	if _, narrow := tt.Find("☰"); narrow {
-		for i := 0; i < 4; i++ {
+		for range 4 {
 			tt.Advance(300 * time.Millisecond)
 			tt.Frame()
 		}
@@ -803,13 +803,13 @@ func TestNarrowDrawerAndSheet(t *testing.T) {
 	if a.drawerOpen.Peek() {
 		t.Fatalf("drawer still open after select")
 	}
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		tt.Advance(300 * time.Millisecond)
 		tt.Frame()
 	}
 	click(t, tt, "Inspector")
 	tt.Frame()
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		tt.Advance(300 * time.Millisecond)
 		tt.Frame()
 	}
@@ -821,7 +821,7 @@ func TestNarrowDrawerAndSheet(t *testing.T) {
 	if !textsHave(tt, "staged.go") {
 		t.Fatalf("sheet Git content missing, texts %q", tt.Texts())
 	}
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		tt.Advance(300 * time.Millisecond)
 		tt.Frame()
 	}

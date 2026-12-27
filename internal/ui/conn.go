@@ -166,14 +166,11 @@ func safeDetail(err error) string {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return "dial timed out"
 	}
-	var dnsErr *net.DNSError
-	if errors.As(err, &dnsErr) {
+	if _, ok := errors.AsType[*net.DNSError](err); ok {
 		return "host not found"
 	}
-	var ne *net.OpError
-	if errors.As(err, &ne) {
-		var se *os.SyscallError
-		if errors.As(ne.Err, &se) {
+	if ne, ok := errors.AsType[*net.OpError](err); ok {
+		if se, ok := errors.AsType[*os.SyscallError](ne.Err); ok {
 			return se.Syscall + ": " + se.Err.Error()
 		}
 		return ne.Op + " failed"

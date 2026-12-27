@@ -42,8 +42,8 @@ func splitShared(args []string) (shared, rest []string) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		name := a
-		if j := strings.Index(a, "="); j >= 0 {
-			name = a[:j]
+		if key, _, ok := strings.Cut(a, "="); ok {
+			name = key
 		}
 		switch name {
 		case "--json":

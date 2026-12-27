@@ -346,7 +346,7 @@ func TestTerminalReplayAfterDisconnect(t *testing.T) {
 // Hub rings bound the replay buffer to whole chunks.
 func TestPTYStreamReplayBound(t *testing.T) {
 	s := newPTYStream(64)
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		s.Append(fmt.Appendf(nil, "chunk-%d-payload", i))
 	}
 	chunks := s.ReadSince(0)
@@ -427,7 +427,7 @@ func TestAgySessionPTYAttach(t *testing.T) {
 // Concurrent ResizePTY and Close must never race descriptor close/reuse
 // or deadlock; repeated under -race.
 func TestAgyConcurrentResizeClose(t *testing.T) {
-	for iter := 0; iter < 8; iter++ {
+	for range 8 {
 		cs := &collectSink{}
 		a := NewAgyAdapter("agy-r", fakeAgyConfig(t, protocol.ApprovalAuto), cs.sink)
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -440,7 +440,7 @@ func TestAgyConcurrentResizeClose(t *testing.T) {
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			for j := 0; j < 100; j++ {
+			for j := range 100 {
 				_ = ad.ResizePTY(80+(j%20), 24)
 			}
 		}()
@@ -660,9 +660,8 @@ func TestTerminalDuplicateTerminate(t *testing.T) {
 	waitStreamText(t, s, 0, "shell ready")
 	term := h.lookup(info.ID)
 	var wg sync.WaitGroup
-	for i := 0; i < 2; i++ {
-		wg.Add(1)
-		go func() { defer wg.Done(); term.terminate(ctx) }()
+	for range 2 {
+		wg.Go(func() { term.terminate(ctx) })
 	}
 	wg.Wait()
 	select {
@@ -695,11 +694,11 @@ func TestTerminalConcurrentResizeDelete(t *testing.T) {
 	s, _ := h.Stream(info.ID)
 	waitStreamText(t, s, 0, "shell ready")
 	var wg sync.WaitGroup
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			for j := 0; j < 50; j++ {
+			for j := range 50 {
 				_ = h.Resize(info.ID, 80+(i%3)*10, 24+(j%2)*4)
 			}
 		}(i)
@@ -723,23 +722,21 @@ func TestTerminalConcurrentResizeDelete(t *testing.T) {
 func TestTerminalConcurrentCreateCloseAll(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	for iter := 0; iter < 5; iter++ {
+	for iter := range 5 {
 		h := NewTerminalHub()
 		setFakeShell(h, "")
 		var mu sync.Mutex
 		var ids []string
 		var wg sync.WaitGroup
-		for i := 0; i < 4; i++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+		for range 4 {
+			wg.Go(func() {
 				info, err := h.Create(ctx, protocol.CreateTerminalRequest{}, t.TempDir())
 				if err == nil {
 					mu.Lock()
 					ids = append(ids, info.ID)
 					mu.Unlock()
 				}
-			}()
+			})
 		}
 		closeDone := make(chan struct{})
 		go func() { h.CloseAll(ctx); close(closeDone) }()
@@ -822,7 +819,7 @@ func TestTerminalDescendantHoldingSlaveCancellation(t *testing.T) {
 // Delete and CloseAll racing must both wait for full termination and
 // reaping; the terminal is kept registered until Delete finishes.
 func TestTerminalDeleteConcurrentCloseAll(t *testing.T) {
-	for iter := 0; iter < 8; iter++ {
+	for iter := range 8 {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		h := NewTerminalHub()
 		setFakeShell(h, "block")

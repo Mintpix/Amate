@@ -194,7 +194,7 @@ func (a *App) filesInspector() {
 								s.TextColor(s.Palette.TextMuted))
 							label := e.Name
 							if e.IsDir {
-								label += "/"
+								label = e.Name + "/"
 							}
 							ui.ButtonBase().Label(label).Style(s.Of(s.Grow(1), s.MinWidth(0),
 								s.Justify(s.Start), s.Align(s.Center),
@@ -226,16 +226,16 @@ func (a *App) filesBreadcrumb(tv *ThreadView) {
 		ghostPillButton("/").Label("Root directory").OnClick(func() {
 			a.filesOpenDir(tv.Thread.Info.ID, "")
 		})
-		seg := ""
-		for _, part := range strings.Split(f.Path.Get(), "/") {
+		var seg strings.Builder
+		for part := range strings.SplitSeq(f.Path.Get(), "/") {
 			if part == "" {
 				continue
 			}
-			if seg != "" {
-				seg += "/"
+			if seg.Len() > 0 {
+				seg.WriteByte('/')
 			}
-			seg += part
-			dst := seg
+			seg.WriteString(part)
+			dst := seg.String()
 			ui.Icon(iconChevronRight).Style(s.Width(10), s.Height(10),
 				s.TextColor(s.Palette.TextMuted))
 			ghostPillButton(part).Label("Open " + dst).OnClick(func() {

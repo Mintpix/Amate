@@ -37,7 +37,7 @@ func TestWindowsAgyConcurrentStartCloseBounded(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	var wg sync.WaitGroup
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		wg.Add(2)
 		go func() { defer wg.Done(); _ = a.Start(ctx) }()
 		go func() { defer wg.Done(); _ = a.Close(ctx) }()

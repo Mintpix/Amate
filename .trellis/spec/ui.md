@@ -254,7 +254,7 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
 - **Sidebar**：分组/平铺（`SidebarGrouped`）、显示 Needs You
   区块（`ShowNeedsYou`）与 `Reset split widths`（重置为 248/320）
   均即时生效、落盘并更新几何；宽度记忆仍走原有 `PaneWidths`。
-- **About**：显示 `Amate 0.2.5`（与 CLI/MCP 共享
+- **About**：显示 `Amate 0.2.6`（与 CLI/MCP 共享
   `internal/version.Number` 常量）、主机 OS/arch、经 `connHost`
   脱敏的 `Daemon: host:port — healthy` 状态与项目链接
   `https://github.com/Mintpix/Amate`；不展示任何令牌或完整 URL。
@@ -341,7 +341,7 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   `internal/androidnet` 原生模块向合并后的 manifest/res 注入
   `usesCleartextTraffic=true` 与允许明文的 `networkSecurityConfig`
   （`mygo.json` 关闭仅限回环的 `android.cleartextLocalhost`）。真实
-  `amate-0.2.5.apk` 已用 `aapt2`/`apkanalyzer`/`unzip` 实证：manifest
+  `amate-0.2.6.apk` 已用 `aapt2`/`apkanalyzer`/`unzip` 实证：manifest
   的 `<application>` 带 `android:usesCleartextTraffic="true"` 与
   `android:networkSecurityConfig="@xml/amate_network_security"`，
   且该资源含 `base-config cleartextTrafficPermitted="true"`，因此

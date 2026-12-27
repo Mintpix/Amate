@@ -5,7 +5,7 @@ package daemon
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -376,7 +376,7 @@ func (s *Server) servePTYStream(w http.ResponseWriter, r *http.Request, stream *
 			if merr != nil {
 				return false, merr
 			}
-			if _, werr := fmt.Fprintf(w, "id: %d\nevent: chunk\ndata: %s\n\n", c.Seq, data); werr != nil {
+			if werr := writeSSEEvent(w, c.Seq, "chunk", data); werr != nil {
 				return false, werr
 			}
 			if c.Closed {
@@ -412,7 +412,7 @@ func (s *Server) servePTYStream(w http.ResponseWriter, r *http.Request, stream *
 			_, _ = write(stream.ReadSince(last))
 			return
 		case <-ping.C:
-			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
+			if _, err := io.WriteString(w, ": ping\n\n"); err != nil {
 				return
 			}
 			if err := rc.Flush(); err != nil {

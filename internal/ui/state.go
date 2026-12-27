@@ -287,10 +287,13 @@ func (it *ChatItem) ensureRaw() {
 	}
 	var b strings.Builder
 	if it.ToolArgs != "" {
-		fmt.Fprintf(&b, "args: %s\n", it.ToolArgs)
+		b.WriteString("args: ")
+		b.WriteString(it.ToolArgs)
+		b.WriteByte('\n')
 	}
 	if it.ToolResult != "" {
-		fmt.Fprintf(&b, "result: %s", it.ToolResult)
+		b.WriteString("result: ")
+		b.WriteString(it.ToolResult)
 	}
 	it.Raw = b.String()
 	it.autoRaw = true

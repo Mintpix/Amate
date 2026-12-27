@@ -56,7 +56,7 @@ func TestFreshStartNeverDials(t *testing.T) {
 	a.newWorkCtx()
 	t.Cleanup(a.Close)
 	tt := newTester(t, a.View, 1280, 800)
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		tt.Frame()
 	}
 	if !a.started {
@@ -298,7 +298,7 @@ func TestCorruptConfigNotOverwrittenByWatchers(t *testing.T) {
 	a.SetConfigStore(config.OpenPath(path))
 	tt := newTester(t, a.View, 1280, 800)
 	defer tt.Close()
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		tt.Frame()
 	}
 	data, _ := os.ReadFile(path)

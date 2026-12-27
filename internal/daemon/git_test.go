@@ -757,21 +757,21 @@ func TestGitDiscardPreflightUnmergedGitlinkSpecialAncestor(t *testing.T) {
 
 	// Tracked subpath whose ancestor is now a regular file must be
 	// rejected and the ancestor file preserved.
-	repoAnc := initRepo(t)
-	writeFile(t, filepath.Join(repoAnc, "dir/keep.txt"), "keep\n")
-	gitCmd(t, repoAnc, "add", "dir/keep.txt")
-	gitCmd(t, repoAnc, "commit", "-m", "dir")
-	if err := os.Remove(filepath.Join(repoAnc, "dir/keep.txt")); err != nil {
+	repoRoot := initRepo(t)
+	writeFile(t, filepath.Join(repoRoot, "dir/keep.txt"), "keep\n")
+	gitCmd(t, repoRoot, "add", "dir/keep.txt")
+	gitCmd(t, repoRoot, "commit", "-m", "dir")
+	if err := os.Remove(filepath.Join(repoRoot, "dir/keep.txt")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(filepath.Join(repoAnc, "dir")); err != nil {
+	if err := os.Remove(filepath.Join(repoRoot, "dir")); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(repoAnc, "dir"), "block\n")
-	if err := GitDiscard(ctx, repoAnc, []string{"dir/keep.txt"}); err == nil {
+	writeFile(t, filepath.Join(repoRoot, "dir"), "block\n")
+	if err := GitDiscard(ctx, repoRoot, []string{"dir/keep.txt"}); err == nil {
 		t.Fatal("tracked subpath with regular-file ancestor succeeded")
 	}
-	if data, err := os.ReadFile(filepath.Join(repoAnc, "dir")); err != nil || string(data) != "block\n" {
+	if data, err := os.ReadFile(filepath.Join(repoRoot, "dir")); err != nil || string(data) != "block\n" {
 		t.Fatalf("ancestor regular file damaged: %q %v", data, err)
 	}
 }

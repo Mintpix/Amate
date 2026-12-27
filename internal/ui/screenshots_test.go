@@ -208,7 +208,7 @@ func seedShotApp(t *testing.T, w, h float32, mobile bool) (*App, *shotMock, *ui.
 	}
 	m.gitLog = protocol.GitLogResponse{IsRepo: true, Commits: []protocol.GitLogEntry{
 		{Hash: "a37a77d1234", ShortHash: "a37a77d", Subject: "refactor(quality): zero production lint findings", Author: "mp", Date: time.Now().Add(-2 * time.Hour)},
-		{Hash: "06298ba5678", ShortHash: "06298ba", Subject: "refactor(ui): decompose oversized files", Author: "mp", Date: time.Now().Add(-5 * time.Hour)},
+		{Hash: "06298ca5678", ShortHash: "06298ca", Subject: "refactor(ui): decompose oversized files", Author: "mp", Date: time.Now().Add(-5 * time.Hour)},
 	}}
 	m.fileTrees[""] = protocol.FileTreeResponse{Path: "", Entries: []protocol.FileEntry{
 		{Name: "cmd", Path: "cmd", IsDir: true},
@@ -320,7 +320,7 @@ func saveShot(t *testing.T, tt *ui.Tester, dir, name string, wantW, wantH int) {
 func openPhoneDrawer(t *testing.T, tt *ui.Tester) {
 	t.Helper()
 	click(t, tt, "☰")
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		tt.Advance(300 * time.Millisecond)
 		tt.Frame()
 	}
@@ -333,7 +333,7 @@ func clickPhoneSession(t *testing.T, tt *ui.Tester, label string) {
 	t.Helper()
 	click(t, tt, label)
 	tt.Frame()
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		tt.Advance(300 * time.Millisecond)
 		tt.Frame()
 	}
@@ -361,7 +361,7 @@ func TestRenderScreenshots(t *testing.T) {
 		if err := tt.Hover("Session: pi @ amate — UI polish"); err != nil {
 			t.Fatalf("hover active session: %v", err)
 		}
-		for i := 0; i < 3; i++ {
+		for range 3 {
 			tt.Frame()
 		}
 		saveShot(t, tt, dir, "01-desktop-workspaces.png", 1280, 720)
@@ -419,7 +419,7 @@ func TestRenderScreenshots(t *testing.T) {
 		waitUI(t, tt, func() bool { return textsHave(tt, "What changed") })
 		click(t, tt, "Git")
 		waitUI(t, tt, func() bool { return textsHave(tt, "internal/ui/chat.go") })
-		for i := 0; i < 3; i++ {
+		for range 3 {
 			tt.Frame()
 		}
 		saveShot(t, tt, dir, "05-theme-tokyonight.png", 1280, 720)
@@ -432,7 +432,7 @@ func TestRenderScreenshots(t *testing.T) {
 		waitUI(t, tt, func() bool {
 			return a.drawerOpen.Peek() && textsHave(tt, "Workspace: Amate") && textsHave(tt, "Workspace: Docs")
 		})
-		for i := 0; i < 3; i++ {
+		for range 3 {
 			tt.Frame()
 		}
 		saveShot(t, tt, dir, "06-phone-workspaces.png", 390, 844)

@@ -155,7 +155,7 @@ func TestNode2NarrowAnd720Geometry(t *testing.T) {
 	tt.SetPreferences(ui.Preferences{NoHover: true, NoAnyHover: true})
 	tt.Frame()
 	settlePhone := func() {
-		for i := 0; i < 4; i++ {
+		for range 4 {
 			tt.Advance(300 * time.Millisecond)
 			tt.Frame()
 		}

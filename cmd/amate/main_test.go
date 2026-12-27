@@ -84,10 +84,10 @@ func TestHookEmptyStdin(t *testing.T) {
 	}
 }
 
-// An unparseable payload cannot prove it is NOT a PreToolUse, so it
+// An unparsable payload cannot prove it is NOT a PreToolUse, so it
 // must fail closed toward an explicit deny rather than "{}" (which
 // agy reads as allow).
-func TestHookUnparseablePayloadDenies(t *testing.T) {
+func TestHookUnparsablePayloadDenies(t *testing.T) {
 	rc, out := hookOut(t, "{not json", "http://127.0.0.1:1", "s1", "")
 	if rc != 0 || !strings.Contains(out, `"decision":"deny"`) {
 		t.Fatalf("rc=%d out=%q, want rc=0 + deny", rc, out)

@@ -88,7 +88,7 @@ func resolvedHasProtected(rel string) bool {
 	if rel == "" || rel == "." {
 		return false
 	}
-	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
+	for part := range strings.SplitSeq(filepath.ToSlash(rel), "/") {
 		if unsafePathComponent(part) {
 			return true
 		}
@@ -104,7 +104,7 @@ func lexicalHasProtected(rel string) bool {
 	if rel == "" {
 		return false
 	}
-	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
+	for part := range strings.SplitSeq(filepath.ToSlash(rel), "/") {
 		if unsafePathComponent(part) {
 			return true
 		}

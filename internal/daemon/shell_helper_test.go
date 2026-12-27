@@ -45,7 +45,7 @@ func fakeShellMain() {
 		os.Exit(0)
 	case "burst":
 		fmt.Print("burst-start\r\n")
-		for i := 0; i < 400; i++ {
+		for i := range 400 {
 			fmt.Printf("burst-line-%03d %s\r\n", i, strings.Repeat("x", 64))
 		}
 		fmt.Print("burst-end\r\n")
