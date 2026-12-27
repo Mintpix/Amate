@@ -6,7 +6,7 @@
     "architecture": {
         "64bit": {
             "url": "https://github.com/Mintpix/Amate/releases/download/v0.2.0/amate-setup-0.2.0-amd64.exe",
-            "hash": "f56e4d89a8b2e7d157517adad44525cd66535adb40cbbe93a0bd84afb2b45fa7"
+            "hash": "1659d108b858f8bde334f7d383e4ccc6aa11a22f379cafb515ee6be175257cc3"
         }
     },
     "installer": {
