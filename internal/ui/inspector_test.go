@@ -67,7 +67,7 @@ func TestTerminalPiShellTabsAndInput(t *testing.T) {
 	if len(ws.Tabs.Peek()) != 2 || ws.Active.Peek() != termKeyTerminal("t-2") {
 		t.Fatalf("tabs = %d active=%q", len(ws.Tabs.Peek()), ws.Active.Peek())
 	}
-	focus(t, tt, "Type a command, Enter to send")
+	focus(t, tt, "Terminal input")
 	tt.Type("ls")
 	click(t, tt, "Send")
 	if len(m.termInputs["t-2"]) != 1 {

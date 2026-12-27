@@ -589,7 +589,7 @@ func TestWideLayoutReplayAndSessionClick(t *testing.T) {
 	if !textsHave(tt, "Needs you (1)") {
 		t.Fatalf("needs-you badge missing, texts %q", tt.Texts())
 	}
-	if !textsHave(tt, "Connect to amated") {
+	if !textsHave(tt, "Choose a session") {
 		t.Fatalf("empty hint missing, texts %q", tt.Texts())
 	}
 	selectSession(t, tt, a, "s-1")
@@ -614,7 +614,7 @@ func TestToolCardAndThinking(t *testing.T) {
 	if !textsHave(tt, "Thinking") || !textsHave(tt, "read") {
 		t.Fatalf("thinking/tool card missing, texts %q", tt.Texts())
 	}
-	click(t, tt, "▸ Thinking")
+	click(t, tt, "Thinking")
 	if !textsHave(tt, "thinking…") {
 		t.Fatalf("thinking body missing after expand, texts %q", tt.Texts())
 	}

@@ -30,10 +30,10 @@ func (a *App) workspacePane() {
 
 // sidebarFooter is the compact bottom strip: theme toggle + status.
 func (a *App) sidebarFooter() {
-	ui.Row().Style(s.Width(s.Fill), s.Height(32), s.Align(s.Center), s.Gap(4),
+	ui.Row().Style(s.Width(s.Fill), s.Height(36), s.Align(s.Center), s.Gap(4),
 		s.Padding(0, 6),
-		s.BorderWidth(s.Pad(0, 0, 1, 0)), s.BorderColor(borderColor)).Children(func() {
-		ui.Button("").Label("Toggle theme").Style(iconBtnStyle).Tooltip("Toggle theme").
+		s.BorderWidth(s.Pad(1, 0, 0, 0)), s.BorderColor(borderColor)).Children(func() {
+		ui.ButtonBase().Label("Toggle theme").Style(ghostIconStyle).Tooltip("Toggle theme").
 			OnClick(func() { a.darkMode.Set(!a.darkMode.Peek()) }).Children(func() {
 			ui.Dynamic(func() {
 				if a.darkMode.Get() {
@@ -75,7 +75,9 @@ func (a *App) sectionHeader(label func() string, trailing func()) {
 
 func (a *App) sidebarContent() {
 	ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-		// Compact top bar: connection status + connect/new icons.
+		// Compact top bar: connection status + connect/refresh icons.
+		// The New-session entry lives on the Sessions section header
+		// (and the title bar) — no duplicate here.
 		ui.Row().Style(s.Gap(4), s.Align(s.Center), s.Height(32)).Children(func() {
 			ui.Icon(iconDot).Style(s.Width(8), s.Height(8), s.Dynamic(func() s.Attr {
 				if a.online.Get() {
@@ -87,8 +89,6 @@ func (a *App) sidebarContent() {
 				Style(s.FontSize(12), s.Grow(1), s.SingleLine(true), s.Ellipsis("…"))
 			iconButton(iconPlug, "Connect to daemon").Tooltip("Connect to daemon").
 				OnClick(func() { a.connectDlg.Set(true) })
-			iconButton(iconPlus, "New session").Tooltip("New session").
-				OnClick(func() { a.newSessDlg.Set(true) })
 			iconButton(iconRefresh, "Refresh").Tooltip("Refresh").
 				OnClick(a.refreshActive)
 		})
@@ -134,8 +134,14 @@ func (a *App) sidebarContent() {
 		a.sectionHeader(func() string {
 			return fmt.Sprintf("Sessions (%d)", len(a.sessions.Get()))
 		}, func() {
-			iconButton(iconPlus, "New session").Tooltip("New session").
-				OnClick(func() { a.newSessDlg.Set(true) })
+			// On the phone the drawer replaces the title bar, so it keeps
+			// its own New-session entry; on wide layouts the title bar's
+			// plus is the single entry point.
+			c := ui.Current()
+			ui.Show(func() bool { return !Wide(c.Size().Get().Width) }, func() {
+				iconButton(iconPlus, "New session").Tooltip("New session").
+					OnClick(func() { a.newSessDlg.Set(true) })
+			})
 		})
 		ui.For(a.sessions, func(si protocol.SessionInfo) string { return si.ID }, func(si protocol.SessionInfo) {
 			active := ui.NewMemo(func() bool { return a.activeID.Get() == si.ID })
@@ -204,7 +210,9 @@ func (a *App) sidebarContent() {
 						s.SingleLine(true), s.Ellipsis("…"))
 				})
 				ui.Text(a.agentBadge(si.Agent)).Style(s.FontSize(10),
-					s.TextColor(s.Palette.TextMuted), s.Font("monospace"))
+					s.Font("monospace"), s.TextColor(s.Palette.TextMuted),
+					s.Padding(1, 5), s.Radius(4), s.SingleLine(true),
+					s.BorderWidth(1), s.BorderColor(borderColor))
 			})
 		})
 	})

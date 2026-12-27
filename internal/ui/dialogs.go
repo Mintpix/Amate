@@ -13,15 +13,17 @@ import (
 
 func (a *App) connectDialog() {
 	ui.Dialog(a.connectDlg, func(panel ui.Element) {
-		panel.Label("Connect").Style(s.Background(popoverColor))
+		panel.Label("Connect").Style(s.Background(popoverColor), s.Width(360))
 		ui.Text("Connect to amated").Style(s.FontWeight(s.Bold))
-		ui.TextInput(a.daemonURLIn).Placeholder("Daemon URL").Label("Daemon URL")
-		ui.TextInput(a.tokenIn).Placeholder("Token (optional)").Password(true).Label("Token")
+		fieldLabel("Daemon URL")
+		ui.TextInput(a.daemonURLIn).Placeholder("http://host:7777").Label("Daemon URL")
+		fieldLabel("Token (optional)")
+		ui.TextInput(a.tokenIn).Placeholder("Token").Password(true).Label("Token")
 		ui.Show(func() bool { return a.connErr.Get() != "" }, func() {
 			ui.Text(a.connErr).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
 		})
-		ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
-			ui.Button("Clear").OnClick(func() {
+		ui.Row().Style(s.Gap(8), s.Justify(s.End), s.Padding(4, 0, 0, 0)).Children(func() {
+			ghostButton("Clear").OnClick(func() {
 				a.daemonURLIn.Set("")
 				a.tokenIn.Set("")
 			})
@@ -35,13 +37,15 @@ func (a *App) connectDialog() {
 
 func (a *App) newSessionDialog() {
 	ui.Dialog(a.newSessDlg, func(panel ui.Element) {
-		panel.Label("New session").Style(s.Background(popoverColor))
+		panel.Label("New session").Style(s.Background(popoverColor), s.Width(360))
 		ui.Text("New session").Style(s.FontWeight(s.Bold))
-		ui.TextInput(a.cwdIn).Placeholder("Working directory (optional)").Label("Working directory")
+		fieldLabel("Working directory (optional)")
+		ui.TextInput(a.cwdIn).Placeholder("/path/to/workspace").Label("Working directory")
+		fieldLabel("Agent")
 		ui.Segmented(a.agentSel, "pi", "agy").Label("Agent")
 		ui.Switch(a.manualAppr, "Manual approvals")
-		ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
-			ui.Button("Cancel").OnClick(func() { a.newSessDlg.Set(false) })
+		ui.Row().Style(s.Gap(8), s.Justify(s.End), s.Padding(4, 0, 0, 0)).Children(func() {
+			ghostButton("Cancel").OnClick(func() { a.newSessDlg.Set(false) })
 			ui.PrimaryButton("Create session").OnClick(func() {
 				a.newSessDlg.Set(false)
 				a.createSession()
@@ -69,7 +73,7 @@ func mobileSheet(a *App) {
 				// Pane chooser: the rail's phone counterpart.
 				for _, p := range []inspectorPane{paneFiles, paneGit, paneDiff, paneBrief} {
 					pane := p
-					ui.Button("").Label(paneLabel(pane)).Style(s.Dynamic(func() s.Attr {
+					ui.ButtonBase().Label(paneLabel(pane)).Style(s.Dynamic(func() s.Attr {
 						if a.sheetPane.Get() == pane {
 							return iconBtnActive
 						}
@@ -84,7 +88,7 @@ func mobileSheet(a *App) {
 					if th == nil || th.Info.Agent != protocol.AgentAgy {
 						return
 					}
-					ui.Button("").Label("PTY").Style(s.Dynamic(func() s.Attr {
+					ui.ButtonBase().Label("PTY").Style(s.Dynamic(func() s.Attr {
 						if a.sheetPane.Get() == panePTY {
 							return iconBtnActive
 						}

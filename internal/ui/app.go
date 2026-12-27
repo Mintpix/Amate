@@ -81,6 +81,9 @@ type App struct {
 	leftOpen     *ui.Signal[bool]
 	sidebarWidth *ui.Signal[float32]
 	inspWidth    *ui.Signal[float32]
+	// winSize mirrors the window's DIP size so non-view code can
+	// read it (the inspector's sidebar auto-collapse).
+	winSize *ui.Signal[ui.Size]
 
 	threads map[string]*SessionThread
 	views   map[string]*ThreadView
@@ -136,8 +139,9 @@ func NewApp() *App {
 		connectDlg:   ui.NewSignal(false),
 		newSessDlg:   ui.NewSignal(false),
 		leftOpen:     ui.NewSignal(true),
-		sidebarWidth: ui.NewSignal(float32(240)),
+		sidebarWidth: ui.NewSignal(float32(248)),
 		inspWidth:    ui.NewSignal(float32(320)),
+		winSize:      ui.NewSignal(ui.Size{}),
 		threads:      map[string]*SessionThread{},
 		views:        map[string]*ThreadView{},
 		drafts:       map[string]string{},

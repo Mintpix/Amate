@@ -26,7 +26,7 @@ import (
 // ServerName / ServerVersion are the serverInfo fields.
 const (
 	ServerName      = "amate"
-	ServerVersion   = "0.2.0"
+	ServerVersion   = "0.2.1"
 	ProtocolVersion = "2024-11-05"
 )
 

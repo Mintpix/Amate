@@ -83,7 +83,7 @@ stdin。
 （无 `id`）永不回复。
 
 - `initialize` → `protocolVersion "2024-11-05"`、`capabilities.tools`、
-  `serverInfo {name: amate, version: 0.2.0}`
+  `serverInfo {name: amate, version: 0.2.1}`
 - `notifications/initialized`、`ping`、`tools/list`、`tools/call`
 - 错误：`-32700` 解析（仅当该行不是合法 JSON；null id）、`-32600`
   合法 JSON 但不是正确请求对象（标量/数组、缺少 `jsonrpc`、非字符串

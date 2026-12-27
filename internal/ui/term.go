@@ -662,20 +662,37 @@ func (a *App) renderPureTerminal(ts *TerminalViewState) {
 				return screen
 			}).Selectable().Style(s.Font("monospace"), s.FontSize(12), s.TextColor(terminalFg))
 		})
-		ui.Row().Style(s.Gap(4), s.Overflow(s.ScrollX), s.Padding(0, 4)).Children(func() {
+		// A soft top border separates the scrollable terminal surface
+		// from the control strip below it.
+		ui.Row().Style(s.Gap(4), s.Overflow(s.ScrollX), s.Padding(4, 4, 0, 4),
+			s.BorderWidth(s.Pad(1, 0, 0, 0)), s.BorderColor(borderColor)).Children(func() {
 			for _, key := range []string{"Esc", "Tab", "Ctrl-C", "↑", "↓", "←", "→", "Enter", "Clear"} {
 				k := key
-				ui.Button(k).Style(s.Of(s.Padding(2, 6), s.Radius(4), s.FontSize(11),
-					s.TextColor(s.Palette.TextMuted),
-					s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)))).
-					OnClick(func() { a.sendTerminalKey(ts, k) })
+				ghostPillButton(k).OnClick(func() { a.sendTerminalKey(ts, k) })
 			}
 		})
-		ui.Row().Style(s.Gap(6)).Children(func() {
+		// Single rounded composer, same family as the chat one: the
+		// borderless input and icon send sit inside one bordered shell.
+		ui.Row().Style(
+			s.Padding(4, 6, 4, 4),
+			s.BorderWidth(1), s.BorderColor(inputBorderColor),
+			s.FocusWithin(s.BorderColor(s.Palette.Focus)),
+			s.Radius(10), s.Background(raisedColor),
+			s.Align(s.Center), s.Margin(0, 6, 8, 6),
+		).Children(func() {
 			in := ui.TextInput(ts.InputLine).Placeholder("Type a command, Enter to send")
 			in.OnSubmit(func() { a.sendTerminalText(ts) })
-			in.Style(s.Grow(1))
-			ui.PrimaryButton("Send").OnClick(func() { a.sendTerminalText(ts) })
+			in.Label("Terminal input")
+			in.Style(s.Of(borderlessInputStyle(), s.Grow(1)))
+			ui.ButtonBase().Label("Send").Style(ghostIconStyle).
+				OnClick(func() { a.sendTerminalText(ts) }).Children(func() {
+				ui.Icon(iconSend).Style(s.Width(16), s.Height(16), s.Dynamic(func() s.Attr {
+					if strings.TrimSpace(ts.InputLine.Get()) == "" {
+						return s.TextColor(s.Palette.TextMuted)
+					}
+					return s.TextColor(s.Palette.Accent)
+				}))
+			})
 		})
 	})
 	ui.Watch(func() ui.Size { return root.Size().Get() }, func(sz, _ ui.Size) {
@@ -712,12 +729,13 @@ func (a *App) terminalBody() {
 					}
 					return s.Of(base, s.Hover(s.Background(hoverColor)))
 				})).Children(func() {
-					ui.Button("").Label(func() string {
+					ui.ButtonBase().Label(func() string {
 						if ts.SessionPTY {
 							return "agy PTY"
 						}
 						return "Shell"
-					}).Style(s.Of(s.Padding(3, 2, 3, 8), s.Gap(5), s.Align(s.Center))).
+					}).Style(s.Of(s.Padding(3, 2, 3, 8), s.Gap(5), s.Align(s.Center),
+						s.Hover(s.Background(hoverColor)))).
 						OnClick(func() { ws.Active.Set(ts.Key) }).Children(func() {
 						ui.Icon(iconDot).Style(s.Width(7), s.Height(7), s.Dynamic(func() s.Attr {
 							if ts.Alive.Get() {
@@ -732,7 +750,7 @@ func (a *App) terminalBody() {
 							return shellName(ws, ts)
 						}).Style(s.FontSize(12), s.SingleLine(true))
 					})
-					ui.Button("×").Label(func() string {
+					ui.ButtonBase().Label(func() string {
 						name := "Shell"
 						if ts.SessionPTY {
 							name = "agy PTY"
@@ -741,13 +759,15 @@ func (a *App) terminalBody() {
 						}
 						return "Close " + name
 					}).Style(s.Of(s.Width(18), s.Height(18),
-						s.Align(s.Center), s.Justify(s.Center), s.Radius(4), s.FontSize(11),
+						s.Align(s.Center), s.Justify(s.Center), s.Radius(4),
 						s.TextColor(s.Palette.TextMuted),
 						s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)))).
-						OnClick(func() { a.closeTerminalTab(id, ts.Key) })
+						OnClick(func() { a.closeTerminalTab(id, ts.Key) }).Children(func() {
+						ui.Text("×").Style(s.FontSize(11), s.SingleLine(true))
+					})
 				})
 			})
-			ui.Button("").Label("+ Shell").Style(s.Of(s.Padding(3, 6), s.Gap(4), s.Radius(6),
+			ui.ButtonBase().Label("+ Shell").Style(s.Of(s.Padding(3, 6), s.Gap(4), s.Radius(6),
 				s.Align(s.Center), s.FontSize(12),
 				s.TextColor(s.Palette.TextMuted),
 				s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)))).

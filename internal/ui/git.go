@@ -235,11 +235,15 @@ func (a *App) gitInspector() {
 				ui.Text("Not a git repository: " + st.Cwd).Style(muted)
 				return
 			}
-			ui.Segmented(g.Tab, "Changes", "History").Label("Git view")
-			ui.Show(func() bool { return g.Tab.Get() == 1 }, func() {
-				a.gitHistory(tv)
-			}, func() {
-				a.gitChanges(tv, st)
+			// Vertical rhythm: segmented switch, commit row and the file
+			// list keep an 8px gap between them.
+			ui.Column().Style(s.Gap(8), s.Width(s.Fill)).Children(func() {
+				ui.Segmented(g.Tab, "Changes", "History").Label("Git view")
+				ui.Show(func() bool { return g.Tab.Get() == 1 }, func() {
+					a.gitHistory(tv)
+				}, func() {
+					a.gitChanges(tv, st)
+				})
 			})
 		})
 	})
@@ -248,7 +252,7 @@ func (a *App) gitInspector() {
 func (a *App) gitChanges(tv *ThreadView, st *protocol.GitStatus) {
 	g := tv.Git
 	ui.ScrollView().Style(s.Grow(1)).Children(func() {
-		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+		ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Padding(0, 0, 8, 0)).Children(func() {
 			ui.TextInput(g.CommitMsg).Placeholder("Commit message").Label("Commit message").Style(s.Grow(1))
 			ui.PrimaryButton("Commit").Disabled(func() bool {
 				return strings.TrimSpace(g.CommitMsg.Get()) == "" || len(st.Staged) == 0 || g.Busy.Get() || g.Writing.Get()
@@ -300,20 +304,23 @@ func (a *App) gitChanges(tv *ThreadView, st *protocol.GitStatus) {
 			ui.Text("Working tree clean").Style(muted)
 		}
 		ui.Show(func() bool { return g.Patch.Get() != nil }, func() {
-			ui.Dynamic(func() {
-				p := g.Patch.Get()
-				if p == nil {
-					return
-				}
-				ui.Text("Patch").Style(s.FontWeight(s.Semibold))
-				for _, f := range p.Files {
-					file := f
-					ui.Text(file.Path).Style(smallMuted)
-					a.patchView(file.Patch, 220)
-				}
-				if len(p.Files) == 0 {
-					ui.Text("No patch for this file").Style(smallMuted)
-				}
+			ui.Column().Style(s.BorderWidth(s.Pad(1, 0, 0, 0)), s.BorderColor(borderColor),
+				s.Padding(8, 0, 0, 0), s.Gap(4), s.Width(s.Fill)).Children(func() {
+				ui.Dynamic(func() {
+					p := g.Patch.Get()
+					if p == nil {
+						return
+					}
+					ui.Text("Patch").Style(s.FontWeight(s.Semibold))
+					for _, f := range p.Files {
+						file := f
+						ui.Text(file.Path).Style(smallMuted)
+						a.patchView(file.Patch, 220)
+					}
+					if len(p.Files) == 0 {
+						ui.Text("No patch for this file").Style(smallMuted)
+					}
+				})
 			})
 		})
 	})
@@ -402,10 +409,10 @@ func (a *App) gitFileRow(tv *ThreadView, f protocol.GitFileEntry, staged, confli
 			iconButton(iconSquarePlus, fmt.Sprintf("Stage %s", f.Path)).Tooltip("Stage").
 				OnClick(func() { a.gitStage(tv.Thread.Info.ID, []string{f.Path}, false) })
 			ui.Show(func() bool { return g.ConfirmDiscard.Get() == key }, func() {
-				ui.Button("Yes").Label(fmt.Sprintf("Confirm discard %s", f.Path)).
-					Style(s.FontSize(11)).OnClick(func() { a.gitDiscard(tv.Thread.Info.ID, f.Path) })
-				ui.Button("No").Label(fmt.Sprintf("Cancel discard %s", f.Path)).
-					Style(s.FontSize(11)).OnClick(func() { g.ConfirmDiscard.Set("") })
+				ghostPillButton("Yes").Label(fmt.Sprintf("Confirm discard %s", f.Path)).
+					OnClick(func() { a.gitDiscard(tv.Thread.Info.ID, f.Path) })
+				ghostPillButton("No").Label(fmt.Sprintf("Cancel discard %s", f.Path)).
+					OnClick(func() { g.ConfirmDiscard.Set("") })
 			}, func() {
 				iconButton(iconClose, fmt.Sprintf("Discard %s", f.Path)).Tooltip("Discard").
 					OnClick(func() { g.ConfirmDiscard.Set(key) })
@@ -487,7 +494,8 @@ func (a *App) patchView(patch string, h float32) {
 				d := &editor.DiffState{Layout: editor.DiffUnified}
 				d.SetPatch(files[i])
 				ui.Box().Style(s.Height(h), s.Width(s.Fill)).Children(func() {
-					editor.DiffView(d)
+					// DiffView paints nothing unless it owns its own size.
+					editor.DiffView(d).Style(s.Width(s.Fill), s.Height(s.Fill))
 				})
 			}
 			return

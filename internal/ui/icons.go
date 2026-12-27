@@ -25,6 +25,7 @@ var (
 	iconBrief          = iconSVG(`<path d="M9.7 1.5H4A1.5 1.5 0 0 0 2.5 3v10A1.5 1.5 0 0 0 4 14.5h8A1.5 1.5 0 0 0 13.5 13V5.2L9.7 1.5Z"/><path d="M9.5 1.5V5h4"/><path d="M11 8.5H5"/><path d="M11 11H5"/><path d="M6.5 6H5"/>`)
 	iconRefresh        = iconSVG(`<path d="M14 8a6 6 0 0 0-6-6 6.5 6.5 0 0 0-4.5 1.8L2 5"/><path d="M2 2v3h3"/><path d="M2 8a6 6 0 0 0 6 6 6.5 6.5 0 0 0 4.5-1.8L14 11"/><path d="M11 14h3v-3"/>`)
 	iconChevronRight   = iconSVG(`<path d="m6 12 4-4-4-4"/>`)
+	iconChevronDown    = iconSVG(`<path d="m12 6 4-4-4-4"/>`)
 	iconClose          = iconSVG(`<path d="M12 4 4 12M4 4l8 8"/>`)
 	iconSun            = iconSVG(`<circle cx="8" cy="8" r="2.7"/><path d="M8 1.5V3"/><path d="M8 13v1.5"/><path d="m3.3 3.3 1 1"/><path d="m11.7 11.7 1 1"/><path d="M1.5 8H3"/><path d="M13 8h1.5"/><path d="m4.3 11.7-1 1"/><path d="m12.7 3.3-1 1"/>`)
 	iconMoon           = iconSVG(`<path d="M8 2a4 4 0 0 0 6 6 6 6 0 1 1-6-6Z"/>`)
@@ -39,7 +40,9 @@ var (
 	iconSquareDot   = iconSVG(`<rect x="2" y="2" width="12" height="12" rx="1.5"/><circle cx="8" cy="8" r="1.2" fill="currentColor"/>`)
 	iconSquareMinus = iconSVG(`<rect x="2" y="2" width="12" height="12" rx="1.5"/><path d="M5.5 8h5"/>`)
 	iconAlert       = iconSVG(`<path d="m14.5 12-5.3-9.3a1.3 1.3 0 0 0-2.4 0L1.5 12A1.3 1.3 0 0 0 2.7 14h10.6a1.3 1.3 0 0 0 1.2-2Z"/><path d="M8 6v2.7"/><path d="M8 11.3h.01"/>`)
-	iconDot         = iconSVG(`<circle cx="8" cy="8" r="3" fill="currentColor" stroke="none"/>`)
-	iconCheck       = iconSVG(`<path d="M13 4 6 11l-3-3"/>`)
-	iconPty         = iconSVG(`<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="m4 6 2 2-2 2"/><path d="M8 10h4"/>`)
+	// iconDot's circle fills the viewBox edge-to-edge so an element
+	// sized 8 DIP draws a real 8 DIP dot.
+	iconDot   = iconSVG(`<circle cx="8" cy="8" r="7" fill="currentColor" stroke="none"/>`)
+	iconCheck = iconSVG(`<path d="M13 4 6 11l-3-3"/>`)
+	iconPty   = iconSVG(`<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="m4 6 2 2-2 2"/><path d="M8 10h4"/>`)
 )

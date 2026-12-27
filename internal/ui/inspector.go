@@ -166,12 +166,19 @@ func (a *App) diffInspector() {
 								s.SingleLine(true), s.Ellipsis("…"))
 							ui.Text(diffCounts(file.Added, file.Removed)).Style(s.FontSize(11),
 								s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
-							ui.Button(func() string {
+							ui.ButtonBase().Label(func() string {
 								if open.Get() {
 									return "Hide"
 								}
 								return "Show"
-							}).OnClick(func() { open.Set(!open.Get()) })
+							}).Style(ghostPillStyle).OnClick(func() { open.Set(!open.Get()) }).Children(func() {
+								ui.Text(func() string {
+									if open.Get() {
+										return "Hide"
+									}
+									return "Show"
+								}).Style(s.SingleLine(true))
+							})
 						})
 						ui.Show(open, func() {
 							a.patchView(file.Patch, 240)
@@ -228,7 +235,7 @@ func (a *App) ptyInspector() {
 	ui.Row().Style(s.Gap(4), s.Overflow(s.ScrollX), s.Padding(4, 0, 0, 0)).Children(func() {
 		for _, key := range []string{"Enter", "Esc", "y", "n", "1", "2", "Ctrl-C"} {
 			k := key
-			ui.Button(k).OnClick(func() { a.sendKeys(k) })
+			ghostPillButton(k).OnClick(func() { a.sendKeys(k) })
 		}
 	})
 }

@@ -196,12 +196,16 @@ func (a *App) filesInspector() {
 							if e.IsDir {
 								label += "/"
 							}
-							ui.Button(label).Style(s.Grow(1), s.MinWidth(0)).OnClick(func() {
+							ui.ButtonBase().Label(label).Style(s.Of(s.Grow(1), s.MinWidth(0),
+								s.Justify(s.Start), s.Align(s.Center),
+								s.Hover(s.TextColor(s.Palette.Text)))).OnClick(func() {
 								if e.IsDir {
 									a.filesOpenDir(tv.Thread.Info.ID, e.Path)
 								} else {
 									a.filesOpenFile(tv.Thread.Info.ID, e.Path)
 								}
+							}).Children(func() {
+								ui.Text(label).Style(s.FontSize(13), s.SingleLine(true), s.Ellipsis("…"))
 							})
 							if !e.IsDir {
 								ui.Text(humanBytes(e.Size)).Style(smallMuted)
@@ -219,7 +223,7 @@ func (a *App) filesInspector() {
 func (a *App) filesBreadcrumb(tv *ThreadView) {
 	f := tv.Files
 	ui.Row().Style(s.Gap(2), s.Align(s.Center)).Children(func() {
-		ui.Button("/").Label("Root directory").OnClick(func() {
+		ghostPillButton("/").Label("Root directory").OnClick(func() {
 			a.filesOpenDir(tv.Thread.Info.ID, "")
 		})
 		seg := ""
@@ -234,7 +238,7 @@ func (a *App) filesBreadcrumb(tv *ThreadView) {
 			dst := seg
 			ui.Icon(iconChevronRight).Style(s.Width(10), s.Height(10),
 				s.TextColor(s.Palette.TextMuted))
-			ui.Button(part).Label("Open " + dst).OnClick(func() {
+			ghostPillButton(part).Label("Open " + dst).OnClick(func() {
 				a.filesOpenDir(tv.Thread.Info.ID, dst)
 			})
 		}
@@ -244,7 +248,7 @@ func (a *App) filesBreadcrumb(tv *ThreadView) {
 func (a *App) fileContentView(tv *ThreadView) {
 	f := tv.Files.File.Get()
 	ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-		ui.Button("← Back").OnClick(func() { tv.Files.File.Set(nil) })
+		ghostButton("← Back").OnClick(func() { tv.Files.File.Set(nil) })
 		ui.Text(f.Path).Style(s.Font("monospace"), s.FontSize(12), s.FontWeight(s.Bold), s.Grow(1))
 		ui.Textf("%s · %d lines", humanBytes(f.Size), f.LineCount).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 	})

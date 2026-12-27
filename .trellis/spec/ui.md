@@ -36,29 +36,47 @@ MyGo 客户端是单代码库原生应用（`main.go` + `internal/ui`），通�
   `deepTerminalBg`+`terminalFg`（两模式同深的工具输出/终端面）。
   文字/弱化文字对比度 ≥4.5:1（`theme_test.go` 直接断言主题结构）。
 - 图标为 16×16、`stroke-width 1.5` Lucide 风 `ui.SVG`，
-  `currentColor`；纯图标按钮一律带无障碍 `Label`。
+  `currentColor`；纯图标按钮一律带无障碍 `Label`。`iconDot`
+  的圆填满 viewBox，元素尺寸即实际圆点直径。
+- **控件原语（`primitives.go`）**：所有次级交互走
+  `ui.ButtonBase` 的 ghost 系列（`ghostButton`/`ghostPillButton`/
+  `ghostIconButton`/`ghostIconButtonNarrow` + `ghostStyle`/
+  `ghostPillStyle`/`ghostIconStyle`/`ghostIconActive`/
+  `ghostIconNarrow`）——透明底、无默认灰框、无双层边框，
+  hover/pressed/focus 统一；禁用态沿用主题自动减淡。
+  容器内嵌输入用 `borderlessInputStyle()` 去自身边框/背景，
+  由容器 `FocusWithin` 画焦点环。
 
 ## 外壳布局（断点 `Wide(w)=w≥720`）
 
-**宽屏**：36 DIP chrome 标题栏（侧栏折叠、标题+分支芯片、
-`Chat|Terminal`、连接胶囊+Connect 弹窗、新建会话、检查器折叠、
-关闭会话）＋三列 `ui.Split`：可拖拽/折叠左侧栏（180–360，默认
-240）、中央工作区、可拖拽/折叠右侧检查器（220–480，默认 320）
-＋最右固定 40 DIP 图标轨道（Files/Git/Diff/Brief + agy PTY；
-点击已开项折叠，轨道保留）。检查器首行统一 28 DIP
-`viewer_header`（图标+名称+分支/路径元信息+刷新+关闭）。连接与
-新建会话表单为 `ui.Dialog` 弹窗。
+**宽屏**：38 DIP chrome 标题栏（侧栏折叠、标题+分支芯片、
+`Chat|Terminal` ghost 分段、`+` 新建会话、检查器折叠、关闭会话）
+＋三列 `ui.Split`：可拖拽/折叠左侧栏（180–360，默认 248）、
+中央工作区、可拖拽/折叠右侧检查器（220–480，默认 320）＋最右
+固定 40 DIP 图标轨道（Files/Git/Diff/Brief + agy PTY；点击已开
+项折叠，轨道保留；激活项柔和底+左侧 2 DIP 强调竖条）。**连接
+入口唯一归属左侧栏顶行**（状态点+主机名+Connect+Refresh 图标），
+标题栏不重复；`+` 新建会话为顶栏唯一入口（宽屏 Sessions 分区头
+不重复，仅手机抽屉保留）；空态卡片离线提示 Connect、在线仅 New
+session（不提示 Connect）。侧栏底部 36 DIP footer（顶边分隔
+线：主题切换+online/offline）。检查器
+首行统一 28 DIP `viewer_header`（图标+名称+分支/路径元信息+刷
+新+关闭）。连接与新建会话表单为 `ui.Dialog` 弹窗。
 
 **720 宽度不变量**：外层 `Split.Second()`
 `FirstMin:421`（侧栏180+线1+工作区240 取定保底）、
 `SecondMin:220/SecondMax:480`；内层
 `FirstMin:180/FirstMax:360/SecondMin:240`；两栏同开实测
 180+1+240+1+258+40=720，fit 的最小值优先保证永不溢出。
+**窄宽屏折让**：宽屏但 `<960` 时打开检查器自动折叠左侧栏
+（`openPane` 读 `winSize`），保证阅读区与检查器空间；用户可
+手动重开。
 
-**窄屏**：44 DIP 单行顶栏（抽屉、标题、Needs-you 铃铛、
-`Chat|Terminal`、连接胶囊、Inspector、关闭会话）；侧栏在
-`mobile.Drawer`；Inspector 开 `mobile.Sheet`——顶行为横向图标
-面板选择器 + 共享刷新 + 关闭，内容与宽屏检查器共享。
+**窄屏**：48 DIP 单行顶栏（抽屉、标题、Needs-you 铃铛、
+`Chat|Terminal`、连接状态点（32 DIP 触控目标，主机名在抽屉）、
+Inspector、关闭会话）；侧栏在 `mobile.Drawer`（内含完整
+host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
+向图标面板选择器 + 共享刷新 + 关闭，内容与宽屏检查器共享。
 
 ## 检查器契约
 
@@ -104,7 +122,11 @@ MyGo 客户端是单代码库原生应用（`main.go` + `internal/ui`），通�
   存档恢复；PTY 快照按 `SnapshotSeq` 排序、空事件不清理。
 - 编辑器契约：非空才可 Send；运行中 Send 文本 steer 当前轮，
   另有 Stop→Abort。终端模式切换走 `SetTerminalMode`（含终端
-  创建/恢复副作用），绝不直接写 `ws.Mode`。
+  创建/恢复副作用），绝不直接写 `ws.Mode`。Composer 为单层圆
+  角容器（raised+inputBorder+FocusWithin 环），内层 TextInput
+  无边框无背景；用户气泡右对齐 raised+发丝边；Thinking 用
+  chevron SVG（不用 unicode ▸/▾）；工具卡 Show/Hide/Raw、审批
+  Deny/Cancel、文件树行、面包屑、PTY 软键均为 ghost 原语。
 
 ## 终端工作区（`term.go`、`term_desktop/mobile.go`）
 

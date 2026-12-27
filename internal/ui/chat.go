@@ -18,13 +18,22 @@ func (a *App) chatBody() {
 			// Empty state: a centered raised card with the primary
 			// actions, as Condr's welcome pane.
 			ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-				ui.Column().Style(s.Align(s.Center), s.Gap(10), s.Padding(24), s.Radius(10),
+				ui.Column().Style(s.Align(s.Center), s.Gap(10), s.Padding(24), s.Radius(12),
 					s.Background(raisedColor), s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
-					ui.Text("Connect to amated, then choose or create a session.").Style(muted)
+					ui.Icon(iconPty).Style(s.Width(28), s.Height(28), s.TextColor(s.Palette.Accent))
+					ui.Text("Amate").Style(s.FontSize(16), s.FontWeight(s.Semibold))
+					ui.Text(func() string {
+						if a.online.Get() {
+							return "Choose a session, or create a new one."
+						}
+						return "Connect to amated, then choose or create a session."
+					}).Style(muted)
 					ui.Row().Style(s.Gap(8)).Children(func() {
-						ui.PrimaryButton("Connect").OnClick(func() { a.connectDlg.Set(true) })
+						ui.Show(func() bool { return !a.online.Get() }, func() {
+							ui.PrimaryButton("Connect").OnClick(func() { a.connectDlg.Set(true) })
+						})
 						ui.Show(func() bool { return a.online.Get() }, func() {
-							ui.Button("New session").OnClick(func() { a.newSessDlg.Set(true) })
+							ui.PrimaryButton("New session").OnClick(func() { a.newSessDlg.Set(true) })
 						})
 					})
 				})
@@ -36,7 +45,7 @@ func (a *App) chatBody() {
 			ui.ScrollView().Style(s.Grow(1)).FollowEnd().Children(func() {
 				// Comfortable centered reading column, max 820 DIPs.
 				ui.Column().Style(s.Align(s.Center)).Children(func() {
-					ui.Column().Style(s.MaxWidth(820), s.Width(s.Fill), s.Padding(10), s.Gap(8)).Children(func() {
+					ui.Column().Style(s.MaxWidth(780), s.Width(s.Fill), s.Padding(20, 24), s.Gap(14)).Children(func() {
 						ui.Show(func() bool { return len(tv.Rows.Get()) == 0 }, func() {
 							ui.Text("No messages yet. Send a prompt below.").Style(muted)
 						}, func() {
@@ -60,7 +69,8 @@ func (a *App) chatRow(r *ChatRow) {
 	case KindUser:
 		// Raised bubble with a hairline border — not a solid accent.
 		ui.Row().Style(s.Justify(s.End)).Children(func() {
-			ui.Text(r.Text).Selectable().Style(s.Padding(7, 12), s.Radius(10),
+			ui.Text(r.Text).Selectable().Style(s.Padding(9, 14), s.Radius(12),
+				s.MaxWidth(580),
 				s.Background(raisedColor),
 				s.BorderWidth(1), s.BorderColor(borderColor))
 		})
@@ -70,16 +80,20 @@ func (a *App) chatRow(r *ChatRow) {
 			markdown.Stream(r.Text, done, &a.md)
 		})
 	case KindThinking:
-		// Low-key left hairline + fold chevron; no card chrome.
+		// Low-key left hairline + chevron; no card chrome.
 		ui.Column().Style(s.Gap(2),
 			s.BorderWidth(s.Pad(0, 0, 0, 1)), s.BorderColor(borderColor),
 			s.Padding(2, 0, 2, 8)).OnClick(func() { r.Expanded.Set(!r.Expanded.Get()) }).Children(func() {
-			ui.Text(func() string {
-				if r.Expanded.Get() {
-					return "▾ Thinking"
-				}
-				return "▸ Thinking"
-			}).Style(s.FontSize(11), s.FontWeight(s.Semibold), muted)
+			ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+				ui.Dynamic(func() {
+					if r.Expanded.Get() {
+						ui.Icon(iconChevronDown).Style(s.Width(10), s.Height(10), s.TextColor(s.Palette.TextMuted))
+						return
+					}
+					ui.Icon(iconChevronRight).Style(s.Width(10), s.Height(10), s.TextColor(s.Palette.TextMuted))
+				})
+				ui.Text("Thinking").Style(s.FontSize(11), s.FontWeight(s.Semibold), muted)
+			})
 			ui.Show(r.Expanded, func() {
 				ui.Text(r.Text).Style(s.FontSize(12), muted)
 			})
@@ -114,12 +128,19 @@ func (a *App) chatRow(r *ChatRow) {
 				}).Style(s.Font("monospace"), s.FontSize(12), s.FontWeight(s.Semibold))
 				ui.Text(r.ToolArgs).Style(s.Font("monospace"), s.FontSize(11), s.TextColor(s.Palette.TextMuted),
 					s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
-				ui.Button(func() string {
+				ui.ButtonBase().Label(func() string {
 					if r.Expanded.Get() {
 						return "Hide"
 					}
 					return "Show"
-				}).OnClick(func() { r.Expanded.Set(!r.Expanded.Get()) })
+				}).Style(ghostPillStyle).OnClick(func() { r.Expanded.Set(!r.Expanded.Get()) }).Children(func() {
+					ui.Text(func() string {
+						if r.Expanded.Get() {
+							return "Hide"
+						}
+						return "Show"
+					}).Style(s.SingleLine(true))
+				})
 			})
 			ui.Show(r.Expanded, func() {
 				ui.Text(r.ToolArgs).Selectable().Style(s.Font("monospace"), s.FontSize(11),
@@ -129,7 +150,7 @@ func (a *App) chatRow(r *ChatRow) {
 				}, func() {
 					ui.Text(r.ToolResult).Selectable().Style(toolOutStyle)
 				})
-				ui.Button("Raw").OnClick(func() { r.ShowRaw.Set(!r.ShowRaw.Get()) })
+				ghostPillButton("Raw").OnClick(func() { r.ShowRaw.Set(!r.ShowRaw.Get()) })
 			})
 		})
 	case KindError:
@@ -143,7 +164,8 @@ func (a *App) chatRow(r *ChatRow) {
 
 func (a *App) approvalBar(req *protocol.ApprovalRequest) {
 	// Centered with the reading column; an amber left stripe marks it.
-	ui.Column().Style(s.Align(s.Center)).Children(func() {
+	// The outer padding keeps its edges aligned with the composer bar.
+	ui.Column().Style(s.Align(s.Center), s.Padding(0, 10, 0, 10)).Children(func() {
 		ui.Row().Style(s.MaxWidth(820), s.Width(s.Fill), s.Radius(8),
 			s.Background(raisedColor),
 			s.BorderWidth(1), s.BorderColor(borderColor),
@@ -163,12 +185,12 @@ func (a *App) approvalBar(req *protocol.ApprovalRequest) {
 					ui.Row().Style(s.Gap(4), s.Overflow(s.ScrollX)).Children(func() {
 						for _, opt := range req.Options {
 							value := opt
-							ui.Button(opt).OnClick(func() {
+							ghostPillButton(opt).OnClick(func() {
 								a.resolveApproval(req, protocol.ResolveApprovalRequest{Allow: true, Value: value})
 							})
 						}
 					})
-					ui.Button("Cancel").OnClick(func() {
+					ghostButton("Cancel").OnClick(func() {
 						a.resolveApproval(req, protocol.ResolveApprovalRequest{Cancelled: true})
 					})
 				case protocol.ApprovalInput, protocol.ApprovalEditor:
@@ -182,7 +204,7 @@ func (a *App) approvalBar(req *protocol.ApprovalRequest) {
 						ui.PrimaryButton("Submit").OnClick(func() {
 							a.resolveApproval(req, protocol.ResolveApprovalRequest{Allow: true, Value: sig.Peek()})
 						})
-						ui.Button("Cancel").OnClick(func() {
+						ghostButton("Cancel").OnClick(func() {
 							a.resolveApproval(req, protocol.ResolveApprovalRequest{Cancelled: true})
 						})
 					})
@@ -191,10 +213,10 @@ func (a *App) approvalBar(req *protocol.ApprovalRequest) {
 						ui.PrimaryButton("Allow").OnClick(func() {
 							a.resolveApproval(req, protocol.ResolveApprovalRequest{Allow: true})
 						})
-						ui.Button("Deny").OnClick(func() {
+						ghostButton("Deny").OnClick(func() {
 							a.resolveApproval(req, protocol.ResolveApprovalRequest{Allow: false, Reason: "denied"})
 						})
-						ui.Button("Cancel").OnClick(func() {
+						ghostButton("Cancel").OnClick(func() {
 							a.resolveApproval(req, protocol.ResolveApprovalRequest{Cancelled: true})
 						})
 					})
@@ -206,9 +228,11 @@ func (a *App) approvalBar(req *protocol.ApprovalRequest) {
 
 func (a *App) composerBar() {
 	// Floating rounded bar, centered with the reading column: raised
-	// fill, input border, FocusWithin focus ring, icon buttons.
-	ui.Column().Style(s.Align(s.Center), s.Width(s.Fill)).Children(func() {
-		ui.Row().Style(s.MaxWidth(820), s.Width(s.Fill), s.Margin(8, 10, 10, 10),
+	// fill, input border, FocusWithin focus ring, icon buttons. The
+	// outer padding matches the approval bar so both edges align.
+	ui.Column().Style(s.Align(s.Center), s.Width(s.Fill),
+		s.Padding(8, 10, 10, 10)).Children(func() {
+		ui.Row().Style(s.MaxWidth(820), s.Width(s.Fill),
 			s.Padding(4, 4, 4, 10), s.Gap(4), s.Align(s.Center), s.Radius(10),
 			s.Background(raisedColor),
 			s.BorderWidth(1), s.BorderColor(inputBorderColor),
@@ -216,7 +240,9 @@ func (a *App) composerBar() {
 			in := ui.TextInput(a.composer).Placeholder("Message")
 			in.OnSubmit(a.sendPrompt)
 			in.Label("Message")
-			in.Style(s.Grow(1), s.Padding(6, 6))
+			// The rounded container owns the frame; the field itself is
+			// fully borderless so there is no double border.
+			in.Style(s.Of(borderlessInputStyle(), s.Grow(1)))
 			ui.Show(func() bool {
 				a.threadsVer.Get()
 				th := a.activeThread()
@@ -224,13 +250,13 @@ func (a *App) composerBar() {
 			}, func() {
 				iconButton(iconSquare, "Stop").Tooltip("Stop").OnClick(a.abortActive)
 			})
-			ui.Button("").Label("Send").Disabled(func() bool {
+			ui.ButtonBase().Label("Send").Disabled(func() bool {
 				return strings.TrimSpace(a.composer.Get()) == ""
 			}).Style(s.Dynamic(func() s.Attr {
 				if strings.TrimSpace(a.composer.Get()) == "" {
-					return s.Of(iconBtnStyle, s.Opacity(0.45))
+					return s.Of(ghostIconStyle, s.Opacity(0.45))
 				}
-				return iconBtnStyle
+				return ghostIconStyle
 			})).Tooltip("Send").OnClick(a.sendPrompt).Children(func() {
 				ui.Icon(iconSend).Style(s.Width(16), s.Height(16), s.Dynamic(func() s.Attr {
 					if strings.TrimSpace(a.composer.Get()) == "" {

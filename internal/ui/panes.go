@@ -18,6 +18,16 @@ func (a *App) openPane(p inspectorPane) chan struct{} {
 		close(done)
 		return done
 	}
+	// On a narrow-wide viewport (720–959 DIP) opening the inspector
+	// would crowd the workspace column; auto-collapse the sidebar so
+	// chat and the inspector keep room. The user can reopen it — the
+	// fold happens only on the paneNone→open transition, not when
+	// switching between panes of an already-open inspector.
+	if was := a.inspector.Peek(); was == paneNone {
+		if w := a.winSize.Peek().Width; w >= narrowBelow && w < 960 && a.leftOpen.Peek() {
+			a.leftOpen.Set(false)
+		}
+	}
 	a.inspector.Set(p)
 	a.sheetPane.Set(p)
 	a.sheetOpen.Set(false)
