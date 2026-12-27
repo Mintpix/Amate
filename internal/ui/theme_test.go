@@ -28,29 +28,29 @@ func contrast(fg, bg s.Color) float64 {
 	return (l1 + 0.05) / (l2 + 0.05)
 }
 
-// TestCondrTokenContrast checks the actual theme structs keep WCAG
+// TestAmateTokenContrast checks the actual theme structs keep WCAG
 // ≥4.5:1 for text/muted on the surfaces they draw on, the legible()
-// contract Condr's mix+legible derivation promises.
-func TestCondrTokenContrast(t *testing.T) {
-	dk := condrDarkTheme()
-	lt := condrLightTheme()
+// contract the mix+legible derivation promises.
+func TestAmateTokenContrast(t *testing.T) {
+	dk := amateDarkTheme()
+	lt := amateLightTheme()
 	for name, surface := range map[string]s.Color{
-		"bg": dk.Background, "chrome": condrChromeDark,
-		"popover": condrPopoverDark, "raised": condrRaisedDark,
+		"bg": dk.Background, "chrome": darkChrome,
+		"popover": darkPopover, "raised": darkRaised,
 	} {
 		if c := contrast(dk.Text, surface); c < 4.5 {
 			t.Fatalf("dark text on %s: %.2f:1 < 4.5:1", name, c)
 		}
 	}
 	for name, surface := range map[string]s.Color{
-		"bg": dk.Background, "chrome": condrChromeDark, "popover": condrPopoverDark,
+		"bg": dk.Background, "chrome": darkChrome, "popover": darkPopover,
 	} {
 		if c := contrast(dk.TextMuted, surface); c < 4.5 {
 			t.Fatalf("dark muted on %s: %.2f:1 < 4.5:1", name, c)
 		}
 	}
 	for name, surface := range map[string]s.Color{
-		"bg": lt.Background, "chrome": condrChromeLight, "raised": condrRaisedLight,
+		"bg": lt.Background, "chrome": lightChrome, "raised": lightRaised,
 	} {
 		if c := contrast(lt.Text, surface); c < 4.5 {
 			t.Fatalf("light text on %s: %.2f:1 < 4.5:1", name, c)
@@ -60,10 +60,10 @@ func TestCondrTokenContrast(t *testing.T) {
 		}
 	}
 	// State colors read on the surfaces they badge.
-	if c := contrast(dk.Danger, condrRaisedDark); c < 4.5 {
+	if c := contrast(dk.Danger, darkRaised); c < 4.5 {
 		t.Fatalf("dark danger on raised: %.2f:1", c)
 	}
-	if c := contrast(dk.Success, condrRaisedDark); c < 4.5 {
+	if c := contrast(dk.Success, darkRaised); c < 4.5 {
 		t.Fatalf("dark success on raised: %.2f:1", c)
 	}
 	if c := contrast(dk.Accent, dk.Background); c < 4.5 {
@@ -79,8 +79,46 @@ func TestCondrTokenContrast(t *testing.T) {
 			t.Fatalf("light %s on white: %.2f:1 < 4.5:1", name, x)
 		}
 	}
-	// Terminal foreground on the Condr terminal surface (dark pane).
-	if c := contrast(terminalFg, condrBgDark); c < 4.5 {
+	// Terminal foreground on the terminal surface (dark pane).
+	if c := contrast(terminalFg, darkBg); c < 4.5 {
 		t.Fatalf("terminal fg on bg: %.2f:1", c)
+	}
+}
+
+// Every selectable scheme keeps readable text/muted text on all four
+// main surfaces, and accent/state colors on the page background.
+func TestAllThemeSchemesContrast(t *testing.T) {
+	for _, sc := range themeSchemeList() {
+		for name, surface := range map[string]s.Color{
+			"bg": sc.Bg, "chrome": sc.Chrome, "popover": sc.Popover, "raised": sc.Raised,
+		} {
+			if c := contrast(sc.Text, surface); c < 4.5 {
+				t.Errorf("%s text on %s: %.2f:1", sc.Key, name, c)
+			}
+			if c := contrast(sc.Muted, surface); c < 4.5 {
+				t.Errorf("%s muted on %s: %.2f:1", sc.Key, name, c)
+			}
+		}
+		for name, c := range map[string]s.Color{
+			"accent": sc.Accent, "danger": sc.Danger, "warning": sc.Warning, "success": sc.Success,
+		} {
+			if x := contrast(c, sc.Bg); x < 3 {
+				t.Errorf("%s %s on bg: %.2f:1", sc.Key, name, x)
+			}
+		}
+		if c := contrast(sc.TerminalFg, sc.TerminalBg); c < 4.5 {
+			t.Errorf("%s terminal fg on bg: %.2f:1", sc.Key, c)
+		}
+	}
+}
+
+func TestThemeNamesAndLegacyAliases(t *testing.T) {
+	if amateLightTheme().Dark || !amateDarkTheme().Dark {
+		t.Fatal("legacy theme defeated")
+	}
+	for _, key := range []string{"github-dark", "tokyo-night", "catppuccin-mocha", "gruvbox-dark", "github-light"} {
+		if _, ok := findThemeScheme(key); !ok {
+			t.Fatalf("missing scheme %s", key)
+		}
 	}
 }

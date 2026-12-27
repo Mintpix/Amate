@@ -51,7 +51,7 @@ Amate 将无头宿主守护进程（`amated`）与单代码库 MyGo 客户端配
 - `pi` 会话使用 pi 原生 `--mode rpc`。
 - 客户端把每个会话的统一事件流呈现为原生聊天：流式 Markdown、可折叠
   思考/工具卡片、内联审批、需要你收件箱、差异/简报检查器，以及 agy
-  PTY 回退。没有 Codex 集成，没有 Team/Swarm/Army 编排，没有 ACP，
+  PTY 回退。没有额外代理后端，没有 Team/Swarm/Army 编排，没有 ACP，
   没有二维码。
 - **六个克制的协作原语**（M3）同时以 `amate` CLI 和 `amate mcp`
   MCP 工具暴露（`session_list`/`session_spawn`/`session_send`/
@@ -63,6 +63,7 @@ Amate 将无头宿主守护进程（`amated`）与单代码库 MyGo 客户端配
 
 ## 约定
 
+- **品牌独立**：代码、注释、文档、界面文案与提交信息只描述 Amate 自身的设计与实现，不得提及外部竞品名称或源码路径。
 - **模块布局**：共享客户端 UI 位于 `internal/ui`；仅宿主二进制位于
   `cmd/`。保持客户端应用不依赖宿主。
 - **构建标签隔离**：仅宿主代码（进程、PTY、到本地守护进程的套接字）

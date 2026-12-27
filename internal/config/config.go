@@ -21,6 +21,8 @@ import (
 	"sort"
 	"strconv"
 	"sync"
+
+	"amate/internal/hostpath"
 )
 
 // HostConfig is one saved LAN daemon endpoint.
@@ -31,15 +33,42 @@ type HostConfig struct {
 	Token string `json:"token,omitempty"`
 }
 
+// WorkspaceConfig is one sidebar workspace folder: a host path the
+// user added through the directory browser, plus its collapse state.
+type WorkspaceConfig struct {
+	Host      string `json:"host,omitempty"` // stable host key: "local", "host:h1", "url:host:port"
+	Path      string `json:"path"`
+	Name      string `json:"name,omitempty"`
+	Collapsed bool   `json:"collapsed,omitempty"`
+}
+
 // Config is everything the client persists between runs.
 type Config struct {
-	Hosts          []HostConfig `json:"hosts,omitempty"`
-	ActiveHostID   string       `json:"active_host_id,omitempty"`
-	Theme          string       `json:"theme,omitempty"` // "dark" (default) | "light"
-	FontSize       float32      `json:"font_size,omitempty"`
-	SidebarWidth   float32      `json:"sidebar_width,omitempty"`
-	InspectorWidth float32      `json:"inspector_width,omitempty"`
+	Hosts          []HostConfig      `json:"hosts,omitempty"`
+	Workspaces     []WorkspaceConfig `json:"workspaces,omitempty"`
+	ActiveHostID   string            `json:"active_host_id,omitempty"`
+	Theme          string            `json:"theme,omitempty"` // legacy "dark"/"light" or a scheme key
+	Density        string            `json:"density,omitempty"`
+	FontSize       float32           `json:"font_size,omitempty"`
+	SidebarWidth   float32           `json:"sidebar_width,omitempty"`
+	InspectorWidth float32           `json:"inspector_width,omitempty"`
+	SidebarFlat    bool              `json:"sidebar_flat,omitempty"`
+	HideNeedsYou   bool              `json:"hide_needs_you,omitempty"`
+	DefaultAgent   string            `json:"default_agent,omitempty"` // pi | agy
+	ApprovalMode   string            `json:"approval_mode,omitempty"` // auto | manual
+	PiPath         string            `json:"pi_path,omitempty"`
+	AgyPath        string            `json:"agy_path,omitempty"`
 }
+
+// Canonical theme scheme keys. Legacy "dark"/"light" remain accepted
+// and map to the GitHub schemes.
+const (
+	ThemeGitHubDark      = "github-dark"
+	ThemeTokyoNight      = "tokyo-night"
+	ThemeCatppuccinMocha = "catppuccin-mocha"
+	ThemeGruvboxDark     = "gruvbox-dark"
+	ThemeGitHubLight     = "github-light"
+)
 
 // Defaults and clamps shared with the UI.
 const (
@@ -112,13 +141,20 @@ func (s *Store) WriteError() error {
 	return s.lastErr
 }
 
+// cloneConfig deep-copies the slice fields so mutations never share
+// backing arrays with a Snapshot or the live store.
+func cloneConfig(cfg Config) Config {
+	out := cfg
+	out.Hosts = append([]HostConfig(nil), cfg.Hosts...)
+	out.Workspaces = append([]WorkspaceConfig(nil), cfg.Workspaces...)
+	return out
+}
+
 // Snapshot returns a copy of the whole config.
 func (s *Store) Snapshot() Config {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	cfg := s.cfg
-	cfg.Hosts = append([]HostConfig(nil), s.cfg.Hosts...)
-	return cfg
+	return cloneConfig(s.cfg)
 }
 
 // update clones the config, lets fn mutate the clone, then writes it
@@ -127,8 +163,7 @@ func (s *Store) Snapshot() Config {
 func (s *Store) update(fn func(*Config)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	next := s.cfg
-	next.Hosts = append([]HostConfig(nil), s.cfg.Hosts...)
+	next := cloneConfig(s.cfg)
 	fn(&next)
 	if s.path == "" {
 		s.cfg = next
@@ -304,22 +339,109 @@ func (s *Store) SetActiveHost(id string) error {
 	return s.update(func(c *Config) { c.ActiveHostID = id })
 }
 
-// Theme returns "dark" or "light" ("dark" when unset/unknown).
+// Theme returns the persisted raw value with legacy compatibility:
+// "dark"/"light" for legacy records and defaults, or a scheme key.
 func (s *Store) Theme() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.cfg.Theme == "light" {
-		return "light"
+	switch s.cfg.Theme {
+	case "light", "github-light":
+		return s.cfg.Theme
+	case "github-dark", ThemeTokyoNight, ThemeCatppuccinMocha, ThemeGruvboxDark:
+		return s.cfg.Theme
 	}
 	return "dark"
 }
 
-// SetTheme persists "dark" or "light".
+// ThemeName returns the canonical scheme key for the current theme.
+func (s *Store) ThemeName() string {
+	switch s.Theme() {
+	case "light", ThemeGitHubLight:
+		return ThemeGitHubLight
+	case ThemeTokyoNight:
+		return ThemeTokyoNight
+	case ThemeCatppuccinMocha:
+		return ThemeCatppuccinMocha
+	case ThemeGruvboxDark:
+		return ThemeGruvboxDark
+	}
+	return ThemeGitHubDark
+}
+
+// SetTheme persists a theme scheme key (legacy "dark"/"light" also
+// accepted). Unknown names fail without touching the file.
 func (s *Store) SetTheme(theme string) error {
-	if theme != "dark" && theme != "light" {
+	switch theme {
+	case "dark", "light", ThemeGitHubDark, ThemeTokyoNight,
+		ThemeCatppuccinMocha, ThemeGruvboxDark, ThemeGitHubLight:
+	default:
 		return fmt.Errorf("unknown theme %q", theme)
 	}
 	return s.update(func(c *Config) { c.Theme = theme })
+}
+
+// Density returns "compact" or "comfortable" (the default).
+func (s *Store) Density() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cfg.Density == "compact" {
+		return "compact"
+	}
+	return "comfortable"
+}
+
+// SetDensity persists "compact" or "comfortable".
+func (s *Store) SetDensity(density string) error {
+	if density != "compact" && density != "comfortable" {
+		return fmt.Errorf("unknown density %q", density)
+	}
+	return s.update(func(c *Config) { c.Density = density })
+}
+
+// AgentDefaults returns the persisted default agent kind and approval
+// mode, normalized to valid values.
+func (s *Store) AgentDefaults() (agent, approval string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	agent, approval = s.cfg.DefaultAgent, s.cfg.ApprovalMode
+	if agent != "agy" {
+		agent = "pi"
+	}
+	if approval != "manual" {
+		approval = "auto"
+	}
+	return agent, approval
+}
+
+// SetDefaultAgent persists the default agent kind ("pi" or "agy").
+func (s *Store) SetDefaultAgent(agent string) error {
+	if agent != "pi" && agent != "agy" {
+		return fmt.Errorf("unknown agent %q", agent)
+	}
+	return s.update(func(c *Config) { c.DefaultAgent = agent })
+}
+
+// SetApprovalMode persists the default approval mode ("auto" or "manual").
+func (s *Store) SetApprovalMode(mode string) error {
+	if mode != "auto" && mode != "manual" {
+		return fmt.Errorf("unknown approval mode %q", mode)
+	}
+	return s.update(func(c *Config) { c.ApprovalMode = mode })
+}
+
+// AgentPaths returns the persisted pi/agy executable overrides.
+func (s *Store) AgentPaths() (pi, agy string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cfg.PiPath, s.cfg.AgyPath
+}
+
+// SetAgentPaths persists executable overrides for pi and agy.
+func (s *Store) SetAgentPaths(pi, agy string) error {
+	return s.update(func(c *Config) {
+		c.PiPath = pi
+		c.AgyPath = agy
+	})
 }
 
 // FontSize returns the persisted size clamped to 12..18, or 14.
@@ -424,6 +546,7 @@ func (s *Store) Save() error {
 func (s *Store) ReplaceWith(cfg Config) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	cfg = cloneConfig(cfg)
 	if s.path != "" {
 		if err := writeAtomic(s.path, &cfg); err != nil {
 			s.lastErr = err
@@ -433,6 +556,92 @@ func (s *Store) ReplaceWith(cfg Config) error {
 	s.cfg = cfg
 	s.lastErr = nil
 	return nil
+}
+
+// Workspaces returns the saved workspace folders in order.
+func (s *Store) Workspaces() []WorkspaceConfig {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]WorkspaceConfig(nil), s.cfg.Workspaces...)
+}
+
+// AddWorkspace adds a folder (or keeps the existing record for the
+// same host + path) and saves it atomically.
+func (s *Store) AddWorkspace(ws WorkspaceConfig) error {
+	if ws.Path == "" {
+		return fmt.Errorf("workspace path is required")
+	}
+	return s.update(func(c *Config) {
+		host := workspaceHost(ws.Host)
+		for i, old := range c.Workspaces {
+			if workspaceHost(old.Host) == host && hostpath.Equal(old.Path, ws.Path) {
+				if ws.Name != "" {
+					c.Workspaces[i].Name = ws.Name
+				}
+				c.Workspaces[i].Collapsed = false
+				return
+			}
+		}
+		c.Workspaces = append(c.Workspaces, ws)
+	})
+}
+
+func workspaceHost(host string) string {
+	if host == "" {
+		return "local"
+	}
+	return host
+}
+
+// RemoveWorkspace removes a folder group by host key + path.
+func (s *Store) RemoveWorkspace(host, path string) error {
+	host = workspaceHost(host)
+	return s.update(func(c *Config) {
+		for i, old := range c.Workspaces {
+			if workspaceHost(old.Host) == host && hostpath.Equal(old.Path, path) {
+				c.Workspaces = append(c.Workspaces[:i], c.Workspaces[i+1:]...)
+				return
+			}
+		}
+	})
+}
+
+// SetWorkspaceCollapsed persists one folder group's collapse state.
+func (s *Store) SetWorkspaceCollapsed(host, path string, collapsed bool) error {
+	host = workspaceHost(host)
+	return s.update(func(c *Config) {
+		for i, old := range c.Workspaces {
+			if workspaceHost(old.Host) == host && hostpath.Equal(old.Path, path) {
+				c.Workspaces[i].Collapsed = collapsed
+				return
+			}
+		}
+	})
+}
+
+// SidebarGrouped reports whether sessions are grouped by workspace
+// folder (the default).
+func (s *Store) SidebarGrouped() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.cfg.SidebarFlat
+}
+
+// SetSidebarGrouped persists the grouped vs flat sidebar choice.
+func (s *Store) SetSidebarGrouped(grouped bool) error {
+	return s.update(func(c *Config) { c.SidebarFlat = !grouped })
+}
+
+// ShowNeedsYou reports whether the sidebar Needs you section is shown.
+func (s *Store) ShowNeedsYou() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.cfg.HideNeedsYou
+}
+
+// SetShowNeedsYou persists the Needs you section visibility.
+func (s *Store) SetShowNeedsYou(show bool) error {
+	return s.update(func(c *Config) { c.HideNeedsYou = !show })
 }
 
 // Persisted reports whether the store actually writes to disk

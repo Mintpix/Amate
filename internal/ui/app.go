@@ -59,13 +59,15 @@ type App struct {
 	workCancel context.CancelFunc
 
 	// Signals the view binds.
-	daemonURLIn *ui.Signal[string]
-	tokenIn     *ui.Signal[string]
-	cwdIn       *ui.Signal[string]
-	composer    *ui.Signal[string]
-	approvalIn  map[string]*ui.Signal[string]
-	agentSel    *ui.Signal[int]
-	manualAppr  *ui.Signal[bool]
+	daemonURLIn   *ui.Signal[string]
+	tokenIn       *ui.Signal[string]
+	cwdIn         *ui.Signal[string]
+	composer      *ui.Signal[string]
+	approvalIn    map[string]*ui.Signal[string]
+	agentSel      *ui.Signal[int]
+	manualAppr    *ui.Signal[bool]
+	newAgentSel   *ui.Signal[int]
+	newManualAppr *ui.Signal[bool]
 
 	connErr      *ui.Signal[string]
 	persistErr   *ui.Signal[string] // a save that failed after a live connect
@@ -88,7 +90,7 @@ type App struct {
 	sheetPane  *ui.Signal[inspectorPane]
 	inspector  *ui.Signal[inspectorPane]
 
-	// Condr shell state: theme mode, dialogs, and the split sizes.
+	// Shell state: theme mode, dialogs, and the split sizes.
 	darkMode     *ui.Signal[bool]
 	connectDlg   *ui.Signal[bool]
 	newSessDlg   *ui.Signal[bool]
@@ -115,6 +117,28 @@ type App struct {
 	settingsTab  *ui.Signal[int]
 	// offlineDetail expands the technical detail on the offline card.
 	offlineDetail *ui.Signal[bool]
+	// Sidebar workspace folders + directory browser.
+	hostKey        *ui.Signal[string]
+	memWorkspaces  []config.WorkspaceConfig
+	workspacesVer  *ui.Signal[int]
+	sidebarGrouped *ui.Signal[bool]
+	showNeedsYou   *ui.Signal[bool]
+	sessionsVer    *ui.Signal[int]
+	sidebarMeta    map[string]string
+	dirOpen        *ui.Signal[bool]
+	dirPath        *ui.Signal[string]
+	dirParent      *ui.Signal[string]
+	dirFilter      *ui.Signal[string]
+	dirErr         *ui.Signal[string]
+	dirMode        *ui.Signal[int] // 0 = workspace folder, 1 = session cwd
+	dirLoading     *ui.Signal[bool]
+	dirReady       *ui.Signal[bool]
+	dirEntries     *ui.Signal[[]protocol.DirEntry]
+	dirRoots       *ui.Signal[[]protocol.DirRoot]
+	dirSeq         int
+	dirReturnNew   bool
+	dirLastDone    chan struct{}
+
 	// Settings form state: isolated edit/add form + list version.
 	hostNameIn    *ui.Signal[string]
 	hostFormName  *ui.Signal[string]
@@ -123,8 +147,21 @@ type App struct {
 	hostsVer      *ui.Signal[int]
 	editHostID    *ui.Signal[string]
 	hostFormErr   *ui.Signal[string]
+	hostTest      *ui.Signal[string]
 	themeSel      *ui.Signal[int]
+	themeName     *ui.Signal[string]
+	themeKey      *ui.Signal[int]
+	currentScheme string
+	density       string
+	densitySel    *ui.Signal[int]
 	fontSel       *ui.Signal[int]
+	// Agents settings: host diagnostics + executable overrides.
+	hostInfo           *ui.Signal[*protocol.HostInfo]
+	hostInfoErr        *ui.Signal[string]
+	hostInfoSeq        int
+	piPathIn           *ui.Signal[string]
+	agyPathIn          *ui.Signal[string]
+	onAgentPathsChange func(pi, agy string)
 	// fontSizeSel is the persisted content zoom choice (12..18); the
 	// view applies it as a zoom factor.
 	fontSizeSel *ui.Signal[float32]
@@ -158,55 +195,82 @@ type streamCtl struct {
 // SetBackend in tests, then show View.
 func NewApp() *App {
 	return &App{
-		daemonURLIn:   ui.NewSignal(""),
-		endpointIn:    ui.NewSignal(""),
-		tokenIn:       ui.NewSignal(""),
-		cwdIn:         ui.NewSignal(""),
-		composer:      ui.NewSignal(""),
-		approvalIn:    map[string]*ui.Signal[string]{},
-		agentSel:      ui.NewSignal(0),
-		manualAppr:    ui.NewSignal(false),
-		connErr:       ui.NewSignal(""),
-		persistErr:    ui.NewSignal(""),
-		connDetail:    ui.NewSignal(""),
-		connState:     ui.NewSignal("setup"),
-		hostName:      ui.NewSignal(""),
-		connectedURL:  ui.NewSignal(""),
-		online:        ui.NewSignal(false),
-		sessionsErr:   ui.NewSignal(""),
-		sessions:      ui.NewSignalFunc([]protocol.SessionInfo(nil), nil),
-		needsYou:      ui.NewSignalFunc([]protocol.NeedsYouItem(nil), nil),
-		activeID:      ui.NewSignal(""),
-		threadsVer:    ui.NewSignal(0),
-		drawerOpen:    ui.NewSignal(false),
-		sheetOpen:     ui.NewSignal(false),
-		sheetPane:     ui.NewSignal(paneNone),
-		inspector:     ui.NewSignal(paneNone),
-		darkMode:      ui.NewSignal(true),
-		connectDlg:    ui.NewSignal(false),
-		newSessDlg:    ui.NewSignal(false),
-		leftOpen:      ui.NewSignal(true),
-		sidebarWidth:  ui.NewSignal(float32(248)),
-		inspWidth:     ui.NewSignal(float32(320)),
-		winSize:       ui.NewSignal(ui.Size{}),
-		settingsOpen:  ui.NewSignal(false),
-		settingsTab:   ui.NewSignal(0),
-		offlineDetail: ui.NewSignal(false),
-		hostNameIn:    ui.NewSignal(""),
-		hostFormName:  ui.NewSignal(""),
-		hostFormURL:   ui.NewSignal(""),
-		hostFormToken: ui.NewSignal(""),
-		hostsVer:      ui.NewSignal(0),
-		editHostID:    ui.NewSignal(""),
-		hostFormErr:   ui.NewSignal(""),
-		themeSel:      ui.NewSignal(0),
-		fontSel:       ui.NewSignal(1),
-		fontSizeSel:   ui.NewSignal(float32(14)),
-		onboardErr:    ui.NewSignal(""),
-		threads:       map[string]*SessionThread{},
-		views:         map[string]*ThreadView{},
-		drafts:        map[string]string{},
-		termWS:        map[string]*TerminalWorkspace{},
+		daemonURLIn:    ui.NewSignal(""),
+		endpointIn:     ui.NewSignal(""),
+		tokenIn:        ui.NewSignal(""),
+		cwdIn:          ui.NewSignal(""),
+		composer:       ui.NewSignal(""),
+		approvalIn:     map[string]*ui.Signal[string]{},
+		agentSel:       ui.NewSignal(0),
+		manualAppr:     ui.NewSignal(false),
+		newAgentSel:    ui.NewSignal(0),
+		newManualAppr:  ui.NewSignal(false),
+		connErr:        ui.NewSignal(""),
+		persistErr:     ui.NewSignal(""),
+		connDetail:     ui.NewSignal(""),
+		connState:      ui.NewSignal("setup"),
+		hostName:       ui.NewSignal(""),
+		connectedURL:   ui.NewSignal(""),
+		online:         ui.NewSignal(false),
+		sessionsErr:    ui.NewSignal(""),
+		sessions:       ui.NewSignalFunc([]protocol.SessionInfo(nil), nil),
+		sessionsVer:    ui.NewSignal(0),
+		sidebarMeta:    map[string]string{},
+		needsYou:       ui.NewSignalFunc([]protocol.NeedsYouItem(nil), nil),
+		activeID:       ui.NewSignal(""),
+		threadsVer:     ui.NewSignal(0),
+		drawerOpen:     ui.NewSignal(false),
+		sheetOpen:      ui.NewSignal(false),
+		sheetPane:      ui.NewSignal(paneNone),
+		inspector:      ui.NewSignal(paneNone),
+		darkMode:       ui.NewSignal(true),
+		connectDlg:     ui.NewSignal(false),
+		newSessDlg:     ui.NewSignal(false),
+		leftOpen:       ui.NewSignal(true),
+		sidebarWidth:   ui.NewSignal(float32(248)),
+		inspWidth:      ui.NewSignal(float32(320)),
+		winSize:        ui.NewSignal(ui.Size{}),
+		settingsOpen:   ui.NewSignal(false),
+		settingsTab:    ui.NewSignal(0),
+		offlineDetail:  ui.NewSignal(false),
+		hostKey:        ui.NewSignal(""),
+		workspacesVer:  ui.NewSignal(0),
+		sidebarGrouped: ui.NewSignal(true),
+		showNeedsYou:   ui.NewSignal(true),
+		dirOpen:        ui.NewSignal(false),
+		dirPath:        ui.NewSignal(""),
+		dirParent:      ui.NewSignal(""),
+		dirFilter:      ui.NewSignal(""),
+		dirErr:         ui.NewSignal(""),
+		dirMode:        ui.NewSignal(0),
+		dirLoading:     ui.NewSignal(false),
+		dirReady:       ui.NewSignal(false),
+		dirEntries:     ui.NewSignalFunc([]protocol.DirEntry(nil), nil),
+		dirRoots:       ui.NewSignalFunc([]protocol.DirRoot(nil), nil),
+		hostNameIn:     ui.NewSignal(""),
+		hostFormName:   ui.NewSignal(""),
+		hostFormURL:    ui.NewSignal(""),
+		hostFormToken:  ui.NewSignal(""),
+		hostsVer:       ui.NewSignal(0),
+		editHostID:     ui.NewSignal(""),
+		hostFormErr:    ui.NewSignal(""),
+		themeSel:       ui.NewSignal(0),
+		themeName:      ui.NewSignal("github-dark"),
+		themeKey:       ui.NewSignal(0),
+		density:        "comfortable",
+		densitySel:     ui.NewSignal(0),
+		fontSel:        ui.NewSignal(2),
+		hostTest:       ui.NewSignal(""),
+		hostInfo:       ui.NewSignal(&protocol.HostInfo{}),
+		hostInfoErr:    ui.NewSignal(""),
+		piPathIn:       ui.NewSignal(""),
+		agyPathIn:      ui.NewSignal(""),
+		fontSizeSel:    ui.NewSignal(float32(14)),
+		onboardErr:     ui.NewSignal(""),
+		threads:        map[string]*SessionThread{},
+		views:          map[string]*ThreadView{},
+		drafts:         map[string]string{},
+		termWS:         map[string]*TerminalWorkspace{},
 	}
 }
 
@@ -223,30 +287,118 @@ func (a *App) SetConfigStore(s *config.Store) {
 		return
 	}
 	// Apply persisted appearance up front; the View binds later.
-	a.darkMode.Set(s.Theme() != "light")
+	key := s.ThemeName()
+	sc, _ := applyThemeScheme(key)
+	a.currentScheme = key
+	a.themeName.Set(key)
+	a.darkMode.Set(sc.Dark)
+	a.themeSel.Set(themeSchemeIndex(key))
+	a.density = s.Density()
+	if a.density == "compact" {
+		a.densitySel.Set(1)
+	} else {
+		a.densitySel.Set(0)
+	}
 	side, insp := s.PaneWidths()
 	a.sidebarWidth.Set(side)
 	a.inspWidth.Set(insp)
 	fs := s.FontSize()
 	a.fontSizeSel.Set(fs)
-	// Keep the settings selectors in step so their first watcher fire
-	// reasserts the loaded value instead of stomping it. fontSel is
-	// display-only; out-of-range stored sizes keep their real value.
-	if a.darkMode.Peek() {
-		a.themeSel.Set(0)
-	} else {
-		a.themeSel.Set(1)
+	a.sidebarGrouped.Set(s.SidebarGrouped())
+	a.showNeedsYou.Set(s.ShowNeedsYou())
+	a.workspacesVer.Set(a.workspacesVer.Peek() + 1)
+	agent, approval := s.AgentDefaults()
+	if agent == "agy" {
+		a.agentSel.Set(1)
 	}
-	idx := int(fs - 13)
+	a.manualAppr.Set(approval == "manual")
+	pi, agy := s.AgentPaths()
+	a.piPathIn.Set(pi)
+	a.agyPathIn.Set(agy)
+	// Keep the font selector in step so its first watcher fire reasserts
+	// the loaded value instead of stomping it; 12..18 maps to 0..6.
+	idx := int(fs - 12)
 	if idx < 0 {
 		idx = 0
 	}
-	if idx > 3 {
-		idx = 3
+	if idx > 6 {
+		idx = 6
 	}
 	a.fontSel.Set(idx)
 	a.reloadHosts()
 }
+
+func themeSchemeIndex(key string) int {
+	for i, sc := range themeSchemeList() {
+		if sc.Key == key {
+			return i
+		}
+	}
+	return 0
+}
+
+// applyTheme switches the live scheme: mutate package surface colors,
+// rebuild static styles, update the window palette, persist (when a
+// storeKey is supplied), then bump themeKey so the view tree repaints.
+func (a *App) applyTheme(storeKey, canonical string) {
+	sc, ok := applyThemeScheme(canonical)
+	if !ok {
+		return
+	}
+	a.currentScheme = sc.Key
+	a.themeName.Set(sc.Key)
+	a.themeSel.Set(themeSchemeIndex(sc.Key))
+	a.darkMode.Set(sc.Dark)
+	if a.ctx != nil {
+		a.ctx.SetTheme(themeForScheme(sc, a.density))
+	}
+	if storeKey != "" {
+		a.cfgSave(func(s *config.Store) error { return s.SetTheme(storeKey) })
+	}
+	if a.onThemeChange != nil {
+		a.onThemeChange(sc.Dark)
+	}
+	if a.themeKey != nil {
+		a.themeKey.Set(a.themeKey.Peek() + 1)
+	}
+}
+
+// applyDensity rebuilds the window theme spacing and repaints.
+func (a *App) applyDensity(density string) {
+	if density != "compact" {
+		density = "comfortable"
+	}
+	if a.density == density {
+		return
+	}
+	a.density = density
+	if density == "compact" {
+		a.densitySel.Set(1)
+	} else {
+		a.densitySel.Set(0)
+	}
+	a.cfgSave(func(s *config.Store) error { return s.SetDensity(density) })
+	sc, _ := findThemeScheme(a.currentScheme)
+	if a.ctx != nil {
+		a.ctx.SetTheme(themeForScheme(sc, density))
+	}
+	if a.themeKey != nil {
+		a.themeKey.Set(a.themeKey.Peek() + 1)
+	}
+}
+
+// densitySize picks a compact-aware metric so switching density changes
+// real row heights and gaps, not just the persisted setting.
+func (a *App) densitySize(comfortable, compact float32) float32 {
+	if a.density == "compact" {
+		return compact
+	}
+	return comfortable
+}
+
+// SetOnAgentPathsChange registers the desktop host callback that applies
+// persisted pi/agy overrides to the in-process Local daemon.
+func (a *App) SetOnAgentPathsChange(fn func(pi, agy string)) { a.onAgentPathsChange = fn }
 
 // cfg returns the store, or nil.
 func (a *App) cfg() *config.Store { return a.cfgStore }
@@ -294,6 +446,18 @@ func (a *App) SetEndpoint(url, token string) {
 // the desktop's in-process amated. Mobile never calls this.
 func (a *App) SetLocalEndpoint(url, token string) {
 	a.localURL, a.localToken = url, token
+}
+
+// UpdateLocalEndpoint swaps the built-in Local endpoint after the
+// desktop host restarts the in-process daemon (agent path overrides).
+// If the window was connected to the old Local endpoint it re-dials the
+// new one; a remote connection is left untouched.
+func (a *App) UpdateLocalEndpoint(url, token string) {
+	old := a.localURL
+	a.localURL, a.localToken = url, token
+	if old != "" && url != "" && a.isConnectedURL(old) && !a.closed {
+		a.connectAs(connectReq{intent: intentLocal, name: localHostName, url: url, token: token})
+	}
 }
 
 // localAvailable reports whether a built-in Local host exists.

@@ -3,7 +3,9 @@ package ui
 
 import (
 	"fmt"
+	"strings"
 
+	"amate/internal/config"
 	"amate/internal/protocol"
 
 	s "github.com/egoist/mygo/style"
@@ -14,7 +16,7 @@ import (
 func (a *App) sidebarPane() {
 	ui.Column().Style(chromeFill).Children(func() {
 		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(4)).Children(a.sidebarContent)
+			ui.Column().Style(s.Width(s.Fill), s.Padding(a.densitySize(4, 3))).Children(a.sidebarContent)
 		})
 		a.sidebarFooter()
 	})
@@ -52,7 +54,13 @@ func (a *App) sidebarFooter() {
 		iconButton(iconSettings, "Settings").Tooltip("Settings").
 			OnClick(func() { a.openSettings(0) })
 		ui.ButtonBase().Label("Toggle theme").Style(ghostIconStyle).Tooltip("Toggle theme").
-			OnClick(func() { a.darkMode.Set(!a.darkMode.Peek()) }).Children(func() {
+			OnClick(func() {
+				if a.darkMode.Peek() {
+					a.applyTheme("light", "github-light")
+					return
+				}
+				a.applyTheme("dark", "github-dark")
+			}).Children(func() {
 			ui.Dynamic(func() {
 				if a.darkMode.Get() {
 					ui.Icon(iconSun).Style(s.Width(15), s.Height(15))
@@ -88,10 +96,10 @@ func (a *App) sidebarFooter() {
 
 // --- sidebar --------------------------------------------------------------
 
-// sectionHeader is a Condr sidebar section heading: xs semibold at
+// sectionHeader is a sidebar section heading: xs semibold at
 // 70% opacity with a trailing action.
 func (a *App) sectionHeader(label func() string, trailing func()) {
-	ui.Row().Style(s.Width(s.Fill), s.Height(32), s.Align(s.Center),
+	ui.Row().Style(s.Width(s.Fill), s.Height(a.densitySize(32, 28)), s.Align(s.Center),
 		s.Padding(0, 4), s.Gap(4)).Children(func() {
 		ui.Text(label).Style(s.FontSize(11), s.FontWeight(s.Semibold),
 			s.TextColor(s.Palette.TextMuted), s.Grow(1), s.SingleLine(true))
@@ -101,11 +109,21 @@ func (a *App) sectionHeader(label func() string, trailing func()) {
 	})
 }
 
+// phoneNewSessionButton keeps the phone drawer's New-session entry
+// reachable on whichever section header is visible.
+func (a *App) phoneNewSessionButton() {
+	c := ui.Current()
+	ui.Show(func() bool { return !Wide(c.Size().Get().Width) }, func() {
+		iconButton(iconPlus, "New session").Tooltip("New session").
+			OnClick(a.openNewSessionDialog)
+	})
+}
+
 // sidebarHostArea renders the Host section: one merged clickable row
 // when Local is the active connection, otherwise the current host row
 // plus a pinned Local switch row on desktop. The New-session entry
-// lives on the Sessions section header (phone drawer only) — no
-// duplicate here. The sidebar never prints raw dial errors.
+// lives on the phone drawer's section headers — no duplicate here.
+// The sidebar never prints raw dial errors.
 func (a *App) sidebarHostArea() {
 	localActive := func() bool { return a.localAvailable() && a.isConnectedURL(a.localURL) }
 	ui.Show(localActive, func() {
@@ -162,14 +180,29 @@ func (a *App) sidebarHostArea() {
 }
 
 func (a *App) sidebarContent() {
-	ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(a.densitySize(4, 3))).Children(func() {
 		a.sidebarHostArea()
 		ui.Show(func() bool { return a.sessionsErr.Get() != "" }, func() {
 			ui.Text("Session refresh failed").Style(smallMuted)
 		})
 
-		// Needs you, only while it holds anything.
-		ui.Show(func() bool { return len(a.needsYou.Get()) > 0 }, func() {
+		// Workspaces: persisted host folders added through the directory
+		// browser, each collapsible and holding its matching sessions.
+		ui.Show(a.sidebarGrouped.Get, func() {
+			a.sectionHeader(func() string { return "Workspaces" }, func() {
+				ui.Row().Style(s.Gap(2), s.Align(s.Center)).Children(func() {
+					ghostPillButtonNamed("New Workspace", "+ New Workspace").
+						OnClick(func() { a.openDirBrowser(dirModeWorkspace, false) })
+					a.phoneNewSessionButton()
+				})
+			})
+			a.workspacesSection()
+		})
+
+		// Needs you, only while it holds anything and enabled.
+		ui.Show(func() bool {
+			return a.showNeedsYou.Get() && len(a.needsYou.Get()) > 0
+		}, func() {
 			a.sectionHeader(func() string {
 				return fmt.Sprintf("Needs you (%d)", len(a.needsYou.Get()))
 			}, func() {
@@ -200,89 +233,303 @@ func (a *App) sidebarContent() {
 			})
 		})
 
-		a.sectionHeader(func() string {
-			return fmt.Sprintf("Sessions (%d)", len(a.sessions.Get()))
-		}, func() {
-			// On the phone the drawer replaces the title bar, so it keeps
-			// its own New-session entry; on wide layouts the title bar's
-			// plus is the single entry point.
-			c := ui.Current()
-			ui.Show(func() bool { return !Wide(c.Size().Get().Width) }, func() {
-				iconButton(iconPlus, "New session").Tooltip("New session").
-					OnClick(func() { a.newSessDlg.Set(true) })
+		// Grouped mode shows matching sessions under their workspace; the
+		// list here is only the unmatched remainder, and its heading is
+		// omitted entirely when no ungrouped sessions remain. Flat mode
+		// lists every session under the Sessions heading. Every structural
+		// dependency is an explicit DynamicOn key; streaming text deltas
+		// only move sessionsVer when title/branch/status metadata actually
+		// changes.
+		ui.DynamicOn(a.hostKey.Get, func(_ string) {
+			ui.DynamicOn(a.sessionsVer.Get, func(_ int) {
+				ui.DynamicOn(a.workspacesVer.Get, func(_ int) {
+					ui.DynamicOn(a.sidebarGrouped.Get, func(grouped bool) {
+						visible := 0
+						for _, si := range a.sessions.Peek() {
+							if grouped && a.workspaceForCwd(si.Cwd) != nil {
+								continue
+							}
+							visible++
+						}
+						if !grouped || visible > 0 {
+							a.sectionHeader(func() string {
+								return fmt.Sprintf("Sessions (%d)", visible)
+							}, a.phoneNewSessionButton)
+						}
+						for _, si := range a.sessions.Peek() {
+							if grouped && a.workspaceForCwd(si.Cwd) != nil {
+								continue
+							}
+							a.sessionRow(si)
+						}
+					})
+				})
 			})
 		})
-		ui.For(a.sessions, func(si protocol.SessionInfo) string { return si.ID }, func(si protocol.SessionInfo) {
-			active := ui.NewMemo(func() bool { return a.activeID.Get() == si.ID })
-			ui.Row().Style(s.Dynamic(func() s.Attr {
-				base := s.Of(s.Gap(6), s.Align(s.Center), s.Padding(0, 4), s.Height(40),
-					s.Radius(6), s.Hover(s.Background(hoverColor)))
-				if active.Get() {
-					return s.Of(base, s.Background(selectedColor))
+	})
+}
+
+// workspacesSection renders the persisted workspace folder groups and
+// their matching sessions.
+func (a *App) workspacesSection() {
+	ui.DynamicOn(a.hostKey.Get, func(_ string) {
+		ui.DynamicOn(a.workspacesVer.Get, func(_ int) {
+			ui.DynamicOn(a.sessionsVer.Get, func(_ int) {
+				ws := a.workspaceList()
+				if len(ws) == 0 {
+					ui.Text("No workspace folders yet. Add one to group sessions.").Style(smallMuted)
+					return
 				}
-				return base
-			})).OnClick(func() { a.selectSession(si.ID) }).
-				Label(func() string { return "Session: " + sessionTitle(si) }).Children(func() {
-				// Status dot in the session's tone.
-				ui.Icon(func() *ui.SVG {
-					a.threadsVer.Get()
-					st := si.Status
-					if th := a.threads[si.ID]; th != nil {
-						st = th.Info.Status
+				owned := make([][]protocol.SessionInfo, len(ws))
+				for _, si := range a.sessions.Peek() {
+					if i := workspaceOwner(ws, si.Cwd); i >= 0 {
+						owned[i] = append(owned[i], si)
 					}
-					if st == protocol.StatusNeedsYou {
-						return iconBell
+				}
+				for i, w := range ws {
+					a.workspaceGroup(w, owned[i])
+				}
+			})
+		})
+	})
+}
+
+// workspaceOwner returns the index of the first workspace covering cwd,
+// so a session can only ever appear under one group.
+func workspaceOwner(ws []config.WorkspaceConfig, cwd string) int {
+	if strings.TrimSpace(cwd) == "" {
+		return -1
+	}
+	for i := range ws {
+		if workspacePathEqual(ws[i].Path, cwd) {
+			return i
+		}
+	}
+	return -1
+}
+
+// workspaceList returns the persisted workspaces for the current host
+// only, or the volatile test list when no config store is attached.
+// Legacy records with no Host belong to the built-in Local host.
+func (a *App) workspaceList() []config.WorkspaceConfig {
+	host := a.currentHostKey()
+	var all []config.WorkspaceConfig
+	if store := a.cfg(); store != nil {
+		all = store.Workspaces()
+	} else {
+		all = a.memWorkspaces
+	}
+	out := make([]config.WorkspaceConfig, 0, len(all))
+	for _, w := range all {
+		if workspaceHostKey(w.Host) == host {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// workspaceForCwd returns the configured workspace covering cwd, if any.
+func (a *App) workspaceForCwd(cwd string) *config.WorkspaceConfig {
+	if strings.TrimSpace(cwd) == "" {
+		return nil
+	}
+	ws := a.workspaceList()
+	for i := range ws {
+		if workspacePathEqual(ws[i].Path, cwd) {
+			return &ws[i]
+		}
+	}
+	return nil
+}
+
+func workspaceDisplayName(w config.WorkspaceConfig) string {
+	if w.Name != "" {
+		return w.Name
+	}
+	if base := hostPathBase(w.Path); base != "" {
+		return base
+	}
+	return w.Path
+}
+
+// groupActionsStyle reveals trailing row actions on hover/focus where
+// hover exists, and keeps them visible on touch devices.
+func groupActionsStyle() s.Attr {
+	if !ui.Current().Preferences().AnyHover() {
+		return s.Of(s.Opacity(1))
+	}
+	return s.Of(s.Opacity(0), s.GroupHover(s.Opacity(1)), s.GroupFocusWithin(s.Opacity(1)))
+}
+
+// workspaceMeta summarises a group's sessions: first branch plus
+// counts of sessions, running agents and needs-you items.
+func (a *App) workspaceMeta(sessions []protocol.SessionInfo) (branch, meta string) {
+	running, needs := 0, 0
+	for _, si := range sessions {
+		info := si
+		if th := a.threads[si.ID]; th != nil {
+			info = th.Info
+		}
+		if branch == "" && info.Branch != "" {
+			branch = info.Branch
+		}
+		switch info.Status {
+		case protocol.StatusRunning:
+			running++
+		case protocol.StatusNeedsYou:
+			needs++
+		}
+	}
+	meta = fmt.Sprintf("%d session", len(sessions))
+	if len(sessions) != 1 {
+		meta += "s"
+	}
+	if running > 0 {
+		meta += fmt.Sprintf(" · %d running", running)
+	}
+	if needs > 0 {
+		meta += fmt.Sprintf(" · %d needs you", needs)
+	}
+	if branch != "" {
+		meta = branch + " · " + meta
+	}
+	return branch, meta
+}
+
+// workspaceGroup renders one workspace folder heading and, unless
+// collapsed, its owned sessions.
+func (a *App) workspaceGroup(w config.WorkspaceConfig, sessions []protocol.SessionInfo) {
+	name := workspaceDisplayName(w)
+	_, meta := a.workspaceMeta(sessions)
+	ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Align(s.Center), s.Height(a.densitySize(34, 30)),
+			s.Padding(0, 4), s.Radius(6), s.Hover(s.Background(hoverColor))).Group().Children(func() {
+			ui.ButtonBase().Label("Workspace: " + name).Style(s.Of(ghostStyle,
+				s.Grow(1), s.Justify(s.Start), s.Padding(0, 4), s.Height(30), s.MinWidth(0))).
+				OnClick(func() { a.toggleWorkspaceCollapsed(w) }).Children(func() {
+				ui.Dynamic(func() {
+					if w.Collapsed {
+						ui.Icon(iconChevronRight12).Style(s.Width(12), s.Height(12))
+					} else {
+						ui.Icon(iconChevronDown12).Style(s.Width(12), s.Height(12))
 					}
-					return iconDot
-				}).Style(s.Width(12), s.Height(12), s.Dynamic(func() s.Attr {
-					a.threadsVer.Get()
-					st := si.Status
-					if th := a.threads[si.ID]; th != nil {
-						st = th.Info.Status
-					}
-					switch st {
-					case protocol.StatusRunning:
-						return s.TextColor(warningColor)
-					case protocol.StatusNeedsYou:
-						return s.TextColor(dangerColor)
-					case protocol.StatusDone:
-						return s.TextColor(successColor)
-					case protocol.StatusError:
-						return s.TextColor(dangerColor)
-					}
-					return s.TextColor(s.Palette.TextMuted)
-				}))
+				})
+				ui.Icon(iconFolder).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(0)).Children(func() {
-					ui.Text(func() string {
-						a.threadsVer.Get()
-						if th := a.threads[si.ID]; th != nil {
-							return sessionTitle(th.Info)
-						}
-						return sessionTitle(si)
-					}).Style(s.FontSize(13), s.SingleLine(true), s.Ellipsis("…"), s.Dynamic(func() s.Attr {
-						if active.Get() {
-							return s.FontWeight(s.Medium)
-						}
-						return s.Attr{}
-					}))
-					ui.Text(func() string {
-						a.threadsVer.Get()
-						info := si
-						if th := a.threads[si.ID]; th != nil {
-							info = th.Info
-						}
-						if info.Branch != "" {
-							return info.Branch + " · " + string(info.Status)
-						}
-						return string(info.Status)
-					}).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted),
+					ui.Text(name).Style(s.FontSize(13), s.FontWeight(s.Medium),
+						s.SingleLine(true), s.Ellipsis("…"))
+					ui.Text(meta).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted),
 						s.SingleLine(true), s.Ellipsis("…"))
 				})
-				ui.Text(a.agentBadge(si.Agent)).Style(s.FontSize(10),
-					s.Font("monospace"), s.TextColor(s.Palette.TextMuted),
-					s.Padding(1, 5), s.Radius(4), s.SingleLine(true),
-					s.BorderWidth(1), s.BorderColor(borderColor))
 			})
+			ui.Row().Style(s.Gap(2), s.Align(s.Center)).Children(func() {
+				iconButton(iconPlus, "New session in "+name).Tooltip("New session here").
+					OnClick(func() {
+						a.cwdIn.Set(w.Path)
+						a.openNewSessionDialog()
+					})
+				iconButton(iconClose, "Close workspace "+name).Tooltip("Remove workspace group").
+					OnClick(func() { a.removeWorkspace(w) })
+			})
+		})
+		if w.Collapsed {
+			return
+		}
+		for _, si := range sessions {
+			a.sessionRow(si)
+		}
+	})
+}
+
+// toggleWorkspaceCollapsed persists the collapse state and rebuilds.
+func (a *App) toggleWorkspaceCollapsed(w config.WorkspaceConfig) {
+	next := !w.Collapsed
+	if store := a.cfg(); store != nil {
+		a.cfgSave(func(st *config.Store) error {
+			return st.SetWorkspaceCollapsed(w.Host, w.Path, next)
+		})
+	} else {
+		for i := range a.memWorkspaces {
+			if a.memWorkspaces[i].Path == w.Path && a.memWorkspaces[i].Host == w.Host {
+				a.memWorkspaces[i].Collapsed = next
+			}
+		}
+	}
+	a.workspacesVer.Set(a.workspacesVer.Peek() + 1)
+}
+
+// removeWorkspace drops the folder group (its sessions fall back to the
+// regular Sessions list rather than being deleted).
+func (a *App) removeWorkspace(w config.WorkspaceConfig) {
+	if store := a.cfg(); store != nil {
+		a.cfgSave(func(st *config.Store) error { return st.RemoveWorkspace(w.Host, w.Path) })
+	} else {
+		out := a.memWorkspaces[:0]
+		for _, old := range a.memWorkspaces {
+			if old.Path != w.Path || old.Host != w.Host {
+				out = append(out, old)
+			}
+		}
+		a.memWorkspaces = out
+	}
+	a.workspacesVer.Set(a.workspacesVer.Peek() + 1)
+}
+
+// sessionRow is one sidebar session entry: status dot, title, branch /
+// status line, agent badge, and a hover-revealed × close button. Its
+// snapshot is rebuilt only when sessionsVer moves, never per stream
+// token.
+func (a *App) sessionRow(si protocol.SessionInfo) {
+	active := ui.NewMemo(func() bool { return a.activeID.Get() == si.ID })
+	info := si
+	if th := a.threads[si.ID]; th != nil {
+		info = th.Info
+	}
+	title := sessionTitle(info)
+	subtitle := string(info.Status)
+	if info.Branch != "" {
+		subtitle = info.Branch + " · " + subtitle
+	}
+	mark := iconDot
+	markColor := s.TextColor(s.Palette.TextMuted)
+	switch info.Status {
+	case protocol.StatusRunning:
+		markColor = s.TextColor(warningColor)
+	case protocol.StatusNeedsYou:
+		mark, markColor = iconBell, s.TextColor(dangerColor)
+	case protocol.StatusDone:
+		markColor = s.TextColor(successColor)
+	case protocol.StatusError:
+		markColor = s.TextColor(dangerColor)
+	}
+	ui.Row().Style(s.Dynamic(func() s.Attr {
+		base := s.Of(s.Gap(6), s.Align(s.Center), s.Padding(0, 4), s.Height(a.densitySize(40, 34)),
+			s.Radius(6), s.Hover(s.Background(hoverColor)))
+		if active.Get() {
+			return s.Of(base, s.Background(selectedColor))
+		}
+		return base
+	})).Group().OnClick(func() { a.selectSession(si.ID) }).
+		Label("Session: " + title).Children(func() {
+		ui.Icon(mark).Style(s.Width(12), s.Height(12), markColor)
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(0)).Children(func() {
+			ui.Text(title).Style(s.FontSize(13), s.SingleLine(true), s.Ellipsis("…"),
+				s.Dynamic(func() s.Attr {
+					if active.Get() {
+						return s.FontWeight(s.Medium)
+					}
+					return s.Attr{}
+				}))
+			ui.Text(subtitle).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted),
+				s.SingleLine(true), s.Ellipsis("…"))
+		})
+		ui.Text(a.agentBadge(info.Agent)).Style(s.FontSize(10),
+			s.Font("monospace"), s.TextColor(s.Palette.TextMuted),
+			s.Padding(1, 5), s.Radius(4), s.SingleLine(true),
+			s.BorderWidth(1), s.BorderColor(borderColor))
+		ui.Row().Style(s.Gap(2), s.Align(s.Center), s.Dynamic(groupActionsStyle)).Children(func() {
+			iconButton(iconClose, "Close session: "+title).
+				Tooltip("Close session").OnClick(func() { a.deleteSession(si.ID) })
 		})
 	})
 }

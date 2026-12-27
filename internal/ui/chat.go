@@ -16,7 +16,7 @@ func (a *App) chatBody() {
 	ui.DynamicOn(a.activeID.Get, func(id string) {
 		if id == "" {
 			// Empty state: a centered raised card with the primary
-			// actions, as Condr's welcome pane.
+			// actions, as in the welcome pane.
 			ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 				ui.Column().Style(s.Align(s.Center), s.Gap(10), s.Padding(24), s.Radius(12),
 					s.Background(raisedColor), s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
@@ -33,7 +33,7 @@ func (a *App) chatBody() {
 							ui.PrimaryButton("Connect").OnClick(func() { a.connectDlg.Set(true) })
 						})
 						ui.Show(func() bool { return a.online.Get() }, func() {
-							ui.PrimaryButton("New session").OnClick(func() { a.newSessDlg.Set(true) })
+							ui.PrimaryButton("New session").OnClick(a.openNewSessionDialog)
 						})
 					})
 				})

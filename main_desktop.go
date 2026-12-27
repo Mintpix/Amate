@@ -23,15 +23,24 @@ import (
 // the user cache dir. The returned stop func shuts it down when the
 // window closes.
 func startLocalDaemon(ctx context.Context) (url, token string, stop func(), err error) {
+	u, t, _, s, e := startLocalDaemonManaged(ctx, "", "")
+	return u, t, s, e
+}
+
+// startLocalDaemonManaged boots the Local daemon and returns an
+// updatePaths callback that atomically updates the existing manager's
+// overrides without restarting the endpoint, changing its token, or
+// interrupting live sessions.
+func startLocalDaemonManaged(ctx context.Context, piPath, agyPath string) (url, token string, updatePaths func(pi, agy string), stop func(), err error) {
 	tok := make([]byte, 24)
 	if _, err := rand.Read(tok); err != nil {
-		return "", "", nil, fmt.Errorf("local token: %w", err)
+		return "", "", nil, nil, fmt.Errorf("local token: %w", err)
 	}
 	token = hex.EncodeToString(tok)
 
 	dataDir, tempRoot, err := resolveLocalDataDir()
 	if err != nil {
-		return "", "", nil, err
+		return "", "", nil, nil, err
 	}
 
 	store, err := daemon.NewStore(dataDir)
@@ -39,14 +48,14 @@ func startLocalDaemon(ctx context.Context) (url, token string, stop func(), err 
 		if tempRoot != "" {
 			_ = os.RemoveAll(tempRoot)
 		}
-		return "", "", nil, fmt.Errorf("local store: %w", err)
+		return "", "", nil, nil, fmt.Errorf("local store: %w", err)
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		if tempRoot != "" {
 			_ = os.RemoveAll(tempRoot)
 		}
-		return "", "", nil, fmt.Errorf("local listen: %w", err)
+		return "", "", nil, nil, fmt.Errorf("local listen: %w", err)
 	}
 	// The bound address is already 127.0.0.1 — advertise it directly.
 	daemonURL := "http://" + ln.Addr().String()
@@ -54,6 +63,8 @@ func startLocalDaemon(ctx context.Context) (url, token string, stop func(), err 
 	mgr := daemon.NewManager(store, daemon.ManagerOptions{
 		DaemonURL: daemonURL,
 		Token:     token,
+		PiPath:    piPath,
+		AgyPath:   agyPath,
 	})
 	srv := daemon.NewServer(mgr, token)
 	httpSrv := &http.Server{
@@ -94,7 +105,8 @@ func startLocalDaemon(ctx context.Context) (url, token string, stop func(), err 
 			}
 		}()
 	}
-	return daemonURL, token, stop, nil
+	updatePaths = func(pi, agy string) { mgr.UpdateAgentPaths(pi, agy) }
+	return daemonURL, token, updatePaths, stop, nil
 }
 
 // resolveLocalDataDir picks the persistent Local-mode data directory:

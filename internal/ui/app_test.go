@@ -68,6 +68,13 @@ type mockBackend struct {
 	gitGate        chan struct{}
 	resizeGate     chan struct{}
 	nextTerm       int
+	hostInfo       protocol.HostInfo
+	dirs           map[string]protocol.FSDirsResponse
+	dirGates       map[string]chan struct{}
+	dirErrs        map[string]error
+	dirCalls       []string
+	createReqs     []protocol.CreateSessionRequest
+	deleted        []string
 }
 
 type gitOp struct {
@@ -108,6 +115,9 @@ func newMock() *mockBackend {
 		ptyInputs:   map[string][]protocol.TerminalInputRequest{},
 		termResizes: map[string][][2]int{},
 		staleSent:   map[string]bool{},
+		dirs:        map[string]protocol.FSDirsResponse{},
+		dirGates:    map[string]chan struct{}{},
+		dirErrs:     map[string]error{},
 		diff: protocol.WorkspaceDiff{Cwd: "/repo", Branch: "main", IsRepo: true,
 			Files: []protocol.DiffFile{{Path: "main.go", Status: "modified", Added: 3, Removed: 1, Patch: "@@ patch"}}},
 		snapshot: "agy ready> ",
@@ -128,11 +138,25 @@ func (m *mockBackend) ListSessions(ctx context.Context) ([]protocol.SessionInfo,
 func (m *mockBackend) CreateSession(ctx context.Context, req protocol.CreateSessionRequest) (protocol.SessionInfo, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	info := protocol.SessionInfo{ID: fmt.Sprintf("s-%d", len(m.sessions)+1), Agent: req.Agent, Status: protocol.StatusIdle}
+	m.createReqs = append(m.createReqs, req)
+	info := protocol.SessionInfo{ID: fmt.Sprintf("s-%d", len(m.sessions)+1), Agent: req.Agent,
+		Cwd: req.Cwd, ApprovalMode: req.ApprovalMode, Status: protocol.StatusIdle}
 	m.sessions = append(m.sessions, info)
 	return info, nil
 }
-func (m *mockBackend) DeleteSession(ctx context.Context, id string) error { return nil }
+func (m *mockBackend) DeleteSession(ctx context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.deleted = append(m.deleted, id)
+	out := m.sessions[:0]
+	for _, si := range m.sessions {
+		if si.ID != id {
+			out = append(out, si)
+		}
+	}
+	m.sessions = out
+	return nil
+}
 func (m *mockBackend) Events(ctx context.Context, id string, afterSeq int64) (protocol.EventsResponse, error) {
 	m.mu.Lock()
 	m.eventsAfter = append(m.eventsAfter, afterSeq)
@@ -321,6 +345,27 @@ func (m *mockBackend) GitCommit(ctx context.Context, sessionID, message string) 
 }
 func (m *mockBackend) GitLog(ctx context.Context, sessionID string, limit int) (protocol.GitLogResponse, error) {
 	return m.gitLog, nil
+}
+func (m *mockBackend) HostInfo(ctx context.Context) (protocol.HostInfo, error) {
+	return m.hostInfo, nil
+}
+func (m *mockBackend) FSDirs(ctx context.Context, path string) (protocol.FSDirsResponse, error) {
+	m.mu.Lock()
+	m.dirCalls = append(m.dirCalls, path)
+	gate := m.dirGates[path]
+	err := m.dirErrs[path]
+	res, ok := m.dirs[path]
+	m.mu.Unlock()
+	if gate != nil {
+		<-gate
+	}
+	if err != nil {
+		return protocol.FSDirsResponse{}, err
+	}
+	if ok {
+		return res, nil
+	}
+	return protocol.FSDirsResponse{Path: path, Roots: []protocol.DirRoot{{Name: "Home", Path: "/home"}}}, nil
 }
 func (m *mockBackend) FileTree(ctx context.Context, sessionID, path string) (protocol.FileTreeResponse, error) {
 	return m.fileTrees[path], nil

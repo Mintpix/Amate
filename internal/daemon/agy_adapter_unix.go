@@ -77,9 +77,9 @@ func (a *agyAdapter) emit(ev protocol.Event) {
 // RegisterHooks is set it fails hard when the forwarder cannot be
 // wired: an agy without hooks runs with no approval gate.
 func (a *agyAdapter) Start(ctx context.Context) error {
-	binary := a.cfg.Binary
-	if binary == "" {
-		binary = "agy"
+	resolved := resolveAgentExecutable("agy", a.cfg.Binary)
+	if !resolved.Found {
+		return fmt.Errorf("agy executable unavailable: %s", resolved.Warning)
 	}
 	hooksRegistered := false
 	if a.cfg.RegisterHooks {
@@ -94,8 +94,15 @@ func (a *agyAdapter) Start(ctx context.Context) error {
 	}
 
 	// Configured binary, spawned under a PTY on the host — the adapter's
-	// purpose; argv never passes through a shell.
-	cmd := exec.Command(binary, a.cfg.Args...)
+	// purpose; argv never passes through a shell except the validated
+	// Windows batch-shim fallback built by buildAgentCommand.
+	cmd, err := buildAgentCommand(resolved, a.cfg.Args)
+	if err != nil {
+		if hooksRegistered {
+			deregisterHooks(a.cfg.Cwd)
+		}
+		return fmt.Errorf("agy command: %w", err)
+	}
 	cmd.Dir = a.cfg.Cwd
 	cmd.Env = append(os.Environ(),
 		"AMATE_DAEMON_URL="+a.cfg.DaemonURL,
@@ -109,7 +116,7 @@ func (a *agyAdapter) Start(ctx context.Context) error {
 		if hooksRegistered {
 			deregisterHooks(a.cfg.Cwd)
 		}
-		return fmt.Errorf("pty start %s: %w", binary, err)
+		return fmt.Errorf("pty start %s: %w", resolved.Path, err)
 	}
 	if err := configurePTYMaster(f); err != nil {
 		_ = f.Close()

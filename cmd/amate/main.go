@@ -15,9 +15,11 @@ import (
 	"os"
 	"os/exec"
 	"time"
+
+	appversion "amate/internal/version"
 )
 
-const version = "0.2.2"
+const version = appversion.Number
 
 // outWriter wraps a sink so every print helper records the FIRST
 // write error; a dispatch boundary then turns a failed output write

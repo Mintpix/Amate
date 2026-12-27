@@ -92,6 +92,8 @@ func (s *Server) authorized(r *http.Request) bool {
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /healthz", s.healthz)
 	s.mux.HandleFunc("GET /api/v1/sessions", s.listSessions)
+	s.mux.HandleFunc("GET /api/v1/host/info", s.hostInfo)
+	s.mux.HandleFunc("GET /api/v1/fs/dirs", s.fsDirs)
 	s.mux.HandleFunc("POST /api/v1/sessions", s.createSession)
 	s.mux.HandleFunc("GET /api/v1/sessions/{id}", s.getSession)
 	s.mux.HandleFunc("DELETE /api/v1/sessions/{id}", s.deleteSession)
@@ -154,6 +156,10 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 		"service":   "amated",
 		"uptime_ms": time.Since(s.start).Milliseconds(),
 	})
+}
+
+func (s *Server) hostInfo(w http.ResponseWriter, r *http.Request) {
+	s.writeJSON(w, http.StatusOK, s.mgr.HostInfo())
 }
 
 func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {

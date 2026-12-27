@@ -3,12 +3,18 @@ package ui
 import "github.com/egoist/mygo/ui"
 
 // 16x16 Lucide-style line icons, stroke-width 1.5, currentColor: shown
-// at 16 DIP they draw Condr's 1.5 DIP strokes. Parsed once at package
+// at 16 DIP they draw 1.5 DIP strokes. Parsed once at package
 // init; ui.Icon inherits the surrounding text color.
 const iconPrefix = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">`
 const iconSuffix = `</svg>`
 
 func iconSVG(body string) *ui.SVG { return ui.MustParseSVG([]byte(iconPrefix + body + iconSuffix)) }
+
+// 12x12 chevrons for workspace rows: a tighter viewBox keeps the glyph
+// centered and crisp inside the 12 DIP box.
+const iconPrefix12 = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">`
+
+func iconSVG12(body string) *ui.SVG { return ui.MustParseSVG([]byte(iconPrefix12 + body + iconSuffix)) }
 
 var (
 	iconPanelLeftClose = iconSVG(`<rect x="2" y="2" width="12" height="12" rx="1.5"/><line x1="6" y1="2" x2="6" y2="14"/><path d="m11 10-2-2 2-2"/>`)
@@ -25,7 +31,9 @@ var (
 	iconBrief          = iconSVG(`<path d="M9.7 1.5H4A1.5 1.5 0 0 0 2.5 3v10A1.5 1.5 0 0 0 4 14.5h8A1.5 1.5 0 0 0 13.5 13V5.2L9.7 1.5Z"/><path d="M9.5 1.5V5h4"/><path d="M11 8.5H5"/><path d="M11 11H5"/><path d="M6.5 6H5"/>`)
 	iconRefresh        = iconSVG(`<path d="M14 8a6 6 0 0 0-6-6 6.5 6.5 0 0 0-4.5 1.8L2 5"/><path d="M2 2v3h3"/><path d="M2 8a6 6 0 0 0 6 6 6.5 6.5 0 0 0 4.5-1.8L14 11"/><path d="M11 14h3v-3"/>`)
 	iconChevronRight   = iconSVG(`<path d="m6 12 4-4-4-4"/>`)
-	iconChevronDown    = iconSVG(`<path d="m12 6 4-4-4-4"/>`)
+	iconChevronDown    = iconSVG(`<path d="m4 6 4 4 4-4"/>`)
+	iconChevronRight12 = iconSVG12(`<path d="M4.5 2.5 8 6l-3.5 3.5"/>`)
+	iconChevronDown12  = iconSVG12(`<path d="M2.5 4.5 6 8l3.5-3.5"/>`)
 	iconClose          = iconSVG(`<path d="M12 4 4 12M4 4l8 8"/>`)
 	iconSun            = iconSVG(`<circle cx="8" cy="8" r="2.7"/><path d="M8 1.5V3"/><path d="M8 13v1.5"/><path d="m3.3 3.3 1 1"/><path d="m11.7 11.7 1 1"/><path d="M1.5 8H3"/><path d="M13 8h1.5"/><path d="m4.3 11.7-1 1"/><path d="m12.7 3.3-1 1"/>`)
 	iconMoon           = iconSVG(`<path d="M8 2a4 4 0 0 0 6 6 6 6 0 1 1-6-6Z"/>`)
@@ -34,8 +42,8 @@ var (
 	iconSquare         = iconSVG(`<rect x="4" y="4" width="8" height="8" rx="1"/>`)
 	iconArrowUp        = iconSVG(`<path d="M8 13V3"/><path d="m3.5 7.5 4.5-4.5 4.5 4.5"/>`)
 
-	// Git change marks, as Zed/Condr draw them: a square with a plus,
-	// a dot or a minus, colored by status at use.
+	// Git change marks: a square with a plus, a dot or a minus,
+	// colored by status at use.
 	iconSquarePlus  = iconSVG(`<rect x="2" y="2" width="12" height="12" rx="1.5"/><path d="M5.5 8h5"/><path d="M8 5.5v5"/>`)
 	iconSquareDot   = iconSVG(`<rect x="2" y="2" width="12" height="12" rx="1.5"/><circle cx="8" cy="8" r="1.2" fill="currentColor"/>`)
 	iconSquareMinus = iconSVG(`<rect x="2" y="2" width="12" height="12" rx="1.5"/><path d="M5.5 8h5"/>`)

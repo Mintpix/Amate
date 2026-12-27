@@ -127,6 +127,58 @@ Store 串行化 seq 分配 + 文件追加，因此 `events.jsonl` 顺序始终�
   （`FileReadResponse`：二进制标志、默认 512 KiB 上限、截断标志、
   行数）。
 
+### 主机信息与目录浏览（v0.2.3）
+
+- `GET /api/v1/host/info` —— 返回 `HostInfo`：`os`、`arch`、
+  `home_dir`、`default_root`、`pi_path`/`pi_found`/`pi_is_shim`、
+  `agy_path`/`agy_found`/`agy_is_shim`（含 `pi_shim_resolved`/
+  `agy_shim_resolved` 标志）及 `warnings`。所有路径使用可选认证；
+  `pi_path`/`agy_path` 是发现的源路径（若为 shim 即 shim 路径）。
+  `pi_found`/`agy_found` 只表示已解析到入口命令路径（直接可执行
+  目标，或尚未解析成功的受控 shell 回退）；它不代表命令已实际
+  启动或启动成功，需结合 `*_is_shim`/`*_shim_resolved`/`warnings`
+  判断解析质量。Windows 上即使发现 `agy`，也会在 `warnings` 中
+  明确说明交互式 PTY 不可用、agy 会话无法启动。
+- `GET /api/v1/fs/dirs?path=<dir>` —— 主机目录浏览，返回规范化的
+  `path`（符号链接解析后的真实路径）、`parent`、仅真实子目录的
+  `entries`（`name`、`path`、`is_git`，隐藏 `.git`/`.amate-worktrees`）
+  与快捷 `roots`（Home；Windows 枚举存在的盘符，Unix 附 `/`）。
+  只有精确的空 `path` 回退到 `home_dir`，不裁剪合法目录名空白；
+  只接受绝对本地路径，NUL、原始 `..` 遍历组件、相对路径、不存在/
+  非目录/特殊文件以及受保护组件（含解析后的符号链接别名；Windows
+  还包括尾随点/空格规范化别名与盘符外冒号）返回 400；Windows 拒绝
+  UNC（正反斜杠形式）与 `\\?\`/`\\.\`/`\??\` 设备命名空间。
+  打开前先 Lstat 确认非符号链接真实目录（Unix 同时以
+  `O_NOFOLLOW|O_NONBLOCK` 原子拒绝最终符号链接并避免特殊文件阻塞；
+  Windows 没有 `O_NOFOLLOW`/`O_NONBLOCK`，此 Lstat 守卫为尽力而为），
+  打开后再 fstat 验证为真实目录；列举仅用 Lstat 检查子项并跳过
+  符号链接项和特殊文件。仅接受 Bearer 认证，`?token=`
+  不能替代。端点适用于本机 Local 模式与局域网远程 `amated`。
+- 执行文件解析：`ManagerOptions.PiPath`/`AgyPath`（显式配置）优先
+  于环境变量 `AMATE_PI_BIN`/`AMATE_AGY_BIN`，再查 PATH；显式/环境
+  覆盖无效或不安全时直接失败，不回退到 PATH。Unix 只接受带可执行
+  权限的普通文件。Windows PATH 只扫描绝对本地目录项（忽略空项、
+  相对项与 UNC 项），跳过无效扩展名，未解析候选不会遮蔽后续可用
+  程序。遇到 `.cmd`/`.bat`/`.ps1` shim 时只识别真正转发 `%*`/
+  `$args`/`@args` 的调用语句，且该唯一完整转发标记必须在参数末尾
+  （其后仅允许重定向）；`%1`/`$input` 等不视为完整转发，标记后出现
+  固定参数或重复标记的调用一律拒绝。解析处理 `%~dp0`（含尾部分隔
+  符）、`%dp0%`、`$basedir`、`$PSScriptRoot`，固定参数按原样保留、
+  不做路径清理或重排；只接受可验证的绝对本地程序与脚本路径：
+  `.exe` 目标须存在，Node 目标须为绝对本地可执行文件且第一个脚本
+  参数为存在且绝对本地的 `.js`/`.mjs`/`.cjs` 入口；相对目标或缺失
+  入口不按 daemon 当前目录猜测，走安全回退或明确失败，并优先解析
+  已验证的真实 `.exe` 或 `node.exe <script>`（相邻 `node.exe` 优先
+  于 PATH 中的 Node）。无法解析的 `.ps1` 明确失败，禁止使用
+  PowerShell `-ExecutionPolicy Bypass` 回退；无法解析或读取的
+  `.cmd`/`.bat` 才回退到可信 `%SystemRoot%\System32\cmd.exe /d /s /c`，
+  命令通过 `SysProcAttr.CmdLine` 显式构造：所有 token 加引号并包裹
+  `/s` 外层引号，路径或参数含 `"`、`%`、`!`、控制字符（含
+  CR/LF/NUL）时拒绝执行，并记录警告；适配器启动统一使用解析结果。
+  Windows PATH 项、shim 目标、Node 入口及覆盖路径均先按本地盘符
+  绝对路径校验，拒绝相对路径、UNC（`\\` 与 `//` 两种形式）、
+  `\\?\`/`\\.\`/`\??\` 设备命名空间及盘符外冒号，再执行 Stat。
+
 ### 终端路由（M4）
 
 - `GET /api/v1/terminals`——列出独立交互终端。

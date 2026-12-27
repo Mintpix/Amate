@@ -102,9 +102,9 @@ func (a *piAdapter) note(line string) {
 
 // Start launches `pi --mode rpc` and the read loop.
 func (a *piAdapter) Start(ctx context.Context) error {
-	binary := a.cfg.Binary
-	if binary == "" {
-		binary = "pi"
+	resolved := resolveAgentExecutable("pi", a.cfg.Binary)
+	if !resolved.Found {
+		return fmt.Errorf("pi executable unavailable: %s", resolved.Warning)
 	}
 	args := a.cfg.Args
 	if args == nil {
@@ -113,7 +113,10 @@ func (a *piAdapter) Start(ctx context.Context) error {
 	// Config comes from the daemon operator/session spec, not from the
 	// agent or the network: exec of a configured binary is the point of
 	// this adapter (host-only package).
-	cmd := exec.Command(binary, args...)
+	cmd, err := buildAgentCommand(resolved, args)
+	if err != nil {
+		return fmt.Errorf("pi command: %w", err)
+	}
 	cmd.Dir = a.cfg.Cwd
 	cmd.Env = append(os.Environ(), a.cfg.Env...)
 	stdin, err := cmd.StdinPipe()
@@ -126,7 +129,7 @@ func (a *piAdapter) Start(ctx context.Context) error {
 	}
 	cmd.Stderr = nil // stderr inherits for diagnostics
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("start %s: %w", binary, err)
+		return fmt.Errorf("start %s: %w", resolved.Path, err)
 	}
 	a.mu.Lock()
 	a.cmd = cmd

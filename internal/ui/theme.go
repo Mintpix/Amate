@@ -5,125 +5,237 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// Condr design tokens. Values come from crates/condr-gui
-// interface_colors.rs over the default GitHub Dark terminal palette
-// (#0d1117), and the GitHub Light Default scheme for the light theme.
-// See .trellis/research/condr-ui-tokens.md for derivations.
+// Amate design tokens. The default GitHub Dark palette uses #0d1117
+// as its terminal surface; the light theme pairs with GitHub Light.
+// See .trellis/research/ui-design-tokens.md for derivations.
 var (
-	condrBgDark       = s.Hex("#0d1117")
-	condrChromeDark   = s.Hex("#090c10") // bg mixed 32% toward black
-	condrPopoverDark  = s.Hex("#25292e") // bg mixed 10% toward white
-	condrRaisedDark   = s.Hex("#2c3035") // bg mixed 13% toward white
-	condrHoverDark    = s.Hex("#ffffff0e")
-	condrSelectedDark = s.Hex("#ffffff17")
-	condrBorderDark   = s.Hex("#ffffff18")
-	condrInputDark    = s.Hex("#ffffff24")
-	condrTextDark     = s.Hex("#eeeeef")
-	condrMutedDark    = s.Hex("#949699") // mix(bg, text, 0.60): ≈6.4:1 on bg, ≈4.9:1 on popover
-	condrAccentDark   = s.Hex("#58a6ff")
-	condrRingDark     = s.Hex("#abacae") // mix(bg, text, 0.70)
+	darkBg       = s.Hex("#0d1117")
+	darkChrome   = s.Hex("#090c10") // bg mixed 32% toward black
+	darkPopover  = s.Hex("#25292e") // bg mixed 10% toward white
+	darkRaised   = s.Hex("#2c3035") // bg mixed 13% toward white
+	darkHover    = s.Hex("#ffffff0e")
+	darkSelected = s.Hex("#ffffff17")
+	darkBorder   = s.Hex("#ffffff18")
+	darkInput    = s.Hex("#ffffff24")
+	darkText     = s.Hex("#eeeeef")
+	darkMuted    = s.Hex("#9a9c9f") // ≥4.5:1 on bg/chrome/popover/raised
+	darkAccent   = s.Hex("#58a6ff")
+	darkRing     = s.Hex("#abacae") // mix(bg, text, 0.70)
 
-	condrBgLight       = s.Hex("#ffffff")
-	condrChromeLight   = s.Hex("#ffffff")
-	condrPopoverLight  = s.Hex("#ffffff")
-	condrRaisedLight   = s.Hex("#f6f6f6") // bg mixed 3.5% toward black
-	condrHoverLight    = s.Hex("#0000000c")
-	condrSelectedLight = s.Hex("#00000012")
-	condrBorderLight   = s.Hex("#00000017")
-	condrInputLight    = s.Hex("#00000026")
-	condrTextLight     = s.Hex("#1b1b1e")
-	condrMutedLight    = s.Hex("#69696b") // mix(bg, text, 0.66): ≈5.4:1 on white
-	condrAccentLight   = s.Hex("#0969da")
-	condrRingLight     = s.Hex("#5f5f62") // mix(bg, text, 0.70)
+	lightBg       = s.Hex("#ffffff")
+	lightChrome   = s.Hex("#ffffff")
+	lightPopover  = s.Hex("#ffffff")
+	lightRaised   = s.Hex("#f6f6f6") // bg mixed 3.5% toward black
+	lightHover    = s.Hex("#0000000c")
+	lightSelected = s.Hex("#00000012")
+	lightBorder   = s.Hex("#00000017")
+	lightInput    = s.Hex("#00000026")
+	lightText     = s.Hex("#1b1b1e")
+	lightMuted    = s.Hex("#69696b") // mix(bg, text, 0.66): ≈5.4:1 on white
+	lightAccent   = s.Hex("#0969da")
+	lightRing     = s.Hex("#5f5f62") // mix(bg, text, 0.70)
 )
 
-// Adaptive pairs for surfaces the 20-token palette has no slot for:
-// the chrome of sidebars and the title bar, the popover of dialogs,
-// the translucent hover/selected washes, the input border, and the
-// modal scrim. Elements use these directly with s.Background et al.
+// Theme scheme definitions. The GitHub pair keeps the original Amate
+// derivations; the extra presets are complete surfaces/state sets so
+// switching live recolors every chrome, dialog and status token.
+type themeScheme struct {
+	Key           string
+	Label         string
+	Desc          string
+	Dark          bool
+	Bg            s.Color
+	Chrome        s.Color
+	Popover       s.Color
+	Raised        s.Color
+	Hover         s.Color
+	Selected      s.Color
+	Border        s.Color
+	Input         s.Color
+	Text          s.Color
+	Muted         s.Color
+	Accent        s.Color
+	AccentHover   s.Color
+	AccentPressed s.Color
+	AccentText    s.Color
+	Danger        s.Color
+	Warning       s.Color
+	Success       s.Color
+	Selection     s.Color
+	Focus         s.Color
+	Scrollbar     s.Color
+	TerminalBg    s.Color
+	TerminalFg    s.Color
+}
+
+func themeSchemeList() []themeScheme {
+	return []themeScheme{
+		{
+			Key: "github-dark", Label: "GitHub Dark", Desc: "Amate default · Primer dark",
+			Dark: true,
+			Bg:   darkBg, Chrome: darkChrome, Popover: darkPopover,
+			Raised: darkRaised, Hover: darkHover, Selected: darkSelected,
+			Border: darkBorder, Input: darkInput, Text: darkText,
+			Muted: darkMuted, Accent: darkAccent, AccentHover: s.Hex("#72b2ff"),
+			AccentPressed: s.Hex("#4f96e0"), AccentText: darkBg,
+			Danger: s.Hex("#ff7b72"), Warning: s.Hex("#d29922"), Success: s.Hex("#3fb950"),
+			Selection: s.Hex("#58a6ff4d"), Focus: darkRing,
+			Scrollbar: s.Hex("#ffffff40"), TerminalBg: darkBg, TerminalFg: s.Hex("#c9d1d9"),
+		},
+		{
+			Key: "tokyo-night", Label: "Tokyo Night", Desc: "Storm blue · neon accents",
+			Dark: true,
+			Bg:   s.Hex("#1a1b26"), Chrome: s.Hex("#16161e"), Popover: s.Hex("#24283b"),
+			Raised: s.Hex("#292e42"), Hover: s.Hex("#ffffff0e"), Selected: s.Hex("#ffffff17"),
+			Border: s.Hex("#ffffff1c"), Input: s.Hex("#ffffff2a"), Text: s.Hex("#c0caf5"),
+			Muted: s.Hex("#9aa5ce"), Accent: s.Hex("#7aa2f7"), AccentHover: s.Hex("#89b4fa"),
+			AccentPressed: s.Hex("#5d7de0"), AccentText: s.Hex("#16161e"),
+			Danger: s.Hex("#f7768e"), Warning: s.Hex("#e0af68"), Success: s.Hex("#9ece6a"),
+			Selection: s.Hex("#7aa2f74d"), Focus: s.Hex("#c0caf5"),
+			Scrollbar: s.Hex("#ffffff40"), TerminalBg: s.Hex("#16161e"), TerminalFg: s.Hex("#c0caf5"),
+		},
+		{
+			Key: "catppuccin-mocha", Label: "Catppuccin Mocha", Desc: "Soft pastel dark",
+			Dark: true,
+			Bg:   s.Hex("#1e1e2e"), Chrome: s.Hex("#181825"), Popover: s.Hex("#313244"),
+			Raised: s.Hex("#313244"), Hover: s.Hex("#ffffff0e"), Selected: s.Hex("#ffffff17"),
+			Border: s.Hex("#ffffff1c"), Input: s.Hex("#ffffff2a"), Text: s.Hex("#cdd6f4"),
+			Muted: s.Hex("#a6adc8"), Accent: s.Hex("#89b4fa"), AccentHover: s.Hex("#b4befe"),
+			AccentPressed: s.Hex("#74c7ec"), AccentText: s.Hex("#1e1e2e"),
+			Danger: s.Hex("#f38ba8"), Warning: s.Hex("#f9e2af"), Success: s.Hex("#a6e3a1"),
+			Selection: s.Hex("#89b4fa4d"), Focus: s.Hex("#bac2de"),
+			Scrollbar: s.Hex("#ffffff40"), TerminalBg: s.Hex("#181825"), TerminalFg: s.Hex("#cdd6f4"),
+		},
+		{
+			Key: "gruvbox-dark", Label: "Gruvbox Dark", Desc: "Warm retro contrast",
+			Dark: true,
+			Bg:   s.Hex("#282828"), Chrome: s.Hex("#1d2021"), Popover: s.Hex("#3c3836"),
+			Raised: s.Hex("#3c3836"), Hover: s.Hex("#ffffff0e"), Selected: s.Hex("#ffffff17"),
+			Border: s.Hex("#ffffff24"), Input: s.Hex("#ffffff2e"), Text: s.Hex("#ebdbb2"),
+			Muted: s.Hex("#bdae99"), Accent: s.Hex("#83a598"), AccentHover: s.Hex("#8ec07c"),
+			AccentPressed: s.Hex("#458588"), AccentText: s.Hex("#1d2021"),
+			Danger: s.Hex("#fb4934"), Warning: s.Hex("#fabd2f"), Success: s.Hex("#b8bb26"),
+			Selection: s.Hex("#83a5984d"), Focus: s.Hex("#d5c4a1"),
+			Scrollbar: s.Hex("#ffffff40"), TerminalBg: s.Hex("#1d2021"), TerminalFg: s.Hex("#ebdbb2"),
+		},
+		{
+			Key: "github-light", Label: "GitHub Light", Desc: "Primer light · paper white",
+			Dark: false,
+			Bg:   lightBg, Chrome: lightChrome, Popover: lightPopover,
+			Raised: lightRaised, Hover: lightHover, Selected: lightSelected,
+			Border: lightBorder, Input: lightInput, Text: lightText,
+			Muted: lightMuted, Accent: lightAccent, AccentHover: s.Hex("#218bff"),
+			AccentPressed: s.Hex("#0550ae"), AccentText: s.Hex("#ffffff"),
+			Danger: s.Hex("#cf222e"), Warning: s.Hex("#8a5c00"), Success: s.Hex("#116329"),
+			Selection: s.Hex("#0969da4d"), Focus: lightRing,
+			Scrollbar: s.Hex("#00000040"), TerminalBg: s.Hex("#1f2328"), TerminalFg: s.Hex("#c9d1d9"),
+		},
+	}
+}
+
+// Adaptive pairs for surfaces the 20-token palette has no slot for.
+// These are reassigned by applyThemeScheme so every theme paints its
+// own chrome, popover, raised surface, washes and border.
 var (
-	chromeColor   = s.LightDark(condrChromeLight, condrChromeDark)
-	popoverColor  = s.LightDark(condrPopoverLight, condrPopoverDark)
-	raisedColor   = s.LightDark(condrRaisedLight, condrRaisedDark)
-	hoverColor    = s.LightDark(condrHoverLight, condrHoverDark)
-	selectedColor = s.LightDark(condrSelectedLight, condrSelectedDark)
-	borderColor   = s.LightDark(condrBorderLight, condrBorderDark)
+	chromeColor   = s.LightDark(lightChrome, darkChrome)
+	popoverColor  = s.LightDark(lightPopover, darkPopover)
+	raisedColor   = s.LightDark(lightRaised, darkRaised)
+	hoverColor    = s.LightDark(lightHover, darkHover)
+	selectedColor = s.LightDark(lightSelected, darkSelected)
+	borderColor   = s.LightDark(lightBorder, darkBorder)
 )
 
-// Condr-derived state colors in each mode's range.
+// State colors in each mode's range.
 var (
 	dangerColor  = s.LightDark(s.Hex("#cf222e"), s.Hex("#ff7b72"))
 	warningColor = s.LightDark(s.Hex("#8a5c00"), s.Hex("#d29922"))
 	successColor = s.LightDark(s.Hex("#116329"), s.Hex("#3fb950"))
 
-	// inputBorderColor tracks Condr's input.border (#ffffff24 /
-	// #00000026); deepTerminalBg/terminalFg pair the Condr terminal
-	// surface under tool output and PTY panes (dark in both modes).
-	inputBorderColor = s.LightDark(condrInputLight, condrInputDark)
-	deepTerminalBg   = s.LightDark(s.Hex("#1f2328"), condrBgDark)
+	// inputBorderColor tracks the input border (#ffffff24 /
+	// #00000026); deepTerminalBg/terminalFg pair the terminal
+	// surface under tool output and PTY panes.
+	inputBorderColor = s.LightDark(lightInput, darkInput)
+	deepTerminalBg   = s.LightDark(s.Hex("#1f2328"), darkBg)
 	terminalFg       = s.Hex("#c9d1d9")
 )
 
-// condrDarkTheme is the default: the interface framed a shade darker
-// than the panes, as Condr draws dark terminal schemes.
-func condrDarkTheme() *ui.Theme {
+func findThemeScheme(key string) (themeScheme, bool) {
+	for _, sc := range themeSchemeList() {
+		if sc.Key == key {
+			return sc, true
+		}
+	}
+	return themeScheme{}, false
+}
+
+// applyThemeScheme mutates the package-level surface/state colors and
+// rebuilds static style variables. The caller bumps themeKey so the
+// live view tree re-reads globals and calls Context.SetTheme for
+// palette-based controls. Returns false for an unknown key.
+func applyThemeScheme(key string) (themeScheme, bool) {
+	sc, ok := findThemeScheme(key)
+	if !ok {
+		sc, _ = findThemeScheme("github-dark")
+	}
+	chromeColor = sc.Chrome
+	popoverColor = sc.Popover
+	raisedColor = sc.Raised
+	hoverColor = sc.Hover
+	selectedColor = sc.Selected
+	borderColor = sc.Border
+	inputBorderColor = sc.Input
+	dangerColor = sc.Danger
+	warningColor = sc.Warning
+	successColor = sc.Success
+	deepTerminalBg = sc.TerminalBg
+	terminalFg = sc.TerminalFg
+	refreshStaticStyles()
+	return sc, ok
+}
+
+func themeForScheme(sc themeScheme, density string) *ui.Theme {
+	spacing := float32(4)
+	if density == "compact" {
+		spacing = 3
+	}
 	t := ui.Theme{
-		Dark:           true,
-		Background:     condrBgDark,
-		Surface:        condrRaisedDark,
-		SurfaceHover:   condrHoverDark,
-		SurfacePressed: condrSelectedDark,
-		Border:         condrBorderDark,
-		BorderStrong:   condrInputDark,
-		Text:           condrTextDark,
-		TextMuted:      condrMutedDark, // ≈6.4:1 on bg/chrome, ≈4.9:1 on popover
-		Accent:         condrAccentDark,
-		AccentHover:    s.Hex("#72b2ff"),
-		AccentPressed:  s.Hex("#4f96e0"),
-		AccentText:     condrBgDark, // reads better on #58a6ff than the fg
-		Danger:         s.Hex("#ff7b72"),
-		Warning:        s.Hex("#d29922"),
-		Success:        s.Hex("#3fb950"),
-		Selection:      s.Hex("#58a6ff4d"), // accent at 30%
-		Focus:          condrRingDark,
-		Scrollbar:      s.Hex("#ffffff40"),
+		Dark:           sc.Dark,
+		Background:     sc.Bg,
+		Surface:        sc.Raised,
+		SurfaceHover:   sc.Hover,
+		SurfacePressed: sc.Selected,
+		Border:         sc.Border,
+		BorderStrong:   sc.Input,
+		Text:           sc.Text,
+		TextMuted:      sc.Muted,
+		Accent:         sc.Accent,
+		AccentHover:    sc.AccentHover,
+		AccentPressed:  sc.AccentPressed,
+		AccentText:     sc.AccentText,
+		Danger:         sc.Danger,
+		Warning:        sc.Warning,
+		Success:        sc.Success,
+		Selection:      sc.Selection,
+		Focus:          sc.Focus,
+		Scrollbar:      sc.Scrollbar,
 		ScrollbarWidth: 5,
-		Inverse:        condrTextDark,
-		InverseText:    condrBgDark,
+		Inverse:        sc.Text,
+		InverseText:    sc.Bg,
 		Radius:         6,
 		FontSize:       14,
+		Spacing:        spacing,
 	}
 	return &t
 }
 
-// condrLightTheme mirrors Condr's light derivation: bars of the page's
-// own white, faint black washes for hover and borders.
-func condrLightTheme() *ui.Theme {
-	t := ui.Theme{
-		Dark:           false,
-		Background:     condrBgLight,
-		Surface:        condrRaisedLight,
-		SurfaceHover:   condrHoverLight,
-		SurfacePressed: condrSelectedLight,
-		Border:         condrBorderLight,
-		BorderStrong:   condrInputLight,
-		Text:           condrTextLight,
-		TextMuted:      condrMutedLight, // ≈5.4:1 on white
-		Accent:         condrAccentLight,
-		AccentHover:    s.Hex("#218bff"),
-		AccentPressed:  s.Hex("#0550ae"),
-		AccentText:     s.Hex("#ffffff"),
-		Danger:         s.Hex("#cf222e"),
-		Warning:        s.Hex("#8a5c00"), // GitHub Primer attention dark; ≥4.5:1 on white
-		Success:        s.Hex("#116329"),
-		Selection:      s.Hex("#0969da4d"),
-		Focus:          condrRingLight,
-		Scrollbar:      s.Hex("#00000040"),
-		ScrollbarWidth: 5,
-		Inverse:        condrTextLight,
-		InverseText:    condrBgLight,
-		Radius:         6,
-		FontSize:       14,
-	}
-	return &t
+// amateDarkTheme is the default GitHub Dark scheme.
+func amateDarkTheme() *ui.Theme {
+	sc, _ := findThemeScheme("github-dark")
+	return themeForScheme(sc, "comfortable")
+}
+
+// amateLightTheme returns the GitHub Light scheme.
+func amateLightTheme() *ui.Theme {
+	sc, _ := findThemeScheme("github-light")
+	return themeForScheme(sc, "comfortable")
 }

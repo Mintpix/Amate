@@ -258,7 +258,7 @@ func (a *App) gitChanges(tv *ThreadView, st *protocol.GitStatus) {
 				return strings.TrimSpace(g.CommitMsg.Get()) == "" || len(st.Staged) == 0 || g.Busy.Get() || g.Writing.Get()
 			}).OnClick(func() { a.gitCommit(tv.Thread.Info.ID) })
 		})
-		// Condr's order: conflicts first, then tracked, then untracked.
+		// Order: conflicts first, then tracked, then untracked.
 		// Conflicted rows stay read-only: ordinary stage/discard
 		// actions make no sense mid-merge, only Patch stays.
 		if len(st.Conflicted) > 0 {
@@ -350,7 +350,7 @@ func (a *App) gitSection(name string, count int, color s.Attr, action func()) {
 	})
 }
 
-// gitFileRow renders a 28 DIP Condr tree_row: status glyph, path,
+// gitFileRow renders a 28 DIP tree row: status glyph, path,
 // green/red +N −N counts, then inline icon actions. Conflicted rows
 // force the alert glyph and danger tone and stay read-only apart
 // from the patch preview.
@@ -385,7 +385,7 @@ func (a *App) gitFileRow(tv *ThreadView, f protocol.GitFileEntry, staged, confli
 		if conflicted {
 			return
 		}
-		// Trailing write actions follow Condr's GroupHover: hidden
+		// Trailing write actions follow hover-reveal: hidden
 		// until the row is hovered or focused where hover exists,
 		// always visible on touch, and pinned while the row is
 		// selected or its discard is confirming.
@@ -426,7 +426,7 @@ func (a *App) gitFileRow(tv *ThreadView, f protocol.GitFileEntry, staged, confli
 var gitSectionStyle = s.Of(s.FontSize(11), s.FontWeight(s.Semibold),
 	s.TextColor(s.Palette.TextMuted), s.Opacity(0.7))
 
-// gitMark picks Condr's status glyph: added/untracked SquarePlus,
+// gitMark picks the status glyph: added/untracked SquarePlus,
 // modified SquareDot, deleted SquareMinus, conflicted TriangleAlert.
 func gitMark(status string) *ui.SVG {
 	switch status {
@@ -454,7 +454,7 @@ func gitMarkColor(status string) s.Attr {
 	}
 }
 
-// diffCounts renders "+N −N", omitting a zero side as Condr does.
+// diffCounts renders "+N −N", omitting a zero side.
 func diffCounts(added, removed int) string {
 	out := ""
 	if added > 0 {

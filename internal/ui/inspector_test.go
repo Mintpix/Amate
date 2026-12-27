@@ -77,7 +77,7 @@ func TestTerminalPiShellTabsAndInput(t *testing.T) {
 	if string(raw) != "ls\r" {
 		t.Fatalf("term input = %q", raw)
 	}
-	// Two shell tabs carry distinct Condr names; the rest stays usable.
+	// Two shell tabs carry distinct shell names; the rest stays usable.
 	if !textsHave(tt, "Shell #2") {
 		t.Fatalf("second shell tab unlabeled, texts %q", tt.Texts())
 	}

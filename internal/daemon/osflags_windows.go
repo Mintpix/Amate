@@ -8,8 +8,10 @@ import "os"
 // inside the root, and O_NONBLOCK/O_NOFOLLOW don't exist there.
 const openReadOnlyFlags = os.O_RDONLY
 
-// openReadOnlyNoFollowFlags matches: symlink refusal is handled by
-// the Lstat guard before OpenFile on Windows.
+// openReadOnlyNoFollowFlags matches: Windows has no O_NOFOLLOW or
+// O_NONBLOCK; callers Lstat before opening and fstat the opened handle
+// to verify it is a real directory. There is no atomic no-follow open
+// on Windows, so the pre-open Lstat guard is best-effort.
 const openReadOnlyNoFollowFlags = openReadOnlyFlags
 
 // procTerminate on Windows: there are no POSIX signals — Kill is the

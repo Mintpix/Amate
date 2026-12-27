@@ -31,7 +31,7 @@
      （`USER_INPUT`、`thinking`、`tool_calls`、`content`、`error`）
      转发到原生聊天 UI + 原始 PTY 快照与快捷键回退
      （`Enter`/`Esc`/`y`/`n`/`1`/`2`）。
-   - **明确排除**：没有 `agy acp`，没有 Codex，没有 Team/Swarm/Army
+   - **明确排除**：没有 `agy acp`，没有额外代理后端，没有 Team/Swarm/Army
      多代理角色扮演，没有 OAuth 令牌提取。
 3. **多代理协作原语**：
    - `amated` 通过 `amate` CLI 和内置 MCP 服务器暴露 6 个克制的原语，

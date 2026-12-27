@@ -11,10 +11,32 @@ import (
 
 // --- dialogs --------------------------------------------------------------
 
+// openNewSessionDialog shows the New session modal over the workspace;
+// on phones it first dismisses the Drawer/Sheet so they cannot cover it.
+func (a *App) openNewSessionDialog() {
+	a.drawerOpen.Set(false)
+	a.sheetOpen.Set(false)
+	// Initialize the per-dialog draft from persisted defaults without
+	// sharing the Settings signals: temporary changes in New session
+	// must never rewrite defaults (and Cancel leaves them untouched).
+	a.newAgentSel.Set(a.agentSel.Peek())
+	a.newManualAppr.Set(a.manualAppr.Peek())
+	a.newSessDlg.Set(true)
+}
+
+func dialogHeader(title, closeLabel string, close func()) {
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+		ui.Text(title).Style(s.FontWeight(s.Bold), s.FontSize(15), s.Grow(1))
+		iconButton(iconClose, closeLabel).Tooltip("Close").OnClick(close)
+	})
+}
+
 func (a *App) connectDialog() {
 	ui.Dialog(a.connectDlg, func(panel ui.Element) {
-		panel.Label("Connect").Style(s.Background(popoverColor), s.Width(360))
-		ui.Text("Connect to amated").Style(s.FontWeight(s.Bold))
+		panel.Label("Connect").Style(s.Dynamic(func() s.Attr {
+			return s.Of(s.Background(popoverColor), s.Width(dialogWidth(360)))
+		}))
+		dialogHeader("Connect to amated", "Close Connect dialog", func() { a.connectDlg.Set(false) })
 		fieldLabel("Daemon URL")
 		ui.TextInput(a.daemonURLIn).Placeholder("http://host:7777").Label("Daemon URL field")
 		fieldLabel("Token (optional)")
@@ -27,6 +49,7 @@ func (a *App) connectDialog() {
 				a.daemonURLIn.Set("")
 				a.tokenIn.Set("")
 			})
+			ghostButton("Cancel").OnClick(func() { a.connectDlg.Set(false) })
 			ui.PrimaryButton("Connect").OnClick(func() {
 				a.Connect()
 				a.connectDlg.Set(false)
@@ -37,13 +60,24 @@ func (a *App) connectDialog() {
 
 func (a *App) newSessionDialog() {
 	ui.Dialog(a.newSessDlg, func(panel ui.Element) {
-		panel.Label("New session").Style(s.Background(popoverColor), s.Width(360))
-		ui.Text("New session").Style(s.FontWeight(s.Bold))
+		panel.Label("New session").Style(s.Dynamic(func() s.Attr {
+			return s.Of(s.Background(popoverColor), s.Width(dialogWidth(400)))
+		}))
+		dialogHeader("New session", "Close New session dialog", func() { a.newSessDlg.Set(false) })
 		fieldLabel("Working directory (optional)")
-		ui.TextInput(a.cwdIn).Placeholder("/path/to/workspace").Label("Working directory")
+		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+			ui.TextInput(a.cwdIn).Placeholder("/path/to/workspace").Label("Working directory")
+			ghostButton("Browse…").Label("Browse working directory").OnClick(func() {
+				a.newSessDlg.Set(false)
+				a.openDirBrowser(dirModeSession, true)
+			})
+		})
 		fieldLabel("Agent")
-		ui.Segmented(a.agentSel, "pi", "agy").Label("Agent")
-		ui.Switch(a.manualAppr, "Manual approvals")
+		agentSeg := ui.Segmented(a.newAgentSel, "pi", "agy")
+		agentSeg.Label("New session agent")
+		agentSeg.Choice(0).Label("New session agent: pi")
+		agentSeg.Choice(1).Label("New session agent: agy")
+		ui.Switch(a.newManualAppr, "Manual approvals")
 		ui.Row().Style(s.Gap(8), s.Justify(s.End), s.Padding(4, 0, 0, 0)).Children(func() {
 			ghostButton("Cancel").OnClick(func() { a.newSessDlg.Set(false) })
 			ui.PrimaryButton("Create session").OnClick(func() {

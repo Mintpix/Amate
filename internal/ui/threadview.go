@@ -129,6 +129,9 @@ func (a *App) syncThread(tv *ThreadView) {
 	// deliberately not overwritten here: a chat event must leave an open
 	// inspector intact.
 	a.threadsVer.Set(a.threadsVer.Peek() + 1)
+	if a.noteSessionMeta(st.Info) {
+		a.sessionsVer.Set(a.sessionsVer.Peek() + 1)
+	}
 }
 
 func newChatRow(it *ChatItem) *ChatRow {

@@ -41,6 +41,10 @@ type Backend interface {
 	GitCommit(ctx context.Context, sessionID, message string) (protocol.GitCommitResult, error)
 	GitLog(ctx context.Context, sessionID string, limit int) (protocol.GitLogResponse, error)
 
+	// M4 host diagnostics and workspace folder browsing.
+	HostInfo(ctx context.Context) (protocol.HostInfo, error)
+	FSDirs(ctx context.Context, path string) (protocol.FSDirsResponse, error)
+
 	// M4 workspace files.
 	FileTree(ctx context.Context, sessionID, path string) (protocol.FileTreeResponse, error)
 	ReadFile(ctx context.Context, sessionID, path string) (protocol.FileReadResponse, error)

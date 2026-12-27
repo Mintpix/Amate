@@ -797,7 +797,7 @@ func (a *App) terminalBody() {
 }
 
 // shellName numbers a shell tab among the workspace's shell tabs,
-// Condr's "Shell #N" (the first is simply "Shell").
+// "Shell #N" convention (the first is simply "Shell").
 func shellName(ws *TerminalWorkspace, ts *TerminalViewState) string {
 	n := 0
 	for _, t := range ws.Tabs.Get() {

@@ -468,7 +468,7 @@ func TestMCPValidationBeforeSideEffects(t *testing.T) {
 	r := newRPC(t, c)
 
 	bad := []map[string]any{
-		{"agent": "codex"},                       // bad enum
+		{"agent": "unknown-agent"},               // bad enum
 		{"agent": "pi", "approval_mode": "yolo"}, // bad enum
 		{"agent": "pi", "approval_mode": ""},     // explicit "" ≠ omitted
 		{"agent": "pi", "timeout_ms": -5},        // negative

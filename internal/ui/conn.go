@@ -12,6 +12,7 @@ import (
 
 	"amate/internal/client"
 	"amate/internal/config"
+	"amate/internal/protocol"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -221,6 +222,14 @@ func (a *App) begin(b Backend) {
 }
 
 func (a *App) beginWith(b Backend, req connectReq) {
+	// Switching (or attempting) a connection clears the previous host's
+	// workspace groups immediately; the target host key is published
+	// only after Health succeeds so an offline/unconnected window never
+	// shows the target host's groups.
+	a.hostKey.Set("")
+	a.hostInfo.Set(&protocol.HostInfo{})
+	a.hostInfoErr.Set("")
+	a.hostTest.Set("")
 	a.connGen++
 	gen := a.connGen
 	a.backend = b
@@ -243,8 +252,23 @@ func (a *App) beginWith(b Backend, req connectReq) {
 	a.composer.Set("")
 	a.approvalIn = map[string]*ui.Signal[string]{}
 	a.threadsVer.Set(0)
+	a.sessionsVer.Set(0)
+	a.sidebarMeta = map[string]string{}
 	a.sessionsSeq = 0
 	a.needsSeq = 0
+	// Switching hosts invalidates every in-flight directory listing and
+	// clears the picker + previous host's new-session cwd.
+	a.dirSeq++
+	a.dirReturnNew = false
+	a.dirOpen.Set(false)
+	a.dirPath.Set("")
+	a.dirParent.Set("")
+	a.dirErr.Set("")
+	a.dirEntries.Set(nil)
+	a.dirRoots.Set(nil)
+	a.dirLoading.Set(false)
+	a.dirReady.Set(false)
+	a.cwdIn.Set("")
 
 	ctx := a.newWorkCtx()
 	a.run(func() {
@@ -281,9 +305,11 @@ func (a *App) beginWith(b Backend, req connectReq) {
 			a.connState.Set("online")
 			a.online.Set(true)
 			a.connectedURL.Set(req.url)
+			a.hostKey.Set(a.hostKeyForReq(req))
 			a.applyConnectIntent(req)
 			a.refreshSessions(gen, b)
 			a.refreshNeedsYou(gen, b)
+			a.refreshHostInfo(gen, b)
 			a.startPoll(gen, b)
 		})
 		if a.onHealthPosted != nil {

@@ -223,7 +223,7 @@ func TestSessionList(t *testing.T) {
 
 func TestSessionSpawnValidatesBeforeRequest(t *testing.T) {
 	d := newCLIDaemon(t)
-	if _, _, rc := invoke(t, d, "", "session", "spawn", "--agent", "codex"); rc != 2 {
+	if _, _, rc := invoke(t, d, "", "session", "spawn", "--agent", "unknown-agent"); rc != 2 {
 		t.Fatalf("bad agent rc=%d", rc)
 	}
 	if _, _, rc := invoke(t, d, "", "session", "spawn", "--agent", "pi", "--approval", "maybe"); rc != 2 {

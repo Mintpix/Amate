@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"runtime"
 	"sync"
 	"time"
 
@@ -23,6 +24,11 @@ import (
 type Manager struct {
 	store *Store
 	opts  ManagerOptions
+
+	// optsMu guards the mutable executable path overrides so HostInfo
+	// and CreateSession read one consistent snapshot while existing
+	// adapters keep the binary they were constructed with.
+	optsMu sync.RWMutex
 
 	mu       sync.Mutex
 	sessions map[string]*managedSession
@@ -45,6 +51,10 @@ type ManagerOptions struct {
 	// AgyHookCommand overrides the hook forwarder command written into
 	// .agents/hooks.json (empty = `amate hook` resolved via PATH).
 	AgyHookCommand string
+	// PiPath / AgyPath override executable discovery (explicit config
+	// paths). Empty falls back to AMATE_PI_BIN / AMATE_AGY_BIN, then PATH.
+	PiPath  string
+	AgyPath string
 }
 
 type managedSession struct {
@@ -80,6 +90,57 @@ func NewManager(store *Store, opts ManagerOptions) *Manager {
 
 // Store exposes the underlying store (read paths for the server).
 func (m *Manager) Store() *Store { return m.store }
+
+// UpdateAgentPaths atomically updates the executable overrides used by
+// HostInfo and newly created sessions. It never restarts the manager,
+// rebinds the endpoint, or touches running adapters.
+func (m *Manager) UpdateAgentPaths(piPath, agyPath string) {
+	m.optsMu.Lock()
+	m.opts.PiPath = piPath
+	m.opts.AgyPath = agyPath
+	m.optsMu.Unlock()
+}
+
+// agentPathsSnapshot returns the consistent pair of configured path
+// overrides shared by HostInfo and new session construction.
+func (m *Manager) agentPathsSnapshot() (pi, agy string) {
+	m.optsMu.RLock()
+	defer m.optsMu.RUnlock()
+	return m.opts.PiPath, m.opts.AgyPath
+}
+
+// HostInfo reports OS/arch, default directories, and resolved agent
+// executable diagnostics for GET /api/v1/host/info.
+func (m *Manager) HostInfo() protocol.HostInfo {
+	home, _ := os.UserHomeDir()
+	piOverride, agyOverride := m.agentPathsSnapshot()
+	pi := resolveAgentExecutable("pi", piOverride)
+	agy := resolveAgentExecutable("agy", agyOverride)
+	info := protocol.HostInfo{
+		OS:              runtime.GOOS,
+		Arch:            runtime.GOARCH,
+		HomeDir:         home,
+		DefaultRoot:     home,
+		PiPath:          pi.Path,
+		PiFound:         pi.Found,
+		PiIsShim:        pi.IsShim,
+		PiShimResolved:  pi.ShimResolved,
+		AgyPath:         agy.Path,
+		AgyFound:        agy.Found,
+		AgyIsShim:       agy.IsShim,
+		AgyShimResolved: agy.ShimResolved,
+	}
+	if pi.Warning != "" {
+		info.Warnings = append(info.Warnings, "pi: "+pi.Warning)
+	}
+	if agy.Warning != "" {
+		info.Warnings = append(info.Warnings, "agy: "+agy.Warning)
+	}
+	if runtime.GOOS == "windows" {
+		info.Warnings = append(info.Warnings, "agy: interactive PTY unavailable on windows; agy sessions cannot start on this host")
+	}
+	return info
+}
 
 // Terminals exposes the hub of standalone interactive terminals.
 func (m *Manager) Terminals() *TerminalHub { return m.hub }
@@ -309,6 +370,7 @@ func (m *Manager) CreateSession(ctx context.Context, req protocol.CreateSessionR
 	}
 	sink := func(ev protocol.Event) { m.broadcast(id, ev) }
 
+	piOverride, agyOverride := m.agentPathsSnapshot()
 	var rt SessionRuntime
 	switch req.Agent {
 	case protocol.AgentPi:
@@ -317,7 +379,8 @@ func (m *Manager) CreateSession(ctx context.Context, req protocol.CreateSessionR
 			newRt = NewPiAdapter
 		}
 		rt = newRt(id, PiConfig{
-			Cwd: cwd,
+			Binary: piOverride,
+			Cwd:    cwd,
 			Env: []string{
 				"AMATE_DAEMON_URL=" + m.opts.DaemonURL,
 				"AMATE_SESSION_ID=" + id,
@@ -330,6 +393,7 @@ func (m *Manager) CreateSession(ctx context.Context, req protocol.CreateSessionR
 			newRt = NewAgyAdapter
 		}
 		rt = newRt(id, AgyConfig{
+			Binary:        agyOverride,
 			Cwd:           cwd,
 			DaemonURL:     m.opts.DaemonURL,
 			Token:         m.opts.Token,

@@ -10,8 +10,7 @@
 | 位置 | 内容 |
 | --- | --- |
 | `mygo.json` | `"version": "X.Y.Z"`（CI 用它定位 tag 与命名产物） |
-| `cmd/amate/main.go` | `const version = "X.Y.Z"` |
-| `internal/mcp/server.go` | `ServerVersion = "X.Y.Z"` |
+| `internal/version/version.go` | `const Number = "X.Y.Z"`（`cmd/amate` 的 `version` 与 `internal/mcp` 的 `ServerVersion` 均引用它，UI About 同源） |
 | `scoop/amate.json` | `"version": "X.Y.Z"` 与 64bit `url` 中的 `vX.Y.Z`；`hash` 按第 5 步回填 |
 | `.trellis/spec/cli.md` | 示例中的 `serverInfo` 版本号 |
 

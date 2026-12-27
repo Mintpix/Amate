@@ -16,6 +16,31 @@ import (
 	"amate/internal/protocol"
 )
 
+// --- Host info and directory browsing (v0.2.3) ---------------------------
+
+// HostInfo fetches host OS/arch and detected pi/agy executable paths.
+func (c *Client) HostInfo(ctx context.Context) (protocol.HostInfo, error) {
+	var info protocol.HostInfo
+	if err := c.doJSON(ctx, http.MethodGet, "/api/v1/host/info", nil, &info); err != nil {
+		return protocol.HostInfo{}, err
+	}
+	return info, nil
+}
+
+// FSDirs lists host subdirectories for the workspace folder picker.
+// Empty path falls back to the daemon host's home directory.
+func (c *Client) FSDirs(ctx context.Context, path string) (protocol.FSDirsResponse, error) {
+	p := "/api/v1/fs/dirs"
+	if path != "" {
+		p += "?path=" + url.QueryEscape(path)
+	}
+	var res protocol.FSDirsResponse
+	if err := c.doJSON(ctx, http.MethodGet, p, nil, &res); err != nil {
+		return protocol.FSDirsResponse{}, err
+	}
+	return res, nil
+}
+
 // --- Git operations (M4) -------------------------------------------------
 
 // GitStatus fetches the structured git status of a session's cwd.

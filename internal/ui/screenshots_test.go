@@ -7,11 +7,8 @@ import (
 	"context"
 	"encoding/base64"
 	"image/png"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -96,12 +93,13 @@ func newShotMock() *shotMock {
 func shotSessions() []protocol.SessionInfo {
 	return []protocol.SessionInfo{
 		{ID: "s-1", Name: "pi @ amate — UI polish", Agent: protocol.AgentPi,
-			Status: protocol.StatusIdle, Branch: "feat/ui-craft", BriefID: "b-1"},
+			Cwd: "/repo", Status: protocol.StatusNeedsYou, NeedsYouReason: "tool approval",
+			Branch: "feat/ui-craft", BriefID: "b-1"},
 		{ID: "s-2", Name: "agy @ workspace-docs", Agent: protocol.AgentAgy,
-			Status: protocol.StatusNeedsYou, NeedsYouReason: "tool approval",
+			Cwd: "/repo", Status: protocol.StatusNeedsYou, NeedsYouReason: "tool approval",
 			Branch: "fix/sidebar", BriefID: "b-2"},
 		{ID: "s-3", Name: "pi @ research", Agent: protocol.AgentPi,
-			Status: protocol.StatusRunning, Branch: "main"},
+			Cwd: "/docs", Status: protocol.StatusRunning, Branch: "main"},
 	}
 }
 
@@ -125,8 +123,8 @@ func shotEvents() []protocol.Event {
 		"```\n\n" +
 		"The diff panel now mounts `editor.DiffView` per file."
 	return []protocol.Event{
-		{Seq: 1, SessionID: "s-1", Type: protocol.EventUserMessage, Text: "Polish the chat UI to match Condr — remove the default button boxes and tighten spacing."},
-		{Seq: 2, SessionID: "s-1", Type: protocol.EventThinkingDone, Thinking: "The user wants Condr-quality visuals. Default ui.Button chrome leaks into icon buttons, tool cards and the composer. I should wrap each control in a clean ghost style and check the diff panel too."},
+		{Seq: 1, SessionID: "s-1", Type: protocol.EventUserMessage, Text: "Polish the chat UI — remove the default button boxes and tighten spacing."},
+		{Seq: 2, SessionID: "s-1", Type: protocol.EventThinkingDone, Thinking: "The user wants polished visuals. Default ui.Button chrome leaks into icon buttons, tool cards and the composer. I should wrap each control in a clean ghost style and check the diff panel too."},
 		{Seq: 3, SessionID: "s-1", Type: protocol.EventToolStart, ToolCallID: "t-read", ToolName: "read", ToolArgs: []byte(`{"path":"internal/ui/chat.go"}`)},
 		{Seq: 4, SessionID: "s-1", Type: protocol.EventToolEnd, ToolCallID: "t-read", ToolName: "read", ToolResult: `{"lines":214}`},
 		{Seq: 5, SessionID: "s-1", Type: protocol.EventToolStart, ToolCallID: "t-edit", ToolName: "edit", ToolArgs: []byte(`{"path":"internal/ui/chat.go","edits":3}`)},
@@ -163,14 +161,31 @@ func seedShotApp(t *testing.T, w, h float32, mobile bool) (*App, *shotMock, *ui.
 	t.Helper()
 	m := newShotMock()
 	m.sessions = shotSessions()
+	m.hostInfo = protocol.HostInfo{
+		OS: "linux", Arch: "amd64", HomeDir: "/home/pixel", DefaultRoot: "/home/pixel",
+		PiPath: "/home/pixel/.local/bin/pi", PiFound: true,
+		AgyPath: "/usr/local/bin/agy", AgyFound: true,
+	}
+	m.dirs[""] = protocol.FSDirsResponse{
+		Path: "/home/pixel", Parent: "/home",
+		Roots: []protocol.DirRoot{{Name: "Home", Path: "/home/pixel"}},
+		Entries: []protocol.DirEntry{
+			{Name: "Amate", Path: "/home/pixel/Amate", IsGit: true},
+			{Name: "docs", Path: "/home/pixel/docs"},
+			{Name: "scratch", Path: "/home/pixel/scratch"},
+		},
+	}
+	m.dirs["/home/pixel"] = m.dirs[""]
 	m.events["s-1"] = shotEvents()
 	m.events["s-2"] = shotEventsS2()
 	m.needsYou = []protocol.NeedsYouItem{
+		{SessionID: "s-1", SessionName: "pi @ amate — UI polish", Agent: protocol.AgentPi,
+			Status: protocol.StatusNeedsYou, Reason: "tool approval"},
 		{SessionID: "s-2", SessionName: "agy @ workspace-docs", Agent: protocol.AgentAgy,
 			Status: protocol.StatusNeedsYou, Reason: "tool approval"},
 	}
 	m.briefs["b-1"] = protocol.Brief{ID: "b-1", Title: "M4-B UI craft",
-		Goal:               "Pixel-perfect Condr-style client",
+		Goal:               "Pixel-perfect native client",
 		PlanMarkdown:       "## Plan\n- Ghost every default button\n- Single composer frame\n- Tighten spacing",
 		AcceptanceCriteria: []string{"8 screenshots pass visual review", "lint/test/vet/race green"}}
 	m.briefs["b-2"] = protocol.Brief{ID: "b-2", Title: "Docs refresh", Goal: "ship it", PlanMarkdown: "- rewrite"}
@@ -229,14 +244,19 @@ func seedShotApp(t *testing.T, w, h float32, mobile bool) (*App, *shotMock, *ui.
 	if mobile {
 		// Mobile has no built-in Local daemon: connect to a saved LAN
 		// host through the transient startup endpoint.
-		h, _ := store.UpsertHost(config.HostConfig{Name: "studio-pc", URL: "http://192.168.1.20:7777", Token: "tok-lan"})
+		const mobileURL = "http://192.168.1.20:7777"
+		h, _ := store.UpsertHost(config.HostConfig{Name: "studio-pc", URL: mobileURL, Token: "tok-lan"})
 		_ = store.SetActiveHost(h.ID)
+		_ = store.AddWorkspace(config.WorkspaceConfig{Host: endpointIdentity(mobileURL), Path: "/repo", Name: "Amate"})
+		_ = store.AddWorkspace(config.WorkspaceConfig{Host: endpointIdentity(mobileURL), Path: "/docs", Name: "Docs"})
 		a.SetConfigStore(store)
-		a.SetEndpoint("http://192.168.1.20:7777", "tok-lan")
+		a.SetEndpoint(mobileURL, "tok-lan")
 	} else {
 		// Desktop: built-in Local is the zero-config default and is
 		// never written to the saved-host list.
 		const localURL = "http://127.0.0.1:51234"
+		_ = store.AddWorkspace(config.WorkspaceConfig{Host: "local", Path: "/repo", Name: "Amate"})
+		_ = store.AddWorkspace(config.WorkspaceConfig{Host: "local", Path: "/docs", Name: "Docs"})
 		a.SetConfigStore(store)
 		a.SetLocalEndpoint(localURL, "loctok")
 		a.SetEndpoint(localURL, "loctok")
@@ -245,6 +265,11 @@ func seedShotApp(t *testing.T, w, h float32, mobile bool) (*App, *shotMock, *ui.
 	a.newWorkCtx()
 	t.Cleanup(a.Close)
 	tt := newTester(t, a.View, w, h)
+	if mobile {
+		// Emulate a touch screen (no hover pointer): touch-visible row
+		// actions must stay revealed in every phone/tablet layout.
+		tt.SetPreferences(ui.Preferences{NoHover: true, NoAnyHover: true})
+	}
 	tt.Frame()
 	waitUI(t, tt, func() bool {
 		return a.connState.Peek() == "online" &&
@@ -268,8 +293,8 @@ func saveShot(t *testing.T, tt *ui.Tester, dir, name string, wantW, wantH int) {
 	if img == nil {
 		t.Fatalf("%s: tt.Image() returned nil", name)
 	}
-	if img.Bounds().Dx() == 0 || img.Bounds().Dy() == 0 {
-		t.Fatalf("%s: empty image %v", name, img.Bounds())
+	if img.Bounds().Dx() != wantW || img.Bounds().Dy() != wantH {
+		t.Fatalf("%s: image %v, want %d×%d", name, img.Bounds(), wantW, wantH)
 	}
 	path := filepath.Join(dir, name)
 	f, err := os.Create(path)
@@ -290,35 +315,6 @@ func saveShot(t *testing.T, tt *ui.Tester, dir, name string, wantW, wantH int) {
 	t.Logf("%s → %s (%d×%d, %d bytes)", name, path, img.Bounds().Dx(), img.Bounds().Dy(), st.Size())
 }
 
-// shotDaemon is a minimal healthy daemon for the authentic scenes:
-// /healthz and the protected routes require the generated bearer.
-func shotDaemon(t *testing.T, token string) *httptest.Server {
-	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/healthz", "/api/v1/sessions", "/api/v1/needs-you":
-		default:
-			http.NotFound(w, r)
-			return
-		}
-		if r.Header.Get("Authorization") != "Bearer "+token {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case "/healthz":
-			_, _ = w.Write([]byte(`{"status":"ok"}`))
-		case "/api/v1/sessions":
-			_, _ = w.Write([]byte(`{"sessions":[]}`))
-		case "/api/v1/needs-you":
-			_, _ = w.Write([]byte(`{"items":[]}`))
-		}
-	}))
-	t.Cleanup(srv.Close)
-	return srv
-}
-
 // openPhoneDrawer clicks the narrow top-bar menu and advances the
 // drawer animation so its session rows become clickable.
 func openPhoneDrawer(t *testing.T, tt *ui.Tester) {
@@ -328,10 +324,11 @@ func openPhoneDrawer(t *testing.T, tt *ui.Tester) {
 		tt.Advance(300 * time.Millisecond)
 		tt.Frame()
 	}
-	waitUI(t, tt, func() bool { return textsHave(tt, "Sessions (3)") })
+	waitUI(t, tt, func() bool { return textsHave(tt, "Workspaces") })
 }
 
-// clickPhoneSession picks a session row from the open phone drawer.
+// clickPhoneSession picks a session row from the open phone drawer and
+// advances past the drawer close animation.
 func clickPhoneSession(t *testing.T, tt *ui.Tester, label string) {
 	t.Helper()
 	click(t, tt, label)
@@ -351,141 +348,73 @@ func TestRenderScreenshots(t *testing.T) {
 		t.Fatalf("mkdir %s: %v", dir, err)
 	}
 
-	// 1) Desktop first run = built-in Local (This Machine), real
-	// NewApp + temp config + real HTTP daemon → online empty workspace.
+	// 1) Workspace folder tree + Needs You + Chat + Git, with the
+	// workspace +/× controls visible and the active session row hovered
+	// to reveal its × close button.
 	{
-		local := shotDaemon(t, "loc-shot-1")
-		a := NewApp()
-		a.SetConfigStore(config.OpenPath(filepath.Join(t.TempDir(), "config.json")))
-		a.SetLocalEndpoint(local.URL, "loc-shot-1")
-		a.SetAsync(true)
-		a.newWorkCtx()
-		t.Cleanup(a.Close)
-		tt := newTester(t, a.View, 1280, 720)
-		tt.Frame()
-		waitUI(t, tt, func() bool { return a.connState.Peek() == "online" })
-		waitUI(t, tt, func() bool { return textsHave(tt, "Sessions (0)") })
-		saveShot(t, tt, dir, "01-desktop-local-online.png", 1280, 720)
-	}
-
-	// 2) main workbench: chat + Git inspector + staged patch, reached
-	// through real session selection and rail/patch clicks.
-	{
-		a, _, tt := seedShotApp(t, 1280, 720, false)
+		_, _, tt := seedShotApp(t, 1280, 720, false)
 		click(t, tt, "Session: pi @ amate — UI polish")
 		waitUI(t, tt, func() bool { return textsHave(tt, "What changed") })
 		click(t, tt, "Git")
 		waitUI(t, tt, func() bool { return textsHave(tt, "internal/ui/chat.go") })
-		click(t, tt, "Patch internal/ui/chat.go staged")
-		waitUI(t, tt, func() bool {
-			tv := a.threadView("s-1")
-			return tv != nil && tv.Git.Patch.Peek() != nil
-		})
+		waitUI(t, tt, func() bool { return textsHave(tt, "Workspace: Amate") })
+		if err := tt.Hover("Session: pi @ amate — UI polish"); err != nil {
+			t.Fatalf("hover active session: %v", err)
+		}
 		for i := 0; i < 3; i++ {
 			tt.Frame()
 		}
-		saveShot(t, tt, dir, "02-desktop-chat-git.png", 1280, 720)
+		saveShot(t, tt, dir, "01-desktop-workspaces.png", 1280, 720)
 	}
 
-	// 3) terminal workspace + Files inspector: select the agy session,
-	// enter Terminal, then navigate the tree to an open code file.
+	// 2) Directory Browser modal opened through + New Workspace.
 	{
 		a, _, tt := seedShotApp(t, 1280, 720, false)
-		click(t, tt, "Session: agy @ workspace-docs")
-		waitUI(t, tt, func() bool { return textsHave(tt, "Update the onboarding docs") })
-		// The queued stream path alone feeds the PTY emulator; enable it
-		// only for this scene so the others stay synchronous.
-		a.SetAsync(true)
-		click(t, tt, "Terminal")
-		click(t, tt, "Files")
-		waitUI(t, tt, func() bool { return textsHave(tt, "internal/") })
-		click(t, tt, "internal/")
-		waitUI(t, tt, func() bool { return textsHave(tt, "ui/") })
-		click(t, tt, "ui/")
-		waitUI(t, tt, func() bool { return textsHave(tt, "chat.go") })
-		click(t, tt, "chat.go")
+		click(t, tt, "New Workspace")
 		waitUI(t, tt, func() bool {
-			tv := a.threadView("s-2")
-			_, hasEditor := tt.Find("Code editor")
-			return tv != nil && tv.Files.File.Peek() != nil && hasEditor &&
-				textsHave(tt, "resuming approval")
+			return a.dirOpen.Peek() && textsHave(tt, "Directory: Amate") && a.dirReady.Peek()
 		})
-		saveShot(t, tt, dir, "03-desktop-terminal-files.png", 1280, 720)
+		saveShot(t, tt, dir, "02-dir-browser.png", 1280, 720)
 	}
 
-	// 4) Settings → Connections: real online Local app with one saved
-	// LAN host, opened by clicking the sidebar Settings button.
-	{
-		local := shotDaemon(t, "loc-shot-4")
-		store := config.OpenPath(filepath.Join(t.TempDir(), "config.json"))
-		_, _ = store.UpsertHost(config.HostConfig{Name: "nixos-box", URL: "http://192.168.1.10:7777", Token: "tok"})
-		a := NewApp()
-		a.SetConfigStore(store)
-		a.SetLocalEndpoint(local.URL, "loc-shot-4")
-		a.SetAsync(true)
-		a.newWorkCtx()
-		t.Cleanup(a.Close)
-		tt := newTester(t, a.View, 1280, 720)
-		tt.Frame()
-		waitUI(t, tt, func() bool { return a.connState.Peek() == "online" })
-		click(t, tt, "Settings")
-		waitUI(t, tt, func() bool { return textsHave(tt, "nixos-box") && textsHave(tt, "Built-in") })
-		saveShot(t, tt, dir, "04-desktop-settings.png", 1280, 720)
-	}
-
-	// 5) Remote unreachable (saved active host returns 503) → real
-	// Offline card with Retry / Open Settings / Switch to Local.
-	{
-		var deadCalls atomic.Int64
-		var deadOK atomic.Bool // false: saves a real 503 failure
-		dead := healthServer(t, &deadCalls, &deadOK, 0)
-		defer dead.Close()
-		local := shotDaemon(t, "loc-shot-5")
-		store := config.OpenPath(filepath.Join(t.TempDir(), "config.json"))
-		h, _ := store.UpsertHost(config.HostConfig{Name: "nixos-box", URL: dead.URL, Token: "tok"})
-		_ = store.SetActiveHost(h.ID)
-		a := NewApp()
-		a.SetConfigStore(store)
-		a.SetLocalEndpoint(local.URL, "loc-shot-5")
-		a.SetAsync(true)
-		a.newWorkCtx()
-		t.Cleanup(a.Close)
-		tt := newTester(t, a.View, 1280, 720)
-		tt.Frame()
-		waitUI(t, tt, func() bool { return a.connState.Peek() == "offline" })
-		waitUI(t, tt, func() bool { return textsHave(tt, "Switch to Local") })
-		saveShot(t, tt, dir, "05-desktop-offline-local.png", 1280, 720)
-	}
-
-	// 6) light theme workbench: toggle via the real footer control.
-	{
-		a, _, tt := seedShotApp(t, 1280, 720, false)
-		click(t, tt, "Toggle theme")
-		waitUI(t, tt, func() bool { return !a.darkMode.Peek() })
-		click(t, tt, "Session: pi @ amate — UI polish")
-		waitUI(t, tt, func() bool { return textsHave(tt, "What changed") })
-		click(t, tt, "Git")
-		waitUI(t, tt, func() bool { return textsHave(tt, "internal/ui/chat.go") })
-		for i := 0; i < 3; i++ {
-			tt.Frame()
-		}
-		saveShot(t, tt, dir, "06-desktop-light.png", 1280, 720)
-	}
-
-	// 7) Appearance & About tab — clicked through from Settings on the
-	// authentic Local lifecycle.
+	// 3) Settings → Agents: host-detected paths, badges, path
+	// overrides, defaults and the top-right × close button.
 	{
 		_, _, tt := seedShotApp(t, 1280, 720, false)
 		click(t, tt, "Settings")
-		waitUI(t, tt, func() bool { return textsHave(tt, "Built-in") })
-		click(t, tt, "Appearance & About")
-		waitUI(t, tt, func() bool { return textsHave(tt, "Font size") })
-		saveShot(t, tt, dir, "07-desktop-appearance.png", 1280, 720)
+		waitUI(t, tt, func() bool { return textsHave(tt, "Connections") })
+		click(t, tt, "Agents")
+		waitUI(t, tt, func() bool {
+			return textsHave(tt, "/home/pixel/.local/bin/pi") &&
+				textsHave(tt, "/usr/local/bin/agy") && textsHave(tt, "Save agent paths")
+		})
+		saveShot(t, tt, dir, "03-settings-agents.png", 1280, 720)
 	}
 
-	// 8) Android tablet portrait (wide split, saved LAN host — no Local).
+	// 4) Settings → Appearance: five schemes, density and font size.
 	{
-		_, _, tt := seedShotApp(t, 820, 1180, true)
+		_, _, tt := seedShotApp(t, 1280, 720, false)
+		click(t, tt, "Settings")
+		waitUI(t, tt, func() bool { return textsHave(tt, "Connections") })
+		click(t, tt, "Appearance")
+		waitUI(t, tt, func() bool {
+			return textsHave(tt, "Theme: Tokyo Night") && textsHave(tt, "Density") && textsHave(tt, "Font size")
+		})
+		saveShot(t, tt, dir, "04-settings-appearance.png", 1280, 720)
+	}
+
+	// 5) Tokyo Night applied live through Settings → Appearance, then
+	// the real workbench shown with the reskinned palette.
+	{
+		a, _, tt := seedShotApp(t, 1280, 720, false)
+		click(t, tt, "Settings")
+		waitUI(t, tt, func() bool { return textsHave(tt, "Connections") })
+		click(t, tt, "Appearance")
+		waitUI(t, tt, func() bool { return textsHave(tt, "Theme: Tokyo Night") })
+		click(t, tt, "Theme: Tokyo Night")
+		waitUI(t, tt, func() bool { return a.themeName.Peek() == "tokyo-night" })
+		click(t, tt, "Close settings")
+		waitUI(t, tt, func() bool { return !a.settingsOpen.Peek() })
 		click(t, tt, "Session: pi @ amate — UI polish")
 		waitUI(t, tt, func() bool { return textsHave(tt, "What changed") })
 		click(t, tt, "Git")
@@ -493,33 +422,19 @@ func TestRenderScreenshots(t *testing.T) {
 		for i := 0; i < 3; i++ {
 			tt.Frame()
 		}
-		saveShot(t, tt, dir, "08-tablet-820.png", 820, 1180)
+		saveShot(t, tt, dir, "05-theme-tokyonight.png", 1280, 720)
 	}
 
-	// 9) Android phone narrow top bar + chat: open the drawer, pick the
-	// session through a real click (no Local endpoint on mobile).
+	// 6) Phone workspace drawer (mobile saved LAN host, no Local).
 	{
-		_, _, tt := seedShotApp(t, 390, 844, true)
+		a, _, tt := seedShotApp(t, 390, 844, true)
 		openPhoneDrawer(t, tt)
-		clickPhoneSession(t, tt, "Session: pi @ amate — UI polish")
-		waitUI(t, tt, func() bool { return textsHave(tt, "What changed") })
+		waitUI(t, tt, func() bool {
+			return a.drawerOpen.Peek() && textsHave(tt, "Workspace: Amate") && textsHave(tt, "Workspace: Docs")
+		})
 		for i := 0; i < 3; i++ {
 			tt.Frame()
 		}
-		saveShot(t, tt, dir, "09-phone-390.png", 390, 844)
-	}
-
-	// 10) Android phone real first run — no Local endpoint, View→Start
-	// lands in setup and shows the LAN onboarding card.
-	{
-		a := NewApp()
-		a.SetConfigStore(config.OpenPath(filepath.Join(t.TempDir(), "config.json")))
-		a.SetAsync(true)
-		a.newWorkCtx()
-		t.Cleanup(a.Close)
-		tt := newTester(t, a.View, 390, 844)
-		tt.Frame()
-		waitUI(t, tt, func() bool { return a.connState.Peek() == "setup" && textsHave(tt, "Connect to amated") })
-		saveShot(t, tt, dir, "10-phone-first-run.png", 390, 844)
+		saveShot(t, tt, dir, "06-phone-workspaces.png", 390, 844)
 	}
 }

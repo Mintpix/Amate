@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"time"
 
@@ -183,6 +184,33 @@ func (s *Server) writePathErr(w http.ResponseWriter, err error) {
 		return
 	}
 	s.err(w, http.StatusBadRequest, err.Error())
+}
+
+// --- Host directory browser (v0.2.3) --------------------------------------
+
+// fsDirs lists subdirectories of a host directory for the workspace
+// folder picker. Empty path falls back to the host home directory.
+func (s *Server) fsDirs(w http.ResponseWriter, r *http.Request) {
+	abs, err := resolveFSDirPath(r.URL.Query().Get("path"))
+	if err != nil {
+		s.err(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	entries, err := listHostSubdirs(abs)
+	if err != nil {
+		s.err(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	parent := filepath.Dir(abs)
+	if parent == abs {
+		parent = ""
+	}
+	s.writeJSON(w, http.StatusOK, protocol.FSDirsResponse{
+		Path:    abs,
+		Parent:  parent,
+		Entries: entries,
+		Roots:   quickDirRoots(),
+	})
 }
 
 // --- Terminals -----------------------------------------------------------

@@ -59,6 +59,7 @@ func (a *App) refreshSessions(gen int, b Backend) {
 			a.forgetSession(id)
 		}
 		a.threadsVer.Set(a.threadsVer.Peek() + 1)
+		a.sessionsVer.Set(a.sessionsVer.Peek() + 1)
 	})
 }
 
@@ -153,7 +154,7 @@ func (a *App) selectSession(id string) {
 	if tv := a.views[id]; tv != nil {
 		tv.Git.ConfirmDiscard.Set("")
 	}
-	// Keep the open inspector across session switches (Condr behavior),
+	// Keep the open inspector across session switches,
 	// downgrading a stale PTY pane to Git, then reload the actually
 	// open pane for the new session.
 	a.prunePanes()
@@ -240,6 +241,7 @@ func (a *App) forgetSession(id string) {
 	delete(a.threads, id)
 	delete(a.views, id)
 	delete(a.drafts, id)
+	delete(a.sidebarMeta, id)
 	a.closeSessionTerminals(id)
 	if a.activeID.Peek() != id {
 		return
@@ -268,11 +270,11 @@ func (a *App) createSession() {
 	}
 	gen := a.connGen
 	agent := protocol.AgentPi
-	if a.agentSel.Peek() == 1 {
+	if a.newAgentSel.Peek() == 1 {
 		agent = protocol.AgentAgy
 	}
-	req := protocol.CreateSessionRequest{Agent: agent, Cwd: strings.TrimSpace(a.cwdIn.Peek())}
-	if a.manualAppr.Peek() {
+	req := protocol.CreateSessionRequest{Agent: agent, Cwd: a.cwdIn.Peek()}
+	if a.newManualAppr.Peek() {
 		req.ApprovalMode = protocol.ApprovalManual
 	}
 	ctx := a.workCtxOrBG()
@@ -290,6 +292,9 @@ func (a *App) createSession() {
 		a.sessionsSeq++
 		a.sessions.Set(list)
 		a.threads[info.ID] = NewSessionThread(info)
+		a.noteSessionMeta(info)
+		a.threadsVer.Set(a.threadsVer.Peek() + 1)
+		a.sessionsVer.Set(a.sessionsVer.Peek() + 1)
 		a.selectSession(info.ID)
 	})
 }
@@ -318,7 +323,25 @@ func (a *App) deleteSession(id string) {
 		}
 		a.sessionsSeq++
 		a.sessions.Set(out)
+		a.threadsVer.Set(a.threadsVer.Peek() + 1)
+		a.sessionsVer.Set(a.sessionsVer.Peek() + 1)
 	})
+}
+
+// noteSessionMeta records the fields the sidebar renders (title,
+// branch, status) and reports whether they changed. Chat text deltas
+// update items but leave this metadata untouched, so the sidebar is
+// not rebuilt on every streaming token.
+func (a *App) noteSessionMeta(info protocol.SessionInfo) bool {
+	key := sessionTitle(info) + "|" + info.Branch + "|" + string(info.Status)
+	if a.sidebarMeta == nil {
+		a.sidebarMeta = map[string]string{}
+	}
+	if a.sidebarMeta[info.ID] == key {
+		return false
+	}
+	a.sidebarMeta[info.ID] = key
+	return true
 }
 
 func (a *App) sendPrompt() {

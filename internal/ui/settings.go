@@ -1,6 +1,6 @@
 // Settings center and the first-run / offline cards.
 //
-// The settings view lives in the workspace column (like Condr's
+// The settings view lives in the workspace column,
 // Settings page over the main window): a tab strip switches between
 // Connections (saved LAN hosts) and Appearance & About. It shares
 // the ghost primitives, so it carries no default button chrome.
@@ -11,20 +11,27 @@ import (
 	"strings"
 
 	"amate/internal/config"
+	"amate/internal/protocol"
+	"amate/internal/version"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// appVersion is shown in the About section; main.go keeps it in step
-// with const version (they are bumped together at release time).
-const appVersion = "0.2.2"
+// appVersion is shown in the About section and shared with the CLI
+// and MCP server through internal/version.
+const appVersion = version.Number
 
-// openSettings shows the settings view on tab idx (0=Connections,
-// 1=Appearance & About).
+// openSettings shows the settings view on section idx (0=Connections,
+// 1=Appearance, 2=Agents, 3=Sidebar, 4=About).
 func (a *App) openSettings(tab int) {
+	a.drawerOpen.Set(false)
+	a.sheetOpen.Set(false)
 	a.settingsTab.Set(tab)
 	a.settingsOpen.Set(true)
+	if tab == 2 && a.backend != nil && a.connState.Peek() == "online" {
+		a.refreshHostInfo(a.connGen, a.backend)
+	}
 }
 
 func (a *App) closeSettings() {
@@ -125,24 +132,96 @@ func (a *App) offlineCard() {
 
 // --- settings view ---------------------------------------------------------
 
+var settingsSections = []struct {
+	title string
+	tab   int
+}{
+	{"Connections", 0},
+	{"Appearance", 1},
+	{"Agents", 2},
+	{"Sidebar", 3},
+	{"About", 4},
+}
+
+// settingsNav renders the compact left navigation (a compact row
+// on narrow layouts) with a selected-segment highlight.
+func (a *App) settingsNav(horizontal bool) {
+	btn := func(title string, tab int) {
+		ui.ButtonBase().Label(title).Style(s.Dynamic(func() s.Attr {
+			base := s.Of(ghostStyle, s.Justify(s.Start), s.MinWidth(0))
+			if horizontal {
+				base = s.Of(base, s.Grow(1))
+			} else {
+				base = s.Of(base, s.Width(s.Fill))
+			}
+			if a.settingsTab.Get() == tab {
+				return s.Of(base, s.Background(selectedColor), s.TextColor(s.Palette.Text),
+					s.FontWeight(s.Semibold))
+			}
+			return base
+		})).OnClick(func() { a.openSettings(tab) }).Children(func() {
+			ui.Text(title).Style(s.SingleLine(true))
+		})
+	}
+	if horizontal {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Padding(2), s.Radius(8),
+			s.Background(raisedColor), s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
+			for _, sec := range settingsSections {
+				btn(sec.title, sec.tab)
+			}
+		})
+		return
+	}
+	ui.Column().Style(s.Width(168), s.Gap(4), s.Padding(6), s.Radius(8),
+		s.Background(raisedColor), s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
+		for _, sec := range settingsSections {
+			btn(sec.title, sec.tab)
+		}
+	})
+}
+
 // settingsView replaces the workspace column while open: header with
-// Back + tabs, then the tab body. Same on desktop, tablet and phone.
+// Back + close, a five-section navigation, and the scrollable
+// section body. Wide layouts use a left nav; phones use a top row.
 func (a *App) settingsView() {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8), s.Padding(10)).Children(func() {
 		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Width(s.Fill)).Children(func() {
 			iconButton(iconChevronLeft, "Back to workspace").Tooltip("Back").
 				OnClick(a.closeSettings)
-			ui.Text("Settings").Style(s.FontSize(15), s.FontWeight(s.Semibold))
-			ui.Spacer()
-			ui.Segmented(a.settingsTab, "Connections", "Appearance & About").Label("Settings section")
+			ui.Text("Settings").Style(s.FontSize(15), s.FontWeight(s.Semibold), s.Grow(1))
+			iconButton(iconClose, "Close settings").Tooltip("Close").OnClick(a.closeSettings)
 		})
-		ui.ScrollView().Style(s.Grow(1)).Children(func() {
-			ui.DynamicOn(a.settingsTab.Get, func(tab int) {
-				if tab == 1 {
-					a.settingsAppearance()
-				} else {
-					a.settingsConnections()
-				}
+		ui.DynamicOn(a.winSize.Get, func(sz ui.Size) {
+			wide := sz.Width >= 720
+			body := func() {
+				ui.ScrollView().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+					ui.DynamicOn(a.settingsTab.Get, func(tab int) {
+						switch tab {
+						case 1:
+							a.settingsAppearance()
+						case 2:
+							a.settingsAgents()
+						case 3:
+							a.settingsSidebar()
+						case 4:
+							a.settingsAbout()
+						default:
+							a.settingsConnections()
+						}
+					})
+				})
+			}
+			if wide {
+				ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Gap(12),
+					s.Align(s.Stretch)).Children(func() {
+					a.settingsNav(false)
+					body()
+				})
+				return
+			}
+			ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Gap(8)).Children(func() {
+				a.settingsNav(true)
+				body()
 			})
 		})
 		// A save that failed after a live connect shows here — amber,
@@ -219,6 +298,8 @@ func (a *App) settingsConnections() {
 						ghostPillButtonNamed("Connect "+firstNonEmpty(host.Name, host.URL), "Connect").
 							OnClick(func() { a.connectHost(host) })
 					})
+					ghostPillButtonNamed("Test "+firstNonEmpty(host.Name, host.URL), "Test").
+						OnClick(func() { a.testSavedHost(host) })
 					iconButton(iconEdit, "Edit "+firstNonEmpty(host.Name, host.URL)).Tooltip("Edit").
 						OnClick(func() { a.editHost(host) })
 					iconButton(iconClose, "Delete "+firstNonEmpty(host.Name, host.URL)).Tooltip("Delete").
@@ -234,6 +315,9 @@ func (a *App) settingsConnections() {
 						})
 				})
 			}
+		})
+		ui.Show(func() bool { return a.hostTest.Get() != "" }, func() {
+			ui.Text(a.hostTest).Style(smallMuted)
 		})
 		ui.Box().Style(s.Height(1), s.Background(borderColor))
 		ui.Text(func() string {
@@ -325,20 +409,95 @@ func (a *App) saveHostForm() {
 	})
 }
 
-// settingsAppearance renders theme, font size and the About block.
-func (a *App) settingsAppearance() {
+// settingsSidebar renders sidebar grouping / Needs you toggles and
+// split-width reset for the current host.
+func (a *App) settingsSidebar() {
 	ui.Column().Style(s.Gap(12), s.MaxWidth(560), s.Width(s.Fill)).Children(func() {
-		ui.Text("Theme").Style(s.FontWeight(s.Semibold))
-		ui.Row().Style(s.Gap(8)).Children(func() {
-			ui.Segmented(a.themeSel, "Dark", "Light").Label("Theme")
+		ui.Text("Sidebar").Style(s.FontWeight(s.Semibold))
+		ui.Switch(a.sidebarGrouped, "Group sessions by Workspace (folder)")
+		ui.Switch(a.showNeedsYou, "Show Needs You section")
+		ui.Box().Style(s.Height(1), s.Background(borderColor))
+		ui.Text("Split widths").Style(s.FontWeight(s.Semibold))
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ghostButton("Reset split widths").OnClick(func() {
+				a.sidebarWidth.Set(config.DefaultSidebarWidth)
+				a.inspWidth.Set(config.DefaultInspectorWidth)
+			})
 		})
+	})
+}
+
+// selectThemeIndex applies one of the five persisted schemes live.
+func (a *App) selectThemeIndex(idx int) {
+	list := themeSchemeList()
+	if idx < 0 || idx >= len(list) {
+		return
+	}
+	sc := list[idx]
+	if sc.Key == a.currentScheme {
+		return
+	}
+	a.applyTheme(sc.Key, sc.Key)
+}
+
+// settingsAppearance renders the five color schemes, font size and
+// density controls.
+func (a *App) settingsAppearance() {
+	ui.Column().Style(s.Gap(12), s.MaxWidth(620), s.Width(s.Fill)).Children(func() {
+		ui.Text("Theme").Style(s.FontWeight(s.Semibold))
+		for i, sc := range themeSchemeList() {
+			scheme := sc
+			ui.ButtonBase().Label("Theme: " + scheme.Label).Style(s.Dynamic(func() s.Attr {
+				base := s.Of(s.Width(s.Fill), s.Padding(8, 10), s.Radius(8),
+					s.Background(raisedColor), s.BorderWidth(1), s.BorderColor(borderColor),
+					s.Hover(s.Background(hoverColor)))
+				if a.themeName.Get() == scheme.Key {
+					return s.Of(base, s.BorderColor(s.Palette.Accent),
+						s.Background(selectedColor))
+				}
+				return base
+			})).OnClick(func() { a.selectThemeIndex(i) }).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
+					ui.Row().Style(s.Gap(0)).Children(func() {
+						for _, c := range []s.Color{scheme.Bg, scheme.Chrome, scheme.Accent, scheme.Text} {
+							ui.Box().Style(s.Width(12), s.Height(26), s.Background(c))
+						}
+					})
+					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(0)).Children(func() {
+						ui.Text(scheme.Label).Style(s.FontWeight(s.Semibold), s.SingleLine(true))
+						ui.Text(scheme.Desc).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted),
+							s.SingleLine(true), s.Ellipsis("…"))
+					})
+					ui.Show(func() bool { return a.themeName.Get() == scheme.Key }, func() {
+						ui.Text("Active").Style(s.FontSize(10), s.TextColor(successColor))
+					})
+				})
+			})
+		}
 		ui.Text("Font size").Style(s.FontWeight(s.Semibold))
 		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-			ui.Segmented(a.fontSel, "13", "14", "15", "16").Label("Font size")
+			ui.Segmented(a.fontSel, "12", "13", "14", "15", "16", "17", "18").Label("Font size")
 		})
-		ui.Box().Style(s.Height(1), s.Background(borderColor))
-		ui.Text("About").Style(s.FontWeight(s.Semibold))
+		ui.Text("Density").Style(s.FontWeight(s.Semibold))
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Segmented(a.densitySel, "Comfortable", "Compact").Label("Density")
+		})
+	})
+}
+
+// settingsAbout renders version, host OS/arch, daemon status and the
+// project URL (never raw credentials).
+func (a *App) settingsAbout() {
+	ui.Column().Style(s.Gap(10), s.MaxWidth(620), s.Width(s.Fill)).Children(func() {
+		ui.Text("About Amate").Style(s.FontWeight(s.Semibold))
 		ui.Text(fmt.Sprintf("Amate %s", appVersion)).Style(s.FontSize(13))
+		ui.DynamicOn(a.hostInfo.Get, func(infoPtr *protocol.HostInfo) {
+			if infoPtr == nil || infoPtr.OS == "" {
+				ui.Text("Host: not available").Style(smallMuted)
+				return
+			}
+			ui.Textf("Host: %s/%s", infoPtr.OS, infoPtr.Arch).Style(smallMuted)
+		})
 		ui.Text(func() string {
 			host := connHost(a.endpointIn.Get())
 			switch a.connState.Get() {
@@ -352,5 +511,7 @@ func (a *App) settingsAppearance() {
 				return "Daemon: not configured"
 			}
 		}).Style(smallMuted)
+		ui.Text("https://github.com/Mintpix/Amate").Selectable().Style(s.FontSize(12),
+			s.TextColor(s.Palette.Accent))
 	})
 }

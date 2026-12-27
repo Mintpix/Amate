@@ -50,6 +50,44 @@ var (
 	)
 )
 
+// refreshGhostStyles rebuilds static ghost control styles after a
+// theme switch so hover/pressed washes follow the new scheme.
+func refreshGhostStyles() {
+	ghostStyle = s.Of(
+		s.Padding(3, 8), s.Radius(6), s.Align(s.Center), s.Justify(s.Center),
+		s.Gap(5), s.FontSize(13), s.TextColor(s.Palette.TextMuted),
+		s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)),
+		s.Pressed(s.Background(selectedColor), s.TextColor(s.Palette.Text)),
+	)
+	ghostPillStyle = s.Of(
+		s.Padding(2, 7), s.Radius(6), s.Align(s.Center), s.Justify(s.Center),
+		s.FontSize(12), s.TextColor(s.Palette.TextMuted),
+		s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)),
+		s.Pressed(s.Background(selectedColor), s.TextColor(s.Palette.Text)),
+	)
+	ghostIconStyle = s.Of(
+		s.Width(28), s.Height(28), s.Align(s.Center), s.Justify(s.Center),
+		s.Radius(6), s.TextColor(s.Palette.TextMuted),
+		s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)),
+		s.Pressed(s.Background(selectedColor), s.TextColor(s.Palette.Text)),
+	)
+	ghostIconActive = s.Of(ghostIconStyle,
+		s.Background(selectedColor), s.TextColor(s.Palette.Text))
+	ghostIconNarrow = s.Of(
+		s.Width(32), s.Height(32), s.Align(s.Center), s.Justify(s.Center),
+		s.Radius(6), s.TextColor(s.Palette.TextMuted),
+		s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)),
+		s.Pressed(s.Background(selectedColor), s.TextColor(s.Palette.Text)),
+	)
+}
+
+// refreshStaticStyles rebuilds every package-level style that captured
+// theme colors at init.
+func refreshStaticStyles() {
+	refreshChromeStyles()
+	refreshGhostStyles()
+}
+
 // ghostButton is the borderless text button that replaces every
 // secondary ui.Button: no default fill, no border, transparent at
 // rest, label from the accessible name. The caller chains OnClick,

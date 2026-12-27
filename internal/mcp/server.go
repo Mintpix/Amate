@@ -21,12 +21,13 @@ import (
 
 	"amate/internal/client"
 	"amate/internal/protocol"
+	"amate/internal/version"
 )
 
 // ServerName / ServerVersion are the serverInfo fields.
 const (
 	ServerName      = "amate"
-	ServerVersion   = "0.2.2"
+	ServerVersion   = version.Number
 	ProtocolVersion = "2024-11-05"
 )
 

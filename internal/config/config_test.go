@@ -38,6 +38,130 @@ func TestStoreRoundTrip(t *testing.T) {
 	}
 }
 
+func TestWorkspacesPersist(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	s := OpenPath(path)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(s.AddWorkspace(WorkspaceConfig{Host: "local", Path: "/repo", Name: "amate"}))
+	must(s.AddWorkspace(WorkspaceConfig{Host: "local", Path: "/docs", Name: "docs"}))
+	must(s.AddWorkspace(WorkspaceConfig{Host: "host:h1", Path: "/repo", Name: "remote"}))
+	must(s.SetWorkspaceCollapsed("local", "/repo", true))
+	ws := OpenPath(path).Workspaces()
+	if len(ws) != 3 || ws[0].Path != "/repo" || !ws[0].Collapsed || ws[0].Name != "amate" {
+		t.Fatalf("workspaces = %+v", ws)
+	}
+	must(s.RemoveWorkspace("local", "/repo"))
+	if ws := OpenPath(path).Workspaces(); len(ws) != 2 || ws[0].Host != "local" || ws[0].Path != "/docs" {
+		t.Fatalf("workspace removal = %+v", ws)
+	}
+}
+
+func TestWorkspacePathIdentityDedupe(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	s := OpenPath(path)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Windows identity ignores case/separators; the original path bytes
+	// stay intact for future FSDirs requests.
+	must(s.AddWorkspace(WorkspaceConfig{Host: "local", Path: `C:\Repo`, Name: "first"}))
+	must(s.AddWorkspace(WorkspaceConfig{Host: "local", Path: `c:/repo/`, Name: "second"}))
+	must(s.SetWorkspaceCollapsed("local", `c:/REPO`, true))
+	ws := OpenPath(path).Workspaces()
+	if len(ws) != 1 || ws[0].Path != `C:\Repo` || !ws[0].Collapsed {
+		t.Fatalf("windows dedupe = %+v", ws)
+	}
+	// Unix identity is case-sensitive and keeps trailing spaces distinct.
+	must(s.AddWorkspace(WorkspaceConfig{Host: "local", Path: "/repo"}))
+	must(s.AddWorkspace(WorkspaceConfig{Host: "local", Path: "/Repo"}))
+	must(s.AddWorkspace(WorkspaceConfig{Host: "local", Path: "/repo "}))
+	ws = OpenPath(path).Workspaces()
+	if len(ws) != 4 {
+		t.Fatalf("unix distinct workspaces = %d, want 4: %+v", len(ws), ws)
+	}
+	must(s.RemoveWorkspace("local", `C:\REPO\`))
+	if ws := OpenPath(path).Workspaces(); len(ws) != 3 {
+		t.Fatalf("windows remove by identity = %+v", ws)
+	}
+}
+
+func TestSettingsThemeAndAgentPrefsPersist(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	s := OpenPath(path)
+	if s.ThemeName() != ThemeGitHubDark || s.Density() != "comfortable" || s.FontSize() != 14 {
+		t.Fatalf("defaults = %s/%s/%v", s.ThemeName(), s.Density(), s.FontSize())
+	}
+	if a, m := s.AgentDefaults(); a != "pi" || m != "auto" {
+		t.Fatalf("agent defaults = %s/%s", a, m)
+	}
+	if pi, agy := s.AgentPaths(); pi != "" || agy != "" {
+		t.Fatalf("path defaults = %q/%q", pi, agy)
+	}
+	for _, bad := range []func() error{
+		func() error { return s.SetTheme("no-such") },
+		func() error { return s.SetDensity("cozy") },
+		func() error { return s.SetDefaultAgent("unknown-agent") },
+		func() error { return s.SetApprovalMode("sometimes") },
+	} {
+		if err := bad(); err == nil {
+			t.Fatal("invalid setting accepted")
+		}
+	}
+	if err := s.SetTheme(ThemeTokyoNight); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetDensity("compact"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetFontSize(30); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetDefaultAgent("agy"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetApprovalMode("manual"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetAgentPaths(`C:\\bin\\pi.exe`, "/opt/agy"); err != nil {
+		t.Fatal(err)
+	}
+	r := OpenPath(path)
+	if r.ThemeName() != ThemeTokyoNight || r.Density() != "compact" || r.FontSize() != 18 {
+		t.Fatalf("reloaded = %s/%s/%v", r.ThemeName(), r.Density(), r.FontSize())
+	}
+	if a, m := r.AgentDefaults(); a != "agy" || m != "manual" {
+		t.Fatalf("reloaded defaults = %s/%s", a, m)
+	}
+	if pi, agy := r.AgentPaths(); pi != `C:\\bin\\pi.exe` || agy != "/opt/agy" {
+		t.Fatalf("reloaded paths = %q/%q", pi, agy)
+	}
+}
+
+func TestSidebarPrefsPersist(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	s := OpenPath(path)
+	if !s.SidebarGrouped() || !s.ShowNeedsYou() {
+		t.Fatal("sidebar defaults must be grouped + Needs you shown")
+	}
+	if err := s.SetSidebarGrouped(false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetShowNeedsYou(false); err != nil {
+		t.Fatal(err)
+	}
+	if s2 := OpenPath(path); s2.SidebarGrouped() || s2.ShowNeedsYou() {
+		t.Fatal("sidebar prefs did not persist")
+	}
+}
+
 func TestStoreDefaults(t *testing.T) {
 	s := OpenPath(filepath.Join(t.TempDir(), "config.json"))
 	if s.Theme() != "dark" {

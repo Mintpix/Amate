@@ -457,3 +457,45 @@ type BriefsResponse struct {
 type ErrorResponse struct {
 	Error string `json:"error"`
 }
+
+// --- Host info and directory browsing (v0.2.3) ---
+
+// HostInfo reports the host environment and resolved agent command
+// entries. Found indicates a resolved entry command path (possibly a
+// shell fallback); it does not confirm that a session actually started.
+type HostInfo struct {
+	OS              string   `json:"os"`
+	Arch            string   `json:"arch"`
+	HomeDir         string   `json:"home_dir"`
+	DefaultRoot     string   `json:"default_root"`
+	PiPath          string   `json:"pi_path"`
+	PiFound         bool     `json:"pi_found"`
+	PiIsShim        bool     `json:"pi_is_shim"`
+	PiShimResolved  bool     `json:"pi_shim_resolved,omitempty"`
+	AgyPath         string   `json:"agy_path"`
+	AgyFound        bool     `json:"agy_found"`
+	AgyIsShim       bool     `json:"agy_is_shim,omitempty"`
+	AgyShimResolved bool     `json:"agy_shim_resolved,omitempty"`
+	Warnings        []string `json:"warnings,omitempty"`
+}
+
+// DirRoot is a quick location in the directory browser.
+type DirRoot struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
+// DirEntry is one child directory in the directory browser.
+type DirEntry struct {
+	Name  string `json:"name"`
+	Path  string `json:"path"`
+	IsGit bool   `json:"is_git"`
+}
+
+// FSDirsResponse lists subdirectories of one host directory.
+type FSDirsResponse struct {
+	Path    string     `json:"path"`
+	Parent  string     `json:"parent"`
+	Entries []DirEntry `json:"entries"`
+	Roots   []DirRoot  `json:"roots"`
+}

@@ -21,7 +21,7 @@ var (
 	toolOutStyle = s.Of(s.Font("monospace"), s.FontSize(11), s.Padding(6, 8), s.Radius(6),
 		s.Background(deepTerminalBg), s.TextColor(terminalFg))
 
-	// Condr geometry: the 38 DIP title bar, 48 DIP phone bar, 40 DIP
+	// Shell geometry: the 38 DIP title bar, 48 DIP phone bar, 40 DIP
 	// icon rail, and the 28 DIP pane headers (viewer_header).
 	titleBarStyle = s.Of(s.Width(s.Fill), s.Height(38), s.Align(s.Center),
 		s.Gap(6), s.Padding(0, 8),
@@ -48,9 +48,32 @@ var (
 	chromeFill = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Background(chromeColor))
 )
 
-// --- Condr window chrome -------------------------------------------------
+// refreshChromeStyles rebuilds static chrome styles from the current
+// theme's surface/state colors after a live scheme switch.
+func refreshChromeStyles() {
+	toolOutStyle = s.Of(s.Font("monospace"), s.FontSize(11), s.Padding(6, 8), s.Radius(6),
+		s.Background(deepTerminalBg), s.TextColor(terminalFg))
+	titleBarStyle = s.Of(s.Width(s.Fill), s.Height(38), s.Align(s.Center),
+		s.Gap(6), s.Padding(0, 8),
+		s.Background(chromeColor),
+		s.BorderWidth(s.Pad(0, 0, 1, 0)), s.BorderColor(borderColor))
+	narrowBarStyle = s.Of(s.Width(s.Fill), s.Height(48), s.Align(s.Center),
+		s.Gap(2), s.Padding(0, 4),
+		s.Background(chromeColor),
+		s.BorderWidth(s.Pad(0, 0, 1, 0)), s.BorderColor(borderColor))
+	railStyle = s.Of(s.Width(40), s.Height(s.Fill), s.Align(s.Center),
+		s.Gap(4), s.Padding(2, 0),
+		s.Background(chromeColor),
+		s.BorderWidth(s.Pad(0, 0, 0, 1)), s.BorderColor(borderColor))
+	paneHeaderStyle = s.Of(s.Width(s.Fill), s.Height(28), s.Align(s.Center),
+		s.Gap(8), s.Padding(0, 8),
+		s.BorderWidth(s.Pad(0, 0, 1, 0)), s.BorderColor(borderColor))
+	chromeFill = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Background(chromeColor))
+}
 
-// titleBar is the 36 DIP Condr control bar: sidebar toggle, session
+// --- window chrome ------------------------------------------------------
+
+// titleBar is the 36 DIP control bar: sidebar toggle, session
 // title + branch, the Chat|Terminal mode switch, New session, the
 // inspector toggle and close-session. Connection status lives only
 // in the sidebar's host row — never duplicated here.
@@ -95,7 +118,7 @@ func (a *App) titleBar() {
 			a.modeSegment(ws)
 		})
 		iconButton(iconPlus, "New session").Tooltip("New session").
-			OnClick(func() { a.newSessDlg.Set(true) })
+			OnClick(a.openNewSessionDialog)
 		ui.ButtonBase().Label("Toggle inspector").Style(s.Dynamic(func() s.Attr {
 			if a.inspector.Get() != paneNone {
 				return iconBtnActive
@@ -161,43 +184,41 @@ func (a *App) View() {
 	// Watch just reasserts the already-loaded values, so persistence
 	// writes skip it — a corrupt/blank config would otherwise be
 	// overwritten with defaults before the user touches anything.
-	darkSeen := false
-	ui.Watch(a.darkMode.Get, func(dark, _ bool) {
-		if darkSeen {
-			a.cfgSave(func(s *config.Store) error {
-				return s.SetTheme(map[bool]string{true: "dark", false: "light"}[dark])
-			})
-		}
-		darkSeen = true
-		if a.onThemeChange != nil {
-			a.onThemeChange(dark)
-		}
-	})
-	// Settings page controls: segmented indexes mirror the signals.
-	themeSelSeen := false
-	ui.Watch(a.themeSel.Get, func(sel, _ int) {
-		if themeSelSeen {
-			a.darkMode.Set(sel == 0)
-		}
-		themeSelSeen = true
-	})
-	darkToSelSeen := false
-	ui.Watch(a.darkMode.Get, func(dark, _ bool) {
-		want := 0
-		if !dark {
-			want = 1
-		}
-		if darkToSelSeen && a.themeSel.Peek() != want {
-			a.themeSel.Set(want)
-		}
-		darkToSelSeen = true
-	})
 	fontSelSeen := false
 	ui.Watch(a.fontSel.Get, func(sel, _ int) {
 		if fontSelSeen {
-			a.fontSizeSel.Set(float32(13 + sel))
+			a.fontSizeSel.Set(float32(12 + sel))
 		}
 		fontSelSeen = true
+	})
+	densitySeen := false
+	ui.Watch(a.densitySel.Get, func(sel, _ int) {
+		if densitySeen {
+			a.applyDensity(map[int]string{0: "comfortable", 1: "compact"}[sel])
+		}
+		densitySeen = true
+	})
+	agentSeen := false
+	ui.Watch(a.agentSel.Get, func(sel, _ int) {
+		if agentSeen {
+			agent := "pi"
+			if sel == 1 {
+				agent = "agy"
+			}
+			a.cfgSave(func(s *config.Store) error { return s.SetDefaultAgent(agent) })
+		}
+		agentSeen = true
+	})
+	manualSeen := false
+	ui.Watch(a.manualAppr.Get, func(manual, _ bool) {
+		if manualSeen {
+			mode := "auto"
+			if manual {
+				mode = "manual"
+			}
+			a.cfgSave(func(s *config.Store) error { return s.SetApprovalMode(mode) })
+		}
+		manualSeen = true
 	})
 	fontSeen := false
 	ui.Watch(a.fontSizeSel.Get, func(fs, _ float32) {
@@ -206,6 +227,28 @@ func (a *App) View() {
 		}
 		fontSeen = true
 		c.SetZoom(fs / 14)
+	})
+	// Sidebar preferences persist on change (skip initial reassert).
+	groupSeen := false
+	ui.Watch(a.sidebarGrouped.Get, func(v, _ bool) {
+		if groupSeen {
+			a.cfgSave(func(s *config.Store) error { return s.SetSidebarGrouped(v) })
+		}
+		groupSeen = true
+	})
+	needsSeen := false
+	ui.Watch(a.showNeedsYou.Get, func(v, _ bool) {
+		if needsSeen {
+			a.cfgSave(func(s *config.Store) error { return s.SetShowNeedsYou(v) })
+		}
+		needsSeen = true
+	})
+	// Dialog dismissal via ×, Cancel, Escape or backdrop closes the
+	// directory browser through the same cleanup path.
+	ui.Watch(a.dirOpen.Get, func(open, _ bool) {
+		if !open {
+			a.onDirBrowserClosed()
+		}
 	})
 	sideSeen := false
 	ui.Watch(a.sidebarWidth.Get, func(_, _ float32) {
@@ -221,21 +264,23 @@ func (a *App) View() {
 		}
 		inspSeen = true
 	})
-	// The Condr-derived themes; the mode toggle swaps them live.
-	ui.Watch(a.darkMode.Get, func(dark, _ bool) {
-		if dark {
-			c.SetTheme(condrDarkTheme())
-		} else {
-			c.SetTheme(condrLightTheme())
-		}
-	})
+	// Apply the current scheme before the first build; live switches go
+	// through applyTheme, which updates the context and bumps themeKey.
+	if a.currentScheme == "" {
+		a.currentScheme = "github-dark"
+	}
+	sc, _ := applyThemeScheme(a.currentScheme)
+	c.SetTheme(themeForScheme(sc, a.density))
 	a.startOnce.Do(func() { c.Post(a.Start) })
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill),
-		s.Background(s.Palette.Background), s.TextColor(s.Palette.Text)).Children(func() {
-		ui.Show(func() bool { return Wide(c.Size().Get().Width) }, a.wideView, a.narrowView)
+	ui.DynamicOn(a.themeKey.Get, func(_ int) {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill),
+			s.Background(s.Palette.Background), s.TextColor(s.Palette.Text)).Children(func() {
+			ui.Show(func() bool { return Wide(c.Size().Get().Width) }, a.wideView, a.narrowView)
+		})
+		a.connectDialog()
+		a.newSessionDialog()
+		a.directoryBrowserDialog()
 	})
-	a.connectDialog()
-	a.newSessionDialog()
 }
 
 func (a *App) wideView() {

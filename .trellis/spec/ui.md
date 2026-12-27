@@ -12,9 +12,8 @@ MyGo 客户端是单代码库原生应用（`main.go` + `internal/ui`），通�
 客户端面向 MyGo v1（`github.com/egoist/mygo@v1.0.0-beta.16`）：
 视图只运行一次，变化状态用 `ui.Signal`，变化子树用
 `ui.Show`/`ui.For`/`ui.Dynamic`/`ui.DynamicOn`；后台工作经
-`Context.Post` 回 UI 线程。外壳按 Condr（`crates/condr-gui`）视觉
-体系复刻；令牌推导与上游实测见
-`.trellis/research/condr-ui-tokens.md`。
+`Context.Post` 回 UI 线程。外壳采用 Amate 自有视觉体系；令牌推导
+与尺寸研究见 `.trellis/research/ui-design-tokens.md`。
 
 ## 分层
 
@@ -37,9 +36,16 @@ metadata no-op），agy 附件与 PTY 操作失败时明确报
 
 ## 主题与图标（`theme.go`、`icons.go`）
 
-- Condr 派生暗/亮 `ui.Theme`；`App.View` 经 `ui.Watch`（首帧即
-  生效）按 `darkMode` 调 `Context.SetTheme` 实时切换；侧栏底栏
-  日/月图标为切换入口。
+- 五套 Amate 风格方案（GitHub Dark 默认、Tokyo Night、
+  Catppuccin Mocha、Gruvbox Dark、GitHub Light）由
+  `themeForScheme(sc, density)` 生成 `ui.Theme`；`ApplyTheme` 即时
+  更新全局 token、`Context.SetTheme` 并 bump `themeKey` 重建视图；
+  侧栏底栏日/月图标保留为暗/亮快捷切换（GitHub Dark/GitHub Light），
+  完整五套与字号/密度在 Settings → Appearance。
+- 密度 `comfortable|compact` 除主题 `Spacing`（4/3）外，还真实改变
+  侧栏内边距、分区头高度（32→28）、工作区组行高（34→30）与会话
+  行高（40→34），切换后立即可见；字号 12–18 通过 `SetZoom(fs/14)`
+  生效并持久化。
 - 语义色：chrome（侧栏/标题栏）、raised（气泡/卡片/芯片）、
   popover（弹窗）、hover/selected 淡色层、`inputBorderColor`、
   `deepTerminalBg`+`terminalFg`（两模式同深的工具输出/终端面）。
@@ -96,14 +102,14 @@ metadata no-op），agy 附件与 PTY 操作失败时明确报
   折叠 Details、`Retry` / `Open Settings`，桌面端另有
   `Switch to Local`。离线/关于页只显示 `connHost` 的 host:port，
   不显示原始端点 URL。
-- **Settings 中心**（整列替换工作区）：`Connections`/
-  `Appearance & About` 分页；Connections 顶置只读 **`Local
-  (This Machine)`**（带 `Built-in` 标记，不可删，非激活时提供
-  `Switch to Local`），其下为已保存局域网主机（唯一 Active 标记 /
-  非激活时 Connect / Edit / Delete）与新增/编辑表单（保存也走
-  intentSave）；Appearance 提供 Dark/Light、字号 13–16
-  （`SetZoom(fs/14)`）、About（版本号 + 仅 `connHost` 的 daemon
-  状态）。
+- **Settings 中心**（整列替换工作区）：固定五分区左导航
+  `Connections` / `Appearance` / `Agents` / `Sidebar` / `About`
+  （窄屏改为垂直导航）；`← Back` 与右上角 `×` 均可关闭并清理
+  编辑态。Connections 顶置只读 **`Local (This Machine)`**（带
+  `Built-in` 标记，不可删，非激活时提供 `Switch to Local`），其下
+  为已保存局域网主机（唯一 Active 标记 / 非激活时 Connect / Edit /
+  Test / Delete）与新增/编辑表单（保存也走 intentSave）；完整
+  分区细节见下文“Settings 中心”一节。
 - 侧栏 Host 区：顶行仅显示状态点（绿/琥珀/灰）+ 主机名 + 连接/
   刷新图标。**Local 已连接时合并为唯一可点击的当前主机行**
   （标签 `Local host: Local (This Machine)`，点击已激活 Local 为
@@ -144,6 +150,96 @@ footer（顶边分隔线：设置/主题切换/连接状态词）。检查器
 Inspector、关闭会话）；侧栏在 `mobile.Drawer`（内含完整
 host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
 向图标面板选择器 + 共享刷新 + 关闭，内容与宽屏检查器共享。
+
+## 工作区侧栏与目录选择器（`sidebar.go`、`dirbrowser.go`）
+
+- **Workspace 分组**：`config.Workspaces []WorkspaceConfig`（`Host`、
+  `Path`、`Name`、`Collapsed`）原子持久化；`Host` 是稳定无凭据的
+  端点身份（Local 固定 `local`，不受随机端口重启影响；其余为规范化
+  `endpoint:<scheme>://<host:port><path>`，删除重建或编辑 URL 后复用
+  主机 ID 也不会继承）。`hostKey` 为响应式信号，切换连接与 Health 成
+  功后立即刷新分组；未连接时为空，绝不回退到 Local。侧栏只显示当前
+  主机的分组，切换主机清空目录浏览器与旧主机 cwd，即使新主机无会话
+  也不残留旧组。`Store.AddWorkspace` 与侧栏共用 `internal/hostpath`
+  路径身份去重（同主机 Windows 忽略大小写/分隔符，Unix 区分大小写与
+  尾随空格），保留首次记录原始路径字节供请求使用，每个会话最多归属
+  第一个匹配组。
+  默认按工作区文件夹分组，组头显示 12×12 居中 SVG chevron、文件夹
+  名、分支与状态摘要（会话数/running/needs you），点击组头折叠并
+  落盘；组头 `+` 以该路径预填 cwd 新建会话（请求保留原始字节），
+  `×` 移除分组（会话回落到 Sessions 列表，不删除后端会话）。未匹配
+  分组的会话列在常规 `Sessions (N)` 下；分组开启且没有未分组会话时
+  不渲染 `Sessions` 标题（手机抽屉的新会话入口并入 Workspaces 标题
+  动作），仅平铺模式或存在未分组会话时显示对应标题。
+  `SidebarGrouped` 关闭时全部平铺。结构刷新显式订阅
+  `sessionsVer`/`workspacesVer`/`sidebarGrouped`；流式文本增量不递增
+  `sessionsVer`，仅标题/分支/状态变化时重建侧栏。
+- **主机路径语义**：`internal/hostpath` 按主机 OS 做词法处理（不依赖
+  客户端 `filepath`）：Windows 盘符/UNC/反斜杠/大小写不敏感，Unix
+  大小写敏感；路径原始字节（包括尾随空格）不被 `TrimSpace` 改写。
+  目录 API 仍拒绝 UNC/设备命名空间请求，UNC 仅作为本地词法工具兼容。
+- **目录选择器**：`ui.Dialog` 模态，调用 `Backend.FSDirs`
+  （`GET /api/v1/fs/dirs`）浏览主机目录；含面包屑/当前路径、`Up`、
+  `Home`/盘符快捷位置、过滤框、仅子目录列表（Git 仓库带图标/徽
+  章）、`Select Folder` 主按钮、`Cancel` 与右上角 `×`。加载中、
+  失败或已关闭时清空旧路径/列表并禁用 `Select Folder`；序号使迟到
+  响应失效；导航（Up/面包屑/快捷位置/子目录）清空上一层过滤词；
+  `×`/Cancel/Esc/遮罩关闭走同一清理（从 `Browse…` 进入时回到 New
+  session 并保留原输入）。弹窗宽度随窗口收敛，390/720/1280 下输入
+  框、面包屑、快捷位置与按钮均有非零尺寸且在窗口内。`+ New Workspace` 选择后持久化
+  当前主机工作区；New session 的 `Browse…` 选择后回填 cwd 并返回
+  新建会话弹窗。
+- **统一关闭入口**：Connect / New session / Directory Browser 弹窗
+  均有右上角 `×` + `Cancel`（保留 Esc/遮罩关闭）；Settings 视图
+  除 `← Back` 外有右上角 `×`；侧栏每个会话行末尾有 `GroupHover`
+  （无悬停/触屏常显）的 `×` 关闭会话按钮（`Close session: …`）；
+  每个工作区组头有 `+`/`×`；检查器头部保持刷新与 `×`。
+
+## Settings 中心（`settings.go`、`agents.go`、`theme.go`）
+
+- **五分区导航**：左侧 `Connections` / `Appearance` / `Agents` /
+  `Sidebar` / `About`；桌面/平板为侧栏 + 内容两栏，窄屏收起为
+  垂直导航；`← Back` 与右上角 `×` 均可关闭并清理编辑态。
+- **Connections**：置顶只读 `Local (This Machine)`，已保存 LAN
+  主机支持添加/编辑/删除/连接（`Active` 仅由 `connectedURL` 判
+  定）与 `Test` 健康检查；测试结果按主机名回显 `healthy`/
+  失败详情，不暴露令牌。
+- **Appearance**：五套持久化主题 `github-dark`（默认）、
+  `tokyo-night`、`catppuccin-mocha`、`gruvbox-dark`、
+  `github-light`；点击即时调用 `Context.SetTheme`、更新全局
+  颜色/终端底色并重建 UI，同时原子写盘（兼容旧 `dark`/`light`）。
+  字号 12–18（默认 14）与 `comfortable`/`compact` 密度持久化并
+  即时应用；五套方案均满足正文/弱文案在四类表面上的对比度门
+  禁（正文 ≥4.5:1，状态色在页面底色 ≥3:1，终端 ≥4.5:1）。
+- **Agents**：进入时刷新 `Backend.HostInfo`（`GET /api/v1/host/info`），
+  显示 `pi`/`agy` 探测路径与 `found`/`not found`/`shim resolved`
+  徽章（主机 OS/arch 显示在 About）；`info.Warnings` 全部作为独立警告文本展示（不
+  仅在未找到时显示，也不把 pi 的警告归到 agy，因此 Windows 上已找到
+  agy 但 PTY 不可用的警告仍可见）。可保存 `pi`/`agy` 可执行路径覆盖：
+  desktop 回调在现有 `daemon.Manager` 上原子更新加锁的路径快照，
+  **不重启 daemon、不改变端点/令牌、不中断已有会话**；`HostInfo` 与
+  新建会话读取同一份快照，已有适配器保持原配置；启动时从配置载入，
+  清空后恢复 PATH 探测，持久化失败不调用回调/不改变运行中 daemon；
+  界面明确提示覆盖仅作用于桌面 Local，远程 daemon 与移动端保持
+  自己的路径。可设默认 Agent `pi|agy` 与审批模式 `auto|manual`
+  （持久化）。`Refresh detection` 重新拉取主机信息。
+- **新建会话草稿隔离**：New session 弹窗使用独立的
+  `newAgentSel`/`newManualAppr` 草稿信号，打开时从持久化默认值
+  初始化；临时切换 Agent/审批后取消或提交都不会写回默认值，
+  `CreateSessionRequest` 使用草稿值；从 `Browse…` 返回保留草稿，
+  重新打开从保存的默认值重置。
+- **Sidebar**：分组/平铺（`SidebarGrouped`）、显示 Needs You
+  区块（`ShowNeedsYou`）与 `Reset split widths`（重置为 248/320）
+  均即时生效、落盘并更新几何；宽度记忆仍走原有 `PaneWidths`。
+- **About**：显示 `Amate 0.2.3`（与 CLI/MCP 共享
+  `internal/version.Number` 常量）、主机 OS/arch、经 `connHost`
+  脱敏的 `Daemon: host:port — healthy` 状态与项目链接
+  `https://github.com/Mintpix/Amate`；不展示任何令牌或完整 URL。
+- **六张真实交互截图**：`AMATE_SCREENSHOT_DIR` 驱动
+  `TestRenderScreenshots`，全部经真实 `NewApp`/`View→Start`/
+  `SetBackend` 生命周期与真实点击生成（桌面 Local、目录浏览器、
+  Settings Agents、Settings Appearance、Tokyo Night 工作台、
+  390 手机抽屉工作区，移动端不注册 Local）。
 
 ## 检查器契约
 

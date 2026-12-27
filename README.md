@@ -8,7 +8,7 @@ Amate 将无头守护进程（**`amated`**）与单代码库原生客户端配�
   每会话事件流。
 - **代理**——`pi` 通过 `pi --mode rpc` 原生驱动；`agy` 在真实 PTY 中
   原样运行，带 hook 回调和实时 `transcript_full.jsonl` 转发。没有 ACP，
-  没有 Codex，没有二维码。
+  没有额外代理后端，没有二维码。
 - **客户端应用**（`main.go` + `internal/ui` + `internal/client`）——同一
   MyGo 代码库，编译到 macOS（`darwin/universal`）、Windows
   （`windows/amd64`）和 Android（`apk`，手机 + 平板）。局域网直连
@@ -74,8 +74,8 @@ nix develop .#android -c just build-android
 
 ## 发布
 
-`.github/workflows/release.yml` 采用 MyGo 官方发布模式（参考
-`mygo-music`）：推 `v*` tag 或在 Actions 手动 Run workflow（可选
+`.github/workflows/release.yml` 采用 MyGo 官方发布模式：推 `v*` tag
+或在 Actions 手动 Run workflow（可选
 `platform` 子集）都会先按 `mygo.json` 的 `version` 建 draft release
 （dispatch 时缺 tag 会自动在触发提交上补打），然后各平台并行构建：
 
@@ -85,7 +85,8 @@ nix develop .#android -c just build-android
 - **Windows / macOS / Android**：各自行 `mygo build` 后用
   `gh release upload` 把单个产物与 `.sha256` 传进 draft——不用
   `-upload`（它会顺带传更新清单、安装脚本、tar 包）。
-- **发布是人工步骤**：审 draft、标 prerelease、点 publish。
+- **发布**：按 `.trellis/spec/guides/publish.md` 核对 draft 六资产，
+  公开并设为 latest，然后回填 Scoop 校验和。
 
 所需 secrets：`MYGO_UPDATER_PRIVATE_KEY`（`mygo keygen` 私钥，签名
 更新文件）；Android 三个 `ANDROID_KEYSTORE_B64` /

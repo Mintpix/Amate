@@ -16,6 +16,16 @@ import (
 	amateui "amate/internal/ui"
 )
 
+// nativeThemeFor picks the native window appearance from the persisted
+// scheme: both legacy "light" and the canonical github-light scheme are
+// light; all other (dark) schemes keep the dark title bar.
+func nativeThemeFor(store *config.Store) mygo.ThemeSource {
+	if store != nil && store.ThemeName() == config.ThemeGitHubLight {
+		return mygo.ThemeLight
+	}
+	return mygo.ThemeDark
+}
+
 func main() {
 	a := amateui.NewApp()
 	// Persisted hosts/settings; degrades to memory-only where the
@@ -37,21 +47,30 @@ func main() {
 	// endpoint and no saved host are set.
 	localCtx, cancelLocal := context.WithCancel(context.Background())
 	defer cancelLocal()
-	localURL, localToken, stopLocal, lerr := startLocalDaemon(localCtx)
+	var stopLocal func()
+	var updateLocalPaths func(string, string)
+	piOverride, agyOverride := store.AgentPaths()
+	localURL, localToken, update, stop, lerr := startLocalDaemonManaged(localCtx, piOverride, agyOverride)
 	if lerr != nil {
 		log.Printf("amate: local daemon unavailable: %v", lerr)
-	} else if localURL != "" {
+	} else {
+		stopLocal = stop
+		updateLocalPaths = update
 		a.SetLocalEndpoint(localURL, localToken)
 	}
+	a.SetOnAgentPathsChange(func(piPath, agyPath string) {
+		// Update the running Local manager in place: endpoint, token and
+		// live sessions stay intact; only HostInfo and new sessions see
+		// the new executable paths.
+		if updateLocalPaths != nil {
+			updateLocalPaths(piPath, agyPath)
+		}
+	})
 
 	// The saved theme drives the native window's appearance so the
 	// title bar and window chrome blend; the in-app toggle follows it
 	// live.
-	if store != nil && store.Theme() == "light" {
-		mygo.Theme.SetSource(mygo.ThemeLight)
-	} else {
-		mygo.Theme.SetSource(mygo.ThemeDark)
-	}
+	mygo.Theme.SetSource(nativeThemeFor(store))
 	a.SetOnThemeChange(func(dark bool) {
 		if dark {
 			mygo.Theme.SetSource(mygo.ThemeDark)
