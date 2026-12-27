@@ -24,9 +24,9 @@ func resolveFSDirPath(raw string) (string, error) {
 		return "", errors.New("invalid path: NUL byte")
 	}
 	if raw == "" {
-		home, err := os.UserHomeDir()
-		if err != nil || home == "" {
-			return "", errors.New("home directory unavailable")
+		home, err := defaultWorkingDir()
+		if err != nil {
+			return "", err
 		}
 		raw = home
 	}
@@ -48,6 +48,17 @@ func resolveFSDirPath(raw string) (string, error) {
 		return "", err
 	}
 	return resolved, nil
+}
+
+// defaultWorkingDir returns the host user's home directory for empty
+// session/terminal cwd values. Never fall back to the daemon process
+// cwd: GUI launches and Windows shims can run from a shim directory.
+func defaultWorkingDir() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(home) == "" {
+		return "", errors.New("home directory unavailable")
+	}
+	return filepath.Clean(home), nil
 }
 
 func validateRawHostPath(raw string) error {

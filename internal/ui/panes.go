@@ -115,13 +115,6 @@ func (a *App) loadPane(p inspectorPane) chan struct{} {
 		a.loadFilesPane(gen, id, tv, a.filesSeq, ctx, done)
 		return done
 	}
-	if p == paneBrief && briefID == "" {
-		a.inspSeq++
-		tv.Brief.Set(nil)
-		tv.PaneErr.Set("No brief for this session")
-		close(done)
-		return done
-	}
 	isPTY := p == panePTY
 	var pseq int
 	var snapBase int64
@@ -137,10 +130,11 @@ func (a *App) loadPane(p inspectorPane) chan struct{} {
 		pseq = a.inspSeq
 	}
 	var (
-		diff  *protocol.WorkspaceDiff
-		brief *protocol.Brief
-		snap  string
-		perr  error
+		diff   *protocol.WorkspaceDiff
+		brief  *protocol.Brief
+		briefs []protocol.Brief
+		snap   string
+		perr   error
 	)
 	a.guardedDone(gen, done, func() {
 		switch p {
@@ -148,8 +142,14 @@ func (a *App) loadPane(p inspectorPane) chan struct{} {
 			d, err := b.Diff(ctx, id)
 			diff, perr = &d, err
 		case paneBrief:
-			br, err := b.GetBrief(ctx, briefID)
-			brief, perr = &br, err
+			briefs, perr = b.ListBriefs(ctx)
+			if perr == nil && briefID != "" {
+				var br protocol.Brief
+				br, perr = b.GetBrief(ctx, briefID)
+				if perr == nil {
+					brief = &br
+				}
+			}
 		case panePTY:
 			snap, perr = b.Snapshot(ctx, id)
 		}
@@ -181,7 +181,10 @@ func (a *App) loadPane(p inspectorPane) chan struct{} {
 		case paneDiff:
 			tv.Diff.Set(diff)
 		case paneBrief:
-			tv.Brief.Set(brief)
+			tv.BriefUI.List.Set(briefs)
+			if brief != nil {
+				tv.Brief.Set(brief)
+			}
 		}
 	})
 	return done

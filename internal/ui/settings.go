@@ -45,43 +45,46 @@ func (a *App) closeSettings() {
 // Zero red: nothing here is an error until the user actually tries to
 // connect and fails.
 func (a *App) firstRunCard() {
-	ui.Column().Style(s.Align(s.Center), s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-		ui.Column().Style(s.MaxWidth(440), s.Radius(12), s.Background(popoverColor),
-			s.BorderWidth(1), s.BorderColor(borderColor),
-			s.Padding(28), s.Gap(14)).Children(func() {
-			ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
-				ui.Icon(iconPty).Style(s.Width(28), s.Height(28), s.TextColor(s.Palette.Accent))
-				ui.Column().Style(s.Gap(2)).Children(func() {
-					ui.Text("Connect to amated").Style(s.FontSize(17), s.FontWeight(s.Semibold))
-					ui.Text("Enter your LAN daemon address (e.g. http://192.168.1.10:7777). No QR pairing required.").
-						Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Wrap(true))
+	ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		ui.Column().Style(s.MinHeight(s.Percent(100)), s.Width(s.Fill),
+			s.Align(s.Center), s.Justify(s.Center), s.Padding(24)).Children(func() {
+			ui.Column().Style(s.MaxWidth(440), s.Radius(12), s.Background(popoverColor),
+				s.BorderWidth(1), s.BorderColor(borderColor),
+				s.Padding(28), s.Gap(14)).Children(func() {
+				ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+					ui.Icon(iconPty).Style(s.Width(28), s.Height(28), s.TextColor(s.Palette.Accent))
+					ui.Column().Style(s.Gap(2)).Children(func() {
+						ui.Text("Connect to amated").Style(s.FontSize(17), s.FontWeight(s.Semibold))
+						ui.Text("Enter your LAN daemon address (e.g. http://192.168.1.10:7777). No QR pairing required.").
+							Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Wrap(true))
+					})
 				})
-			})
-			fieldLabel("Host name (optional)")
-			ui.TextInput(a.hostNameIn).Placeholder("nixos-box").Label("Host name field")
-			fieldLabel("Daemon URL")
-			ui.TextInput(a.daemonURLIn).Placeholder("http://192.168.1.10:7777").Label("Daemon URL field")
-			fieldLabel("Bearer token (optional)")
-			ui.TextInput(a.tokenIn).Placeholder("Token").Password(true).Label("Token field")
-			ui.Show(func() bool { return a.onboardErr.Get() != "" }, func() {
-				ui.Text(a.onboardErr).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
-				ghostPillButton("Details").OnClick(func() { a.offlineDetail.Set(!a.offlineDetail.Peek()) })
-				ui.Show(a.offlineDetail.Get, func() {
-					ui.Text(a.connDetail).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted))
+				fieldLabel("Host name (optional)")
+				ui.TextInput(a.hostNameIn).Placeholder("nixos-box").Label("Host name field")
+				fieldLabel("Daemon URL")
+				ui.TextInput(a.daemonURLIn).Placeholder("http://192.168.1.10:7777").Label("Daemon URL field")
+				fieldLabel("Bearer token (optional)")
+				ui.TextInput(a.tokenIn).Placeholder("Token").Password(true).Label("Token field")
+				ui.Show(func() bool { return a.onboardErr.Get() != "" }, func() {
+					ui.Text(a.onboardErr).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+					ghostPillButton("Details").OnClick(func() { a.offlineDetail.Set(!a.offlineDetail.Peek()) })
+					ui.Show(a.offlineDetail.Get, func() {
+						ui.Text(a.connDetail).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted))
+					})
 				})
-			})
-			ui.Show(func() bool { return a.persistErr.Get() != "" }, func() {
-				ui.Text(a.persistErr).Style(s.FontSize(12), s.TextColor(s.Palette.Warning))
-			})
-			ui.Column().Style(s.Gap(8), s.Align(s.Center), s.Width(s.Fill)).Children(func() {
-				ui.PrimaryButton("Connect & Save").OnClick(func() {
-					a.onboardErr.Set("")
-					a.Connect()
+				ui.Show(func() bool { return a.persistErr.Get() != "" }, func() {
+					ui.Text(a.persistErr).Style(s.FontSize(12), s.TextColor(s.Palette.Warning))
 				})
-				ghostButton("Use localhost (127.0.0.1:7777)").OnClick(func() {
-					a.daemonURLIn.Set("http://127.0.0.1:7777")
-					a.onboardErr.Set("")
-					a.Connect()
+				ui.Column().Style(s.Gap(8), s.Align(s.Center), s.Width(s.Fill)).Children(func() {
+					ui.PrimaryButton("Connect & Save").OnClick(func() {
+						a.onboardErr.Set("")
+						a.Connect()
+					})
+					ghostButton("Use localhost (127.0.0.1:7777)").OnClick(func() {
+						a.daemonURLIn.Set("http://127.0.0.1:7777")
+						a.onboardErr.Set("")
+						a.Connect()
+					})
 				})
 			})
 		})
@@ -91,39 +94,42 @@ func (a *App) firstRunCard() {
 // offlineCard shows when a configured host cannot be reached. The
 // sidebar only shows the amber dot + host name — never raw errors.
 func (a *App) offlineCard() {
-	ui.Column().Style(s.Align(s.Center), s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-		ui.Column().Style(s.MaxWidth(440), s.Radius(12), s.Background(popoverColor),
-			s.BorderWidth(1), s.BorderColor(borderColor),
-			s.Padding(28), s.Gap(12)).Children(func() {
-			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-				ui.Icon(iconDot).Style(s.Width(10), s.Height(10), s.TextColor(warningColor))
-				ui.Text(func() string {
-					n := a.hostName.Get()
-					if n == "" {
-						n = connHost(a.endpointIn.Get())
-					}
-					return "Offline · " + n
-				}).Style(s.FontSize(16), s.FontWeight(s.Semibold))
-			})
-			ui.Text(func() string { return connHost(a.endpointIn.Get()) }).Style(smallMuted)
-			ui.Text(func() string {
-				if e := a.connErr.Get(); e != "" {
-					return e
-				}
-				return "The daemon did not answer."
-			}).Style(s.FontSize(12))
-			ui.Show(func() bool { return a.connDetail.Get() != "" }, func() {
-				ghostPillButton("Details").OnClick(func() { a.offlineDetail.Set(!a.offlineDetail.Peek()) })
-				ui.Show(a.offlineDetail.Get, func() {
-					ui.Text(a.connDetail).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted),
-						s.SingleLine(true), s.Ellipsis("…"))
+	ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		ui.Column().Style(s.MinHeight(s.Percent(100)), s.Width(s.Fill),
+			s.Align(s.Center), s.Justify(s.Center), s.Padding(24)).Children(func() {
+			ui.Column().Style(s.MaxWidth(440), s.Radius(12), s.Background(popoverColor),
+				s.BorderWidth(1), s.BorderColor(borderColor),
+				s.Padding(28), s.Gap(12)).Children(func() {
+				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+					ui.Icon(iconDot).Style(s.Width(10), s.Height(10), s.TextColor(warningColor))
+					ui.Text(func() string {
+						n := a.hostName.Get()
+						if n == "" {
+							n = connHost(a.endpointIn.Get())
+						}
+						return "Offline · " + n
+					}).Style(s.FontSize(16), s.FontWeight(s.Semibold))
 				})
-			})
-			ui.Row().Style(s.Gap(8)).Children(func() {
-				ui.PrimaryButton("Retry").OnClick(a.RetryHost)
-				ghostButton("Open Settings").OnClick(func() { a.openSettings(0) })
-				ui.Show(a.localAvailable(), func() {
-					ghostButton("Switch to Local").OnClick(a.connectLocal)
+				ui.Text(func() string { return connHost(a.endpointIn.Get()) }).Style(smallMuted)
+				ui.Text(func() string {
+					if e := a.connErr.Get(); e != "" {
+						return e
+					}
+					return "The daemon did not answer."
+				}).Style(s.FontSize(12))
+				ui.Show(func() bool { return a.connDetail.Get() != "" }, func() {
+					ghostPillButton("Details").OnClick(func() { a.offlineDetail.Set(!a.offlineDetail.Peek()) })
+					ui.Show(a.offlineDetail.Get, func() {
+						ui.Text(a.connDetail).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted),
+							s.SingleLine(true), s.Ellipsis("…"))
+					})
+				})
+				ui.Row().Style(s.Gap(8)).Children(func() {
+					ui.PrimaryButton("Retry").OnClick(a.RetryHost)
+					ghostButton("Open Settings").OnClick(func() { a.openSettings(0) })
+					ui.Show(a.localAvailable(), func() {
+						ghostButton("Switch to Local").OnClick(a.connectLocal)
+					})
 				})
 			})
 		})
@@ -150,7 +156,7 @@ func (a *App) settingsNav(horizontal bool) {
 		ui.ButtonBase().Label(title).Style(s.Dynamic(func() s.Attr {
 			base := s.Of(ghostStyle, s.Justify(s.Start), s.MinWidth(0))
 			if horizontal {
-				base = s.Of(base, s.Grow(1))
+				base = s.Of(base, s.Padding(4, 4), s.NoShrink(true))
 			} else {
 				base = s.Of(base, s.Width(s.Fill))
 			}
@@ -164,8 +170,9 @@ func (a *App) settingsNav(horizontal bool) {
 		})
 	}
 	if horizontal {
-		ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Padding(2), s.Radius(8),
-			s.Background(raisedColor), s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(2), s.Padding(2), s.Radius(8),
+			s.Background(raisedColor), s.BorderWidth(1), s.BorderColor(borderColor),
+			s.Overflow(s.ScrollX)).Children(func() {
 			for _, sec := range settingsSections {
 				btn(sec.title, sec.tab)
 			}

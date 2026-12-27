@@ -31,6 +31,7 @@ type Backend interface {
 	NeedsYou(ctx context.Context) ([]protocol.NeedsYouItem, error)
 	GetBrief(ctx context.Context, id string) (protocol.Brief, error)
 	ListBriefs(ctx context.Context) ([]protocol.Brief, error)
+	SaveBrief(ctx context.Context, req protocol.SaveBriefRequest) (protocol.Brief, error)
 
 	// M4 Git surface.
 	GitStatus(ctx context.Context, sessionID string) (protocol.GitStatus, error)

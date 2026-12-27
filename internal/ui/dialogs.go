@@ -83,7 +83,9 @@ func (a *App) connectDialog() {
 			ghostButton("Cancel").OnClick(func() { a.connectDlg.Set(false) })
 			ui.PrimaryButton("Connect").OnClick(func() {
 				a.Connect()
-				a.connectDlg.Set(false)
+				if a.connErr.Peek() == "" {
+					a.connectDlg.Set(false)
+				}
 			})
 		})
 	})

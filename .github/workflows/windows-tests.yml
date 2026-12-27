@@ -72,6 +72,11 @@ jobs:
           go test -count=1 -v
           -run "TestWindowsNoConsoleAgentChild|TestWindowsDriveRoot"
           ./internal/daemon
+      - name: Test Windows pi cmd shim RPC
+        run: >-
+          go test -count=1 -v
+          -run "TestWindowsCmdShimPiRPCIntegration"
+          ./internal/daemon
       - name: Test Windows Unicode and space paths
         run: >-
           go test -count=1 -v

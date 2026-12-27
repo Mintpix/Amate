@@ -89,6 +89,7 @@ type App struct {
 	connectedURL   *ui.Signal[string] // URL of the current successful connection
 	online         *ui.Signal[bool]
 	sessionsErr    *ui.Signal[string]
+	needsErr       *ui.Signal[string]
 	sessions       *ui.Signal[[]protocol.SessionInfo]
 	needsYou       *ui.Signal[[]protocol.NeedsYouItem]
 	activeID       *ui.Signal[string]
@@ -173,6 +174,8 @@ type App struct {
 	hostInfoErr        *ui.Signal[string]
 	hostInfoSeq        int
 	piPathIn           *ui.Signal[string]
+	agentPathMsg       *ui.Signal[string]
+	agentPathOK        *ui.Signal[bool]
 	agyPathIn          *ui.Signal[string]
 	onAgentPathsChange func(pi, agy string)
 	// fontSizeSel is the persisted content zoom choice (12..18); the
@@ -230,6 +233,7 @@ func NewApp() *App {
 		connectedURL:   ui.NewSignal(""),
 		online:         ui.NewSignal(false),
 		sessionsErr:    ui.NewSignal(""),
+		needsErr:       ui.NewSignal(""),
 		sessions:       ui.NewSignalFunc([]protocol.SessionInfo(nil), nil),
 		sessionsVer:    ui.NewSignal(0),
 		sidebarMeta:    map[string]string{},
@@ -281,6 +285,8 @@ func NewApp() *App {
 		hostInfo:       ui.NewSignal(&protocol.HostInfo{}),
 		hostInfoErr:    ui.NewSignal(""),
 		piPathIn:       ui.NewSignal(""),
+		agentPathMsg:   ui.NewSignal(""),
+		agentPathOK:    ui.NewSignal(false),
 		agyPathIn:      ui.NewSignal(""),
 		fontSizeSel:    ui.NewSignal(float32(14)),
 		onboardErr:     ui.NewSignal(""),

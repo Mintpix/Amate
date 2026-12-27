@@ -1,11 +1,15 @@
 package ui
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"amate/internal/protocol"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 )
 
 // --- files inspector -----------------------------------------------
@@ -151,5 +155,97 @@ func TestFilesRefreshReloadsOpenFile(t *testing.T) {
 	tt.Frame()
 	if f := a.views["s-1"].Files.File.Get(); f == nil || !strings.Contains(f.Content, "// v2") {
 		t.Fatalf("refresh did not reload file: %+v", f)
+	}
+}
+
+func TestFilesFilterCopyPathMarkdownPreviewAndRetry(t *testing.T) {
+	a, m := seedApp(t)
+	m.mu.Lock()
+	tree := m.fileTrees[""]
+	tree.Entries = append(tree.Entries, protocol.FileEntry{Name: "README.md", Path: "README.md", Size: 24})
+	m.fileTrees[""] = tree
+	m.fileReads["README.md"] = protocol.FileReadResponse{
+		Path: "README.md", Size: 24, LineCount: 3, Content: "# Amate Guide\n\nBody text\n",
+	}
+	m.mu.Unlock()
+	tt := newTester(t, a.View, 1280, 800)
+	tt.Frame()
+	selectSession(t, tt, a, "s-1")
+	click(t, tt, "Files")
+	tt.Frame()
+	// Filter narrows the tree and offers a clear action when empty.
+	focus(t, tt, "Filter files")
+	tt.Type("main")
+	tt.Frame()
+	if !textsHave(tt, "main.go") || textsHave(tt, "blob.bin") {
+		t.Fatalf("filter main failed, texts %q", tt.Texts())
+	}
+	click(t, tt, "Filter files")
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("zzz")
+	tt.Frame()
+	if !textsHave(tt, "No files match") {
+		t.Fatalf("empty filter notice missing, texts %q", tt.Texts())
+	}
+	click(t, tt, "Clear filter")
+	tt.Frame()
+	if !textsHave(tt, "main.go") || !textsHave(tt, "blob.bin") {
+		t.Fatalf("clear filter failed, texts %q", tt.Texts())
+	}
+	// Copy path puts the repository-relative path on the clipboard.
+	click(t, tt, "main.go")
+	tt.Frame()
+	click(t, tt, "Copy path")
+	if got := tt.Clipboard(); got != "main.go" {
+		t.Fatalf("copied path = %q", got)
+	}
+	if !textsHave(tt, "Copied path") {
+		t.Fatalf("copy feedback missing, texts %q", tt.Texts())
+	}
+	click(t, tt, "← Back")
+	tt.Frame()
+	// Markdown opens as rendered preview and toggles to source editor.
+	click(t, tt, "README.md")
+	tt.Frame()
+	if !textsHave(tt, "Show source") {
+		t.Fatalf("markdown preview toggle missing, texts %q", tt.Texts())
+	}
+	if _, ok := tt.Find("Code editor"); ok {
+		t.Fatalf("markdown preview mounted the source editor")
+	}
+	click(t, tt, "Show source")
+	tt.Frame()
+	if tv := a.views["s-1"]; !tv.Files.MarkdownSource.Peek() || !textsHave(tt, "Code editor") {
+		t.Fatalf("show source failed: source=%v texts=%q", tv.Files.MarkdownSource.Peek(), tt.Texts())
+	}
+	if st := fileEditorState(a.views["s-1"].Files.File.Peek()); st.LineNumbers != editor.LineNumbersOn {
+		t.Fatalf("line numbers not enabled: %v", st.LineNumbers)
+	}
+	click(t, tt, "Preview Markdown")
+	tt.Frame()
+	if a.views["s-1"].Files.MarkdownSource.Peek() || textsHave(tt, "Code editor") {
+		t.Fatalf("preview toggle back failed")
+	}
+	click(t, tt, "← Back")
+	tt.Frame()
+	// A file read failure is persistent and Retry reissues the same read.
+	m.mu.Lock()
+	m.fileReadErr = errors.New("read exploded")
+	m.mu.Unlock()
+	click(t, tt, "main.go")
+	tt.Frame()
+	if !textsHave(tt, "read exploded") {
+		t.Fatalf("read error missing, texts %q", tt.Texts())
+	}
+	m.mu.Lock()
+	m.fileReadErr = nil
+	m.mu.Unlock()
+	click(t, tt, "Retry")
+	tt.Frame()
+	if f := a.views["s-1"].Files.File.Get(); f == nil || !strings.Contains(f.Content, "package main") {
+		t.Fatalf("retry did not load file: %+v", f)
+	}
+	if !textsHave(tt, "Code editor") {
+		t.Fatalf("retry did not mount editor, texts %q", tt.Texts())
 	}
 }

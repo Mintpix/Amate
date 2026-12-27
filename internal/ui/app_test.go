@@ -2,9 +2,11 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,6 +25,8 @@ type mockBackend struct {
 	sessions   []protocol.SessionInfo
 	events     map[string][]protocol.Event
 	needsYou   []protocol.NeedsYouItem
+	needsErr   error
+	needsCalls int
 	briefs     map[string]protocol.Brief
 	diff       protocol.WorkspaceDiff
 	snapshot   string
@@ -58,6 +62,7 @@ type mockBackend struct {
 	fileTrees      map[string]protocol.FileTreeResponse
 	fileReads      map[string]protocol.FileReadResponse
 	fileGate       chan struct{}
+	fileReadErr    error
 	termChunks     map[string][]protocol.TerminalChunk
 	ptyChunks      map[string][]protocol.TerminalChunk
 	termInputs     map[string][]protocol.TerminalInputRequest
@@ -76,6 +81,9 @@ type mockBackend struct {
 	gitGate        chan struct{}
 	resizeGate     chan struct{}
 	nextTerm       int
+	nextBrief      int
+	briefSaveErr   error
+	createTerms    []protocol.CreateTerminalRequest
 	hostInfo       protocol.HostInfo
 	dirs           map[string]protocol.FSDirsResponse
 	dirGates       map[string]chan struct{}
@@ -330,13 +338,50 @@ func (m *mockBackend) ResolveApproval(ctx context.Context, requestID string, req
 	return nil
 }
 func (m *mockBackend) NeedsYou(ctx context.Context) ([]protocol.NeedsYouItem, error) {
-	return m.needsYou, nil
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.needsCalls++
+	if m.needsErr != nil {
+		return nil, m.needsErr
+	}
+	return append([]protocol.NeedsYouItem(nil), m.needsYou...), nil
 }
 func (m *mockBackend) GetBrief(ctx context.Context, id string) (protocol.Brief, error) {
-	return m.briefs[id], nil
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	b, ok := m.briefs[id]
+	if !ok {
+		return protocol.Brief{}, errors.New("brief not found")
+	}
+	return b, nil
 }
 func (m *mockBackend) ListBriefs(ctx context.Context) ([]protocol.Brief, error) {
-	return nil, nil
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]protocol.Brief, 0, len(m.briefs))
+	for _, b := range m.briefs {
+		out = append(out, b)
+	}
+	slices.SortFunc(out, func(a, b protocol.Brief) int { return strings.Compare(a.ID, b.ID) })
+	return out, nil
+}
+func (m *mockBackend) SaveBrief(ctx context.Context, req protocol.SaveBriefRequest) (protocol.Brief, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.briefSaveErr != nil {
+		return protocol.Brief{}, m.briefSaveErr
+	}
+	id := req.ID
+	if id == "" {
+		m.nextBrief++
+		id = fmt.Sprintf("b-n%d", m.nextBrief)
+	}
+	b := protocol.Brief{
+		ID: id, Title: req.Title, Goal: req.Goal,
+		PlanMarkdown: req.PlanMarkdown, AcceptanceCriteria: append([]string(nil), req.AcceptanceCriteria...),
+	}
+	m.briefs[id] = b
+	return b, nil
 }
 func (m *mockBackend) GitStatus(ctx context.Context, sessionID string) (protocol.GitStatus, error) {
 	return m.gitStatus, nil
@@ -418,9 +463,13 @@ func (m *mockBackend) FileTree(ctx context.Context, sessionID, path string) (pro
 func (m *mockBackend) ReadFile(ctx context.Context, sessionID, path string) (protocol.FileReadResponse, error) {
 	m.mu.Lock()
 	gate := m.fileGate
+	err := m.fileReadErr
 	m.mu.Unlock()
 	if gate != nil {
 		<-gate
+	}
+	if err != nil {
+		return protocol.FileReadResponse{}, err
 	}
 	return m.fileReads[path], nil
 }
@@ -430,9 +479,10 @@ func (m *mockBackend) ListTerminals(ctx context.Context) ([]protocol.TerminalInf
 func (m *mockBackend) CreateTerminal(ctx context.Context, req protocol.CreateTerminalRequest) (protocol.TerminalInfo, error) {
 	m.mu.Lock()
 	m.nextTerm++
+	m.createTerms = append(m.createTerms, req)
 	id := fmt.Sprintf("t-%d", m.nextTerm)
 	m.mu.Unlock()
-	return protocol.TerminalInfo{ID: id, SessionID: req.SessionID, Alive: true, Cols: 120, Rows: 40}, nil
+	return protocol.TerminalInfo{ID: id, SessionID: req.SessionID, Cwd: req.Cwd, Alive: true, Cols: 120, Rows: 40}, nil
 }
 func (m *mockBackend) DeleteTerminal(ctx context.Context, id string) error {
 	m.mu.Lock()

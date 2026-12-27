@@ -23,6 +23,8 @@ import (
 type PiConfig struct {
 	// Binary is the pi executable (default "pi").
 	Binary string
+	// Optionally override the executable resolver in tests.
+	Resolved *resolvedExec
 	// Args replaces the default ["--mode", "rpc"].
 	Args []string
 	// Cwd is the session working directory.
@@ -47,11 +49,14 @@ type piAdapter struct {
 	exited  bool
 	idSeq   int
 	lines   []string // recent event summaries for Snapshot()
+	launch  string   // resolved executable + args for diagnostics
+	stderr  string   // bounded stderr captured from the child
 
-	cmd    *exec.Cmd
-	done   chan struct{} // closed when the stdout read loop exits
-	waited chan struct{} // closed after cmd.Wait() returns
-	waitE  error         // process wait result
+	cmd      *exec.Cmd
+	done     chan struct{} // closed when stdout reaches EOF (command waiters)
+	diagDone chan struct{} // closed after cmd.Wait, stderr drain and exit diagnostics
+	waited   chan struct{} // closed after cmd.Wait() returns
+	waitE    error         // process wait result
 }
 
 type rpcResponse struct {
@@ -68,13 +73,14 @@ type pendingUI struct {
 // events for sessionID into sink.
 func NewPiAdapter(sessionID string, cfg PiConfig, sink EventSink) SessionRuntime {
 	return &piAdapter{
-		cfg:     cfg,
-		sink:    sink,
-		sid:     sessionID,
-		pending: map[string]chan rpcResponse{},
-		uiPend:  map[string]*pendingUI{},
-		done:    make(chan struct{}),
-		waited:  make(chan struct{}),
+		cfg:      cfg,
+		sink:     sink,
+		sid:      sessionID,
+		pending:  map[string]chan rpcResponse{},
+		uiPend:   map[string]*pendingUI{},
+		done:     make(chan struct{}),
+		diagDone: make(chan struct{}),
+		waited:   make(chan struct{}),
 	}
 }
 
@@ -103,6 +109,9 @@ func (a *piAdapter) note(line string) {
 // Start launches `pi --mode rpc` and the read loop.
 func (a *piAdapter) Start(ctx context.Context) error {
 	resolved := resolveAgentExecutable("pi", a.cfg.Binary)
+	if a.cfg.Resolved != nil {
+		resolved = *a.cfg.Resolved
+	}
 	if !resolved.Found {
 		return fmt.Errorf("pi executable unavailable: %s", resolved.Warning)
 	}
@@ -110,40 +119,101 @@ func (a *piAdapter) Start(ctx context.Context) error {
 	if args == nil {
 		args = []string{"--mode", "rpc"}
 	}
+	launch := formatLaunch(resolved, args)
 	// Config comes from the daemon operator/session spec, not from the
 	// agent or the network: exec of a configured binary is the point of
 	// this adapter (host-only package).
 	cmd, err := buildAgentCommand(resolved, args)
 	if err != nil {
-		return fmt.Errorf("pi command: %w", err)
+		return fmt.Errorf("pi command (%s): %w", launch, err)
 	}
 	cmd.Dir = a.cfg.Cwd
 	cmd.Env = append(os.Environ(), a.cfg.Env...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return err
+		return fmt.Errorf("pi stdin (%s): %w", launch, err)
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return err
+		return fmt.Errorf("pi stdout (%s): %w", launch, err)
 	}
-	cmd.Stderr = nil // stderr inherits for diagnostics
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return fmt.Errorf("pi stderr (%s): %w", launch, err)
+	}
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("start %s: %w", resolved.Path, err)
+		return fmt.Errorf("start pi (%s): %w", launch, err)
 	}
 	a.mu.Lock()
 	a.cmd = cmd
 	a.stdin = stdin
+	a.launch = launch
 	a.mu.Unlock()
+	stderrDone := make(chan struct{})
+	go func() {
+		defer close(stderrDone)
+		a.captureStderr(stderr)
+	}()
 	go func() {
 		// StdoutPipe docs require the read to finish before Wait;
 		// run both in ONE goroutine so no trailing RPC record can
-		// be dropped by a racing Wait.
+		// be dropped by a racing Wait. done still closes at stdout
+		// EOF (before Wait) so command waiters and Close semantics
+		// keep observing EOF promptly; exit diagnostics land when
+		// Wait and the stderr drain finish.
 		a.readLoop(stdout)
-		a.waitE = cmd.Wait()
+		close(a.done)
+		waitErr := cmd.Wait()
+		a.mu.Lock()
+		a.waitE = waitErr
+		a.mu.Unlock()
 		close(a.waited)
+		select {
+		case <-stderrDone:
+		case <-time.After(500 * time.Millisecond):
+		}
+		a.finishExit(waitErr)
 	}()
 	return nil
+}
+
+// formatLaunch renders the resolved executable and argv for error
+// surfaces so users see exactly what the daemon tried to run.
+func formatLaunch(res resolvedExec, args []string) string {
+	parts := make([]string, 0, len(args)+2)
+	if res.CmdShim != "" {
+		parts = append(parts, res.CommandPath+" /d /s /c "+res.CmdShim)
+	} else {
+		parts = append(parts, res.CommandPath)
+	}
+	parts = append(parts, res.PrefixArgs...)
+	parts = append(parts, args...)
+	return strings.Join(parts, " ")
+}
+
+// captureStderr drains the child's stderr continuously, keeping the
+// last 8 KiB for crash/startup diagnostics.
+func (a *piAdapter) captureStderr(r io.Reader) {
+	var b strings.Builder
+	buf := make([]byte, 4096)
+	for {
+		n, err := r.Read(buf)
+		if n > 0 {
+			b.Write(buf[:n])
+			if b.Len() > 8192 {
+				s := b.String()
+				s = s[len(s)-8192:]
+				b.Reset()
+				b.WriteString(s)
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	a.mu.Lock()
+	a.stderr = b.String()
+	a.mu.Unlock()
 }
 
 func (a *piAdapter) nextID(prefix string) string {
@@ -165,7 +235,17 @@ func (a *piAdapter) writeLine(v any) error {
 		return errors.New("pi session closed")
 	}
 	_, err = a.stdin.Write(append(data, '\n'))
-	return err
+	if err != nil {
+		msg := err.Error()
+		if a.launch != "" {
+			msg += " (" + a.launch + ")"
+		}
+		if stderr := strings.TrimSpace(a.stderr); stderr != "" {
+			msg += ": " + stderr
+		}
+		return errors.New(msg)
+	}
+	return nil
 }
 
 // command sends a command and waits for its correlated response.
@@ -189,38 +269,51 @@ func (a *piAdapter) command(ctx context.Context, rec map[string]any) (rpcRespons
 		return rpcResponse{}, err
 	}
 	select {
-	case r := <-ch:
+	case r, ok := <-ch:
+		if !ok {
+			return rpcResponse{}, a.exitError(ctx)
+		}
 		if !r.Success {
 			return r, fmt.Errorf("pi %s: %s", rec["type"], r.Error)
 		}
 		return r, nil
 	case <-a.done:
-		return rpcResponse{}, errors.New("pi process exited")
+		return rpcResponse{}, a.exitError(ctx)
 	case <-ctx.Done():
 		return rpcResponse{}, ctx.Err()
 	}
 }
 
-// readLoop drains stdout continuously (strict LF framing, tolerant of a
-// trailing \r, no line-size cap) and dispatches records.
-func (a *piAdapter) readLoop(stdout io.Reader) {
-	var exitErr error
-	defer func() {
-		a.mu.Lock()
-		exited := a.exited
-		a.exited = true
-		a.mu.Unlock()
-		if !exited && exitErr == nil {
-			// Unexpected stdout EOF without Close: surface it.
-			a.emit(protocol.Event{Type: protocol.EventStatusChanged,
-				Status: protocol.StatusError, Detail: "pi process exited unexpectedly"})
-		}
-		for _, ch := range a.allPending() {
-			close(ch)
-		}
-		close(a.done)
-	}()
+// exitError waits briefly for Wait and the stderr drain to finish so an
+// immediate crash reports the exit status and real stderr instead of
+// only a bare EOF.
+func (a *piAdapter) exitError(ctx context.Context) error {
+	select {
+	case <-a.diagDone:
+	case <-time.After(120 * time.Millisecond):
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	a.mu.Lock()
+	launch, stderr, waitE := a.launch, strings.TrimSpace(a.stderr), a.waitE
+	a.mu.Unlock()
+	msg := "pi process exited"
+	if waitE != nil {
+		msg = fmt.Sprintf("pi exited: %v", waitE)
+	}
+	if launch != "" {
+		msg += " (" + launch + ")"
+	}
+	if stderr != "" {
+		msg += ": " + stderr
+	}
+	return errors.New(msg)
+}
 
+// readLoop drains stdout continuously (strict LF framing, tolerant of a
+// trailing \r, no line-size cap) and dispatches records. Exit handling
+// waits for cmd.Wait and stderr capture in finishExit.
+func (a *piAdapter) readLoop(stdout io.Reader) {
 	r := bufio.NewReader(stdout)
 	for {
 		line, err := r.ReadBytes('\n')
@@ -231,12 +324,44 @@ func (a *piAdapter) readLoop(stdout io.Reader) {
 			}
 		}
 		if err != nil {
-			if err != io.EOF {
-				exitErr = err
-			}
 			return
 		}
 	}
+}
+
+// finishExit publishes a diagnostic error event for an unexpected exit
+// (resolved command, argv, exit status and real stderr) before waking
+// pending commands and closing done.
+func (a *piAdapter) finishExit(waitErr error) {
+	a.mu.Lock()
+	closed := a.closed
+	exited := a.exited
+	a.exited = true
+	launch := a.launch
+	stderr := strings.TrimRight(a.stderr, "\r\n")
+	a.mu.Unlock()
+	if !closed && !exited {
+		detail := "pi process exited unexpectedly"
+		if waitErr != nil {
+			detail = fmt.Sprintf("pi exited: %v", waitErr)
+		}
+		if launch != "" {
+			detail += "\ncommand: " + launch
+		}
+		if stderr != "" {
+			detail += "\nstderr:\n" + stderr
+		} else {
+			detail += "\nstderr: (empty)"
+		}
+		a.emit(protocol.Event{Type: protocol.EventStatusChanged,
+			Status: protocol.StatusError, Detail: detail})
+		a.emit(protocol.Event{Type: protocol.EventTurnError,
+			Detail: detail, IsError: true})
+	}
+	for _, ch := range a.allPending() {
+		close(ch)
+	}
+	close(a.diagDone)
 }
 
 func (a *piAdapter) allPending() []chan rpcResponse {

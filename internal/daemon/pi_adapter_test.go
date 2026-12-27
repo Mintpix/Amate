@@ -98,6 +98,16 @@ func fakePiDialogsMain() {
 	}
 }
 
+// TestHelperPiDie is not a test: with GO_AMATE_FAKE_PI_DIE=1 it writes
+// a diagnostic to stderr and exits with status 7 before any RPC record.
+func TestHelperPiDie(t *testing.T) {
+	if os.Getenv("GO_AMATE_FAKE_PI_DIE") != "1" {
+		return
+	}
+	fmt.Fprintln(os.Stderr, "fatal: missing API key for test-provider")
+	os.Exit(7)
+}
+
 // TestHelperPiSticky is not a test: with GO_AMATE_FAKE_PI_STICKY=1 it
 // closes stdout immediately (done fires) but keeps the process alive
 // for 30s unless SIGTERM/SIGKILL arrives — modeling a wedged agent
@@ -447,6 +457,39 @@ func TestPiAdapterDialogKindsRoundTrip(t *testing.T) {
 
 	if err := a.Close(ctx); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPiAdapterImmediateExitForwardsDiagnostics(t *testing.T) {
+	cs := &collectSink{}
+	cfg := PiConfig{
+		Binary: os.Args[0],
+		Args:   []string{"-test.run", "TestHelperPiDie"},
+		Env:    []string{"GO_AMATE_FAKE_PI_DIE=1"},
+	}
+	a := NewPiAdapter("sess-die", cfg, cs.sink)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := a.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ev := cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventTurnError && e.IsError
+	}, "detailed turn error", 5*time.Second)
+	for _, want := range []string{
+		os.Args[0], "TestHelperPiDie", "exit status 7",
+		"fatal: missing API key for test-provider",
+	} {
+		if !strings.Contains(ev.Detail, want) {
+			t.Fatalf("exit detail missing %q:\n%s", want, ev.Detail)
+		}
+	}
+	// A prompt sent after the crash must fail promptly with the same
+	// resolved command/stderr context instead of hanging until timeout.
+	if err := a.SendPrompt(ctx, "hello", false); err == nil {
+		t.Fatal("SendPrompt after immediate exit should fail")
+	} else if !strings.Contains(err.Error(), "fatal: missing API key") {
+		t.Fatalf("SendPrompt error lacks stderr: %v", err)
 	}
 }
 

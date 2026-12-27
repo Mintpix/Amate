@@ -70,6 +70,8 @@ type desktopPTYConn struct {
 	input    func([]byte) error
 	resizeFn func(int, int) error
 
+	app        *App
+	gen        int
 	b          Backend
 	sid, tid   string
 	sessionPTY bool
@@ -108,6 +110,7 @@ func (a *App) newDesktopConn(ts *TerminalViewState) *desktopPTYConn {
 		}
 		return b.TerminalResize(ctx, tid, cols, rows)
 	}
+	c.app, c.gen = a, a.connGen
 	c.b, c.sid, c.tid, c.sessionPTY, c.ts = b, sid, tid, sessionPTY, ts
 	return c
 }
@@ -129,6 +132,13 @@ func (c *desktopPTYConn) streamLoop(b Backend, sid, tid string, sessionPTY bool,
 		onChunk := func(ch protocol.TerminalChunk) {
 			if c.closed.Load() {
 				return
+			}
+			if c.app != nil {
+				c.app.post(func() {
+					if c.app.live(c.gen) && !ts.closed.Load() {
+						clearTerminalErr(ts, "stream")
+					}
+				})
 			}
 			if ch.Seq > 0 {
 				if ch.Seq <= c.lastSeq.Load() {
@@ -160,7 +170,15 @@ func (c *desktopPTYConn) streamLoop(b Backend, sid, tid string, sessionPTY bool,
 		if c.ctx.Err() != nil || c.closed.Load() {
 			return
 		}
-		_ = err
+		if err != nil && c.app != nil {
+			msg := err.Error()
+			gen := c.gen
+			c.app.post(func() {
+				if c.app.live(gen) && !ts.closed.Load() {
+					setTerminalErr(ts, "stream", msg)
+				}
+			})
+		}
 		select {
 		case <-c.ctx.Done():
 			return

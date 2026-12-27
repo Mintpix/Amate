@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"amate/internal/protocol"
 
@@ -25,6 +26,9 @@ type GitView struct {
 	ConfirmDiscard *ui.Signal[string]
 	Busy           *ui.Signal[bool]
 	Writing        *ui.Signal[bool]
+	Notice         *ui.Signal[string]
+
+	noticeCancel func()
 }
 
 func newGitView() *GitView {
@@ -40,6 +44,7 @@ func newGitView() *GitView {
 		ConfirmDiscard: ui.NewSignal(""),
 		Busy:           ui.NewSignal(false),
 		Writing:        ui.NewSignal(false),
+		Notice:         ui.NewSignal(""),
 	}
 }
 
@@ -119,20 +124,35 @@ func (a *App) loadGitDiff(sid string, staged bool, path string) {
 	})
 }
 
+func gitPathsLabel(verb string, paths []string) string {
+	if len(paths) == 1 {
+		return verb + " " + paths[0]
+	}
+	return fmt.Sprintf("%s %d files", verb, len(paths))
+}
+
 func (a *App) gitStage(sid string, paths []string, all bool) {
-	a.gitMutation(sid, func(ctx context.Context, b Backend) error {
+	notice := gitPathsLabel("Staged", paths)
+	if all {
+		notice = "Staged all changes"
+	}
+	a.gitMutation(sid, notice, func(ctx context.Context, b Backend) error {
 		return b.GitStage(ctx, sid, protocol.GitPathsRequest{Paths: paths, All: all})
 	})
 }
 
 func (a *App) gitUnstage(sid string, paths []string, all bool) {
-	a.gitMutation(sid, func(ctx context.Context, b Backend) error {
+	notice := gitPathsLabel("Unstaged", paths)
+	if all {
+		notice = "Unstaged all changes"
+	}
+	a.gitMutation(sid, notice, func(ctx context.Context, b Backend) error {
 		return b.GitUnstage(ctx, sid, protocol.GitPathsRequest{Paths: paths, All: all})
 	})
 }
 
 func (a *App) gitDiscard(sid, path string) {
-	a.gitMutation(sid, func(ctx context.Context, b Backend) error {
+	a.gitMutation(sid, "Discarded "+path, func(ctx context.Context, b Backend) error {
 		return b.GitDiscard(ctx, sid, protocol.GitPathsRequest{Paths: []string{path}})
 	})
 }
@@ -147,7 +167,7 @@ func (a *App) gitCommit(sid string) {
 	if msg == "" {
 		return
 	}
-	a.gitMutation(sid, func(ctx context.Context, b Backend) error {
+	a.gitMutation(sid, "Committed changes", func(ctx context.Context, b Backend) error {
 		_, err := b.GitCommit(ctx, sid, msg)
 		return err
 	}, func() {
@@ -157,7 +177,7 @@ func (a *App) gitCommit(sid string) {
 	})
 }
 
-func (a *App) gitMutation(sid string, fn func(context.Context, Backend) error, after ...func()) {
+func (a *App) gitMutation(sid, notice string, fn func(context.Context, Backend) error, after ...func()) {
 	b := a.backend
 	tv := a.views[sid]
 	if b == nil || tv == nil || tv.Git.Busy.Peek() || tv.Git.Writing.Peek() {
@@ -170,6 +190,7 @@ func (a *App) gitMutation(sid string, fn func(context.Context, Backend) error, a
 	}
 	tv.Git.Writing.Set(true)
 	tv.Git.Err.Set("")
+	tv.Git.Notice.Set("")
 	tv.Git.ConfirmDiscard.Set("")
 	tv.Git.Patch.Set(nil)
 	a.gitDiffSeq++
@@ -187,10 +208,29 @@ func (a *App) gitMutation(sid string, fn func(context.Context, Backend) error, a
 		for _, f := range after {
 			f()
 		}
+		a.setGitNotice(tv, notice)
 		if a.activeID.Peek() == sid {
 			a.loadPane(paneGit)
 		}
 	})
+}
+
+func (a *App) setGitNotice(tv *ThreadView, msg string) {
+	if tv == nil || msg == "" {
+		return
+	}
+	g := tv.Git
+	g.Notice.Set(msg)
+	if g.noticeCancel != nil {
+		g.noticeCancel()
+		g.noticeCancel = nil
+	}
+	if a.ctx != nil {
+		g.noticeCancel = a.ctx.After(4*time.Second, func() {
+			g.Notice.Set("")
+			g.noticeCancel = nil
+		})
+	}
 }
 
 func (a *App) gitInspector() {
@@ -218,7 +258,23 @@ func (a *App) gitInspector() {
 		}).Style(smallMuted)
 	})
 	ui.Show(func() bool { return g.Err.Get() != "" }, func() {
-		ui.Text(g.Err).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Padding(4, 6),
+			s.Radius(6), s.Background(raisedColor)).Children(func() {
+			ui.Icon(iconAlert).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.Danger))
+			ui.Text(g.Err).Style(s.FontSize(12), s.TextColor(s.Palette.Danger),
+				s.Grow(1), s.MinWidth(0), s.Wrap(true))
+			ghostPillButton("Retry").OnClick(func() { a.loadPane(paneGit) })
+		})
+	})
+	ui.Show(func() bool { return g.Notice.Get() != "" }, func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Padding(4, 6),
+			s.Radius(6), s.Background(raisedColor)).Children(func() {
+			ui.Icon(iconCheck).Style(s.Width(12), s.Height(12), s.TextColor(successColor))
+			ui.Text(g.Notice).Style(s.FontSize(12), s.TextColor(successColor),
+				s.Grow(1), s.MinWidth(0), s.Wrap(true))
+			iconButton(iconClose, "Dismiss git notice").Tooltip("Dismiss").
+				OnClick(func() { g.Notice.Set("") })
+		})
 	})
 	ui.Show(func() bool { return g.Busy.Get() || g.Writing.Get() }, func() {
 		ui.Text("Working…").Style(smallMuted)
@@ -311,7 +367,15 @@ func (a *App) gitChanges(tv *ThreadView, st *protocol.GitStatus) {
 					if p == nil {
 						return
 					}
-					ui.Text("Patch").Style(s.FontWeight(s.Semibold))
+					ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+						ui.Text("Patch").Style(s.FontWeight(s.Semibold), s.Grow(1))
+						iconButton(iconClose, "Dismiss patch").Tooltip("Dismiss patch").
+							OnClick(func() {
+								g.Patch.Set(nil)
+								g.SelectedPath.Set("")
+								g.SelectedStaged.Set(false)
+							})
+					})
 					for _, f := range p.Files {
 						file := f
 						ui.Text(file.Path).Style(smallMuted)
@@ -370,8 +434,13 @@ func (a *App) gitFileRow(tv *ThreadView, f protocol.GitFileEntry, staged, confli
 			mark, markColor = iconAlert, s.TextColor(dangerColor)
 		}
 		ui.Icon(mark).Style(s.Width(14), s.Height(14), markColor)
-		ui.Text(f.Path).Style(s.FontSize(12), s.Grow(1), s.MinWidth(0),
-			s.SingleLine(true), s.Ellipsis("…"))
+		ui.ButtonBase().Label("Open patch " + f.Path).Style(s.Of(s.Grow(1), s.MinWidth(0),
+			s.Justify(s.Start), s.Align(s.Center),
+			s.Hover(s.TextColor(s.Palette.Text)))).OnClick(func() {
+			a.gitSelect(tv.Thread.Info.ID, staged, f.Path)
+		}).Children(func() {
+			ui.Text(f.Path).Style(s.FontSize(12), s.SingleLine(true), s.Ellipsis("…"))
+		})
 		if f.Added > 0 {
 			ui.Textf("+%d", f.Added).Style(s.FontSize(11), s.TextColor(successColor),
 				s.SingleLine(true))

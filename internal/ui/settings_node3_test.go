@@ -267,6 +267,7 @@ func TestAgentPathSaveFailureDoesNotRestartRuntime(t *testing.T) {
 	typeInto(t, tt, "agy executable override", "/tmp/new-agy")
 	click(t, tt, "Save agent paths")
 	waitUI(t, tt, func() bool { return a.persistErr.Peek() != "" })
+	waitUI(t, tt, func() bool { return textsHave(tt, "Could not save agent paths") })
 	if called != 0 {
 		t.Fatalf("runtime callback called %d times after failed persist", called)
 	}

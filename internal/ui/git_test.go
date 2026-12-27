@@ -259,3 +259,83 @@ func TestGitWriteCompletionAfterSessionSwitch(t *testing.T) {
 		t.Fatalf("draft cleared after switch: %q", got)
 	}
 }
+
+func TestGitMutationsShowPersistentSuccessNotice(t *testing.T) {
+	a, _ := seedApp(t)
+	tt := newTester(t, a.View, 1280, 800)
+	tt.Frame()
+	selectSession(t, tt, a, "s-1")
+	click(t, tt, "Git")
+	tt.Frame()
+	click(t, tt, "Stage dirty.go")
+	tt.Frame()
+	if !textsHave(tt, "Staged dirty.go") {
+		t.Fatalf("stage notice missing, texts %q", tt.Texts())
+	}
+	click(t, tt, "Unstage all")
+	tt.Frame()
+	if !textsHave(tt, "Unstaged staged.go") {
+		t.Fatalf("unstage notice missing, texts %q", tt.Texts())
+	}
+	click(t, tt, "Discard dirty.go")
+	tt.Frame()
+	click(t, tt, "Confirm discard dirty.go")
+	tt.Frame()
+	if !textsHave(tt, "Discarded dirty.go") {
+		t.Fatalf("discard notice missing, texts %q", tt.Texts())
+	}
+	focus(t, tt, "Commit message")
+	tt.Type("feat: notice")
+	click(t, tt, "Commit")
+	tt.Frame()
+	if !textsHave(tt, "Committed changes") {
+		t.Fatalf("commit notice missing, texts %q", tt.Texts())
+	}
+	click(t, tt, "Dismiss git notice")
+	tt.Frame()
+	if textsHave(tt, "Committed changes") {
+		t.Fatalf("dismiss did not clear notice, texts %q", tt.Texts())
+	}
+}
+
+func TestGitRowClickOpensPatchAndDismissClosesIt(t *testing.T) {
+	a, m := seedApp(t)
+	tt := newTester(t, a.View, 1280, 800)
+	tt.Frame()
+	selectSession(t, tt, a, "s-1")
+	click(t, tt, "Git")
+	tt.Frame()
+	click(t, tt, "Open patch dirty.go")
+	tt.Frame()
+	tt.Frame()
+	if !textsHave(tt, "@@ dirty.go patch") {
+		t.Fatalf("row click did not open patch, texts %q", tt.Texts())
+	}
+	m.mu.Lock()
+	diffs := append([]gitDiffCall(nil), m.gitDiffs...)
+	m.mu.Unlock()
+	if len(diffs) == 0 || diffs[len(diffs)-1].path != "dirty.go" {
+		t.Fatalf("row click diff calls = %+v", diffs)
+	}
+	click(t, tt, "Dismiss patch")
+	tt.Frame()
+	if textsHave(tt, "@@ dirty.go patch") {
+		t.Fatalf("dismiss left patch visible, texts %q", tt.Texts())
+	}
+	tv := a.threadView("s-1")
+	if tv.Git.Patch.Peek() != nil || tv.Git.SelectedPath.Peek() != "" {
+		t.Fatalf("dismiss kept state patch=%v path=%q", tv.Git.Patch.Peek(), tv.Git.SelectedPath.Peek())
+	}
+}
+
+func TestDiffInspectorShowsCombinedStagedWorktreeHint(t *testing.T) {
+	a, _ := seedApp(t)
+	tt := newTester(t, a.View, 1280, 800)
+	tt.Frame()
+	selectSession(t, tt, a, "s-2")
+	click(t, tt, "Diff")
+	tt.Frame()
+	if !textsHave(tt, "Combined staged + worktree changes") {
+		t.Fatalf("combined diff hint missing, texts %q", tt.Texts())
+	}
+}

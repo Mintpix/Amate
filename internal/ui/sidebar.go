@@ -185,6 +185,19 @@ func (a *App) sidebarContent() {
 		ui.Show(func() bool { return a.sessionsErr.Get() != "" }, func() {
 			ui.Text(func() string { return "Session refresh failed: " + a.sessionsErr.Get() }).Style(smallMuted)
 		})
+		ui.Show(func() bool { return a.needsErr.Get() != "" }, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Align(s.Center), s.Padding(2, 4),
+				s.Radius(6), s.Background(raisedColor)).Children(func() {
+				ui.Icon(iconAlert).Style(s.Width(11), s.Height(11), s.TextColor(s.Palette.Danger))
+				ui.Text(a.needsErr).Style(s.FontSize(11), s.TextColor(s.Palette.Danger),
+					s.Grow(1), s.MinWidth(0), s.Wrap(true))
+				ghostPillButton("Retry").OnClick(func() {
+					if a.backend != nil {
+						a.refreshNeedsYou(a.connGen, a.backend)
+					}
+				})
+			})
+		})
 
 		// Workspaces: persisted host folders added through the directory
 		// browser, each collapsible and holding its matching sessions.
@@ -214,10 +227,13 @@ func (a *App) sidebarContent() {
 						Style(s.FontSize(10), s.FontWeight(s.Semibold), s.TextColor(s.Palette.AccentText))
 				})
 			})
-			ui.For(a.needsYou, func(it protocol.NeedsYouItem) string { return it.SessionID }, func(it protocol.NeedsYouItem) {
+			ui.For(a.needsYou, needsYouKey, func(it protocol.NeedsYouItem) {
 				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Padding(0, 4), s.Height(30),
 					s.Radius(6), s.Hover(s.Background(hoverColor))).
-					OnClick(func() { a.selectSession(it.SessionID) }).Children(func() {
+					OnClick(func() {
+						a.selectSession(it.SessionID)
+						a.SetTerminalMode(it.SessionID, 0)
+					}).Children(func() {
 					ui.Icon(iconBell).Style(s.Width(14), s.Height(14), s.TextColor(warningColor))
 					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(0)).Children(func() {
 						ui.Text(func() string {
@@ -533,4 +549,15 @@ func (a *App) sessionRow(si protocol.SessionInfo) {
 				Tooltip("Close session").OnClick(func() { a.deleteSession(si.ID) })
 		})
 	})
+}
+
+// needsYouKey keeps multiple pending items for one session distinct.
+func needsYouKey(it protocol.NeedsYouItem) string {
+	key := it.SessionID + "\x00" + it.Reason
+	if it.Approval != nil && it.Approval.ID != "" {
+		key += "\x00" + it.Approval.ID
+	} else if !it.UpdatedAt.IsZero() {
+		key += "\x00" + it.UpdatedAt.String()
+	}
+	return key
 }

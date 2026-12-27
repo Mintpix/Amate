@@ -62,7 +62,11 @@
      被拒绝且不会阻塞。
    - Windows GUI 拉起的 `pi`/agent 与 Git 子进程设置
      `CREATE_NO_WINDOW`；独立 shell 终端与 agy 共用纯 Go ConPTY
-     传输（交互输入、Ctrl+C、resize、bounded 关闭）。
+     传输（交互输入、Ctrl+C、resize、bounded 关闭）。原生 Windows CI
+     还用真实 `pi.cmd`/Node RPC shim 验证启动链路。
+   - 会话与终端空 cwd 默认到经验证的用户主目录（`os.UserHomeDir()`），
+     不使用进程 cwd；`pi` 适配器捕获有限 stderr 尾部，在秒退/启动失败
+     时把解析路径、argv、退出码与真实 stderr 透传到事件与 Chatbox。
    - `agy` 通过会话 PTY 路由挂接其现有实时 PTY；`pi` 使用由
      `session_id` 关联的独立 shell 终端。客户端按会话呈现聊天/终端，
      在桌面/平板和手机抽屉上提供完整 Git 与工作区文件检查器。

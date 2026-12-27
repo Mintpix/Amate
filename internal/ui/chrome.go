@@ -353,10 +353,13 @@ func (a *App) narrowTopBar() {
 		ui.Text(func() string { return a.activeTitle() }).Style(
 			s.FontWeight(s.Medium), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
 		ui.Show(func() bool { return len(a.needsYou.Get()) > 0 }, func() {
-			ui.Row().Style(s.Gap(2), s.Align(s.Center)).Children(func() {
-				ui.Icon(iconBell).Style(s.Width(12), s.Height(12), s.TextColor(warningColor))
-				ui.Textf("%d", ui.NewMemo(func() int { return len(a.needsYou.Get()) })).
-					Style(s.TextColor(dangerColor), s.FontSize(12))
+			ui.ButtonBase().Label("Needs you").Style(iconBtnNarrow).
+				Tooltip("Open Needs you").OnClick(func() { a.drawerOpen.Set(true) }).Children(func() {
+				ui.Row().Style(s.Gap(2), s.Align(s.Center)).Children(func() {
+					ui.Icon(iconBell).Style(s.Width(12), s.Height(12), s.TextColor(warningColor))
+					ui.Textf("%d", ui.NewMemo(func() int { return len(a.needsYou.Get()) })).
+						Style(s.TextColor(dangerColor), s.FontSize(12))
+				})
 			})
 		})
 		ui.DynamicOn(a.activeID.Get, func(id string) {

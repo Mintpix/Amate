@@ -41,8 +41,10 @@ type ThreadView struct {
 	PaneErr  *ui.Signal[string]
 	SnapErr  *ui.Signal[string]
 
-	Git   *GitView
-	Files *FilesView
+	Git        *GitView
+	Files      *FilesView
+	BriefUI    *BriefView
+	ChatScroll *ui.ScrollState
 
 	rowsByID    map[string]*ChatRow
 	SnapshotSeq int64
@@ -50,17 +52,19 @@ type ThreadView struct {
 
 func newThreadView(th *SessionThread) *ThreadView {
 	tv := &ThreadView{
-		Thread:   th,
-		Rows:     ui.NewSignalFunc([]*ChatRow(nil), nil),
-		Pending:  ui.NewSignalFunc([]*protocol.ApprovalRequest(nil), nil),
-		Snapshot: ui.NewSignal(""),
-		Diff:     ui.NewSignal[*protocol.WorkspaceDiff](nil),
-		Brief:    ui.NewSignal[*protocol.Brief](nil),
-		PaneErr:  ui.NewSignal(""),
-		SnapErr:  ui.NewSignal(""),
-		Git:      newGitView(),
-		Files:    newFilesView(),
-		rowsByID: map[string]*ChatRow{},
+		Thread:     th,
+		Rows:       ui.NewSignalFunc([]*ChatRow(nil), nil),
+		Pending:    ui.NewSignalFunc([]*protocol.ApprovalRequest(nil), nil),
+		Snapshot:   ui.NewSignal(""),
+		Diff:       ui.NewSignal[*protocol.WorkspaceDiff](nil),
+		Brief:      ui.NewSignal[*protocol.Brief](nil),
+		PaneErr:    ui.NewSignal(""),
+		SnapErr:    ui.NewSignal(""),
+		Git:        newGitView(),
+		Files:      newFilesView(),
+		BriefUI:    newBriefView(),
+		ChatScroll: ui.NewScrollState(),
+		rowsByID:   map[string]*ChatRow{},
 	}
 	return tv
 }

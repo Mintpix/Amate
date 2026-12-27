@@ -3,6 +3,7 @@
 package ui
 
 import (
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -48,7 +49,7 @@ func (a *App) chatBody() {
 		}
 		tv := a.threadView(id)
 		ui.Column().Style(fillStyle).Children(func() {
-			ui.ScrollView().Style(s.Grow(1)).FollowEnd().Children(func() {
+			ui.ScrollView().TrackScroll(tv.ChatScroll).Style(s.Grow(1)).FollowEnd().Children(func() {
 				// Comfortable centered reading column, max 820 DIPs.
 				ui.Column().Style(s.Align(s.Center)).Children(func() {
 					ui.Column().Style(s.MaxWidth(780), s.Width(s.Fill), s.Padding(20, 24), s.Gap(14)).Children(func() {
@@ -62,6 +63,21 @@ func (a *App) chatBody() {
 							})
 						})
 						a.runningStatusStrip()
+					})
+				})
+			})
+			// Long conversations show a jump-to-end control only while
+			// the reader is scrolled away from the newest message.
+			ui.Show(func() bool {
+				sc := tv.ChatScroll
+				return sc.MaxY()-sc.Y() > 12
+			}, func() {
+				ui.Column().Style(s.Align(s.Center), s.Width(s.Fill), s.Padding(4, 10, 0, 10)).Children(func() {
+					ui.ButtonBase().Label("Scroll to bottom").Style(ghostPillStyle).
+						Tooltip("Jump to the newest message").
+						OnClick(func() { tv.ChatScroll.ScrollTo(0, math.MaxFloat32, ui.Smooth) }).Children(func() {
+						ui.Icon(iconChevronDown).Style(s.Width(11), s.Height(11))
+						ui.Text("Scroll to bottom").Style(s.SingleLine(true), s.FontSize(11))
 					})
 				})
 			})
@@ -586,17 +602,29 @@ func (a *App) composerBar() {
 			s.Background(raisedColor),
 			s.BorderWidth(1), s.BorderColor(inputBorderColor),
 			s.FocusWithin(s.BorderColor(s.Palette.Focus))).Children(func() {
-			in := ui.TextInput(a.composer).Placeholder(func() string {
+			in := ui.TextArea(a.composer).Placeholder(func() string {
 				if a.activeRunning() {
 					return "Steer — interject while the agent runs…"
 				}
-				return "Message"
+				return "Message (Shift+Enter for a new line)"
+			})
+			// Enter sends; Shift+Enter inserts a newline; Cmd/Ctrl+Enter
+			// also sends through OnSubmit.
+			in.OnTextKey(func(k ui.TextKey) bool {
+				if k.Key != ui.KeyEnter || k.Mods != 0 {
+					return false
+				}
+				a.sendPrompt()
+				return true
 			})
 			in.OnSubmit(a.sendPrompt)
+			in.Lines(1, 8)
 			in.Label("Message")
 			// The rounded container owns the frame; the field itself is
-			// fully borderless so there is no double border.
-			in.Style(s.Of(borderlessInputStyle(), s.Grow(1), s.MinWidth(0)))
+			// fully borderless so there is no double border, and
+			// MinHeight(0) keeps the empty composer one line high.
+			in.Style(s.Of(borderlessInputStyle(), s.Grow(1), s.MinWidth(0), s.MinHeight(0)))
+			in.Tooltip("Enter to send · Shift+Enter for a new line")
 			ui.Show(func() bool { return a.activeRunning() }, func() {
 				ui.ButtonBase().Label("Stop").Style(s.Of(
 					s.Padding(4, 8), s.Radius(6), s.Gap(4), s.Align(s.Center), s.Justify(s.Center),

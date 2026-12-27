@@ -4,31 +4,44 @@ import (
 	"context"
 	"fmt"
 	"path"
+	"strconv"
 	"strings"
+	"time"
 
 	"amate/internal/protocol"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
+	"github.com/egoist/mygo/ui/markdown"
 )
 
 // FilesView is the per-session workspace file inspector's reactive state.
 type FilesView struct {
-	Tree *ui.Signal[*protocol.FileTreeResponse]
-	File *ui.Signal[*protocol.FileReadResponse]
-	Path *ui.Signal[string]
-	Err  *ui.Signal[string]
-	Busy *ui.Signal[bool]
+	Tree           *ui.Signal[*protocol.FileTreeResponse]
+	File           *ui.Signal[*protocol.FileReadResponse]
+	Path           *ui.Signal[string]
+	Err            *ui.Signal[string]
+	Busy           *ui.Signal[bool]
+	Filter         *ui.Signal[string]
+	RetryOp        *ui.Signal[string]
+	MarkdownSource *ui.Signal[bool]
+	Copied         *ui.Signal[bool]
+
+	copyCancel func()
 }
 
 func newFilesView() *FilesView {
 	return &FilesView{
-		Tree: ui.NewSignal[*protocol.FileTreeResponse](nil),
-		File: ui.NewSignal[*protocol.FileReadResponse](nil),
-		Path: ui.NewSignal(""),
-		Err:  ui.NewSignal(""),
-		Busy: ui.NewSignal(false),
+		Tree:           ui.NewSignal[*protocol.FileTreeResponse](nil),
+		File:           ui.NewSignal[*protocol.FileReadResponse](nil),
+		Path:           ui.NewSignal(""),
+		Err:            ui.NewSignal(""),
+		Busy:           ui.NewSignal(false),
+		Filter:         ui.NewSignal(""),
+		RetryOp:        ui.NewSignal(""),
+		MarkdownSource: ui.NewSignal(false),
+		Copied:         ui.NewSignal(false),
 	}
 }
 
@@ -65,16 +78,19 @@ func (a *App) loadFilesPane(gen int, id string, tv *ThreadView, pseq int, ctx co
 	}, func() {
 		tv.Files.Busy.Set(false)
 		if err != nil && ctx.Err() == nil {
+			tv.Files.RetryOp.Set("tree")
 			tv.Files.Err.Set(err.Error())
 			return
 		}
 		tv.Files.Err.Set("")
+		tv.Files.RetryOp.Set("")
 		tv.Files.Tree.Set(&tree)
 		// Deliver the re-read only while the same file is still
 		// open; a Back click since the request started wins.
 		cur := tv.Files.File.Peek()
 		if openFile != "" && cur != nil && cur.Path == openFile {
 			if ferr != nil {
+				tv.Files.RetryOp.Set("file:" + openFile)
 				tv.Files.Err.Set(ferr.Error())
 			} else if file != nil {
 				tv.Files.File.Set(file)
@@ -97,6 +113,8 @@ func (a *App) filesOpenDir(sid, dir string) {
 	tv.Files.Path.Set(dir)
 	tv.Files.File.Set(nil)
 	tv.Files.Err.Set("")
+	tv.Files.RetryOp.Set("")
+	tv.Files.Filter.Set("")
 	tv.Files.Busy.Set(true)
 	a.loadPane(paneFiles)
 }
@@ -128,6 +146,8 @@ func (a *App) filesOpenFile(sid, filePath string) {
 	}
 	tv.Files.Busy.Set(true)
 	tv.Files.Err.Set("")
+	tv.Files.RetryOp.Set("")
+	tv.Files.MarkdownSource.Set(false)
 	var f protocol.FileReadResponse
 	var ferr error
 	a.guarded(gen, func() {
@@ -137,9 +157,12 @@ func (a *App) filesOpenFile(sid, filePath string) {
 	}, func() {
 		tv.Files.Busy.Set(false)
 		if ferr != nil && ctx.Err() == nil {
+			tv.Files.RetryOp.Set("file:" + filePath)
 			tv.Files.Err.Set(ferr.Error())
 			return
 		}
+		tv.Files.Err.Set("")
+		tv.Files.RetryOp.Set("")
 		tv.Files.File.Set(&f)
 	})
 }
@@ -147,20 +170,34 @@ func (a *App) filesOpenFile(sid, filePath string) {
 func (a *App) filesInspector() {
 	tv := a.threadView(a.activeID.Peek())
 	f := tv.Files
-	// Up icon + clickable breadcrumb; the pane header's refresh
-	// button reloads, so no duplicate entry here.
-	ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
-		ui.Show(func() bool { return f.Path.Get() != "" }, func() {
-			iconButton(iconArrowUp, "Up").Tooltip("Up").
-				OnClick(func() { a.filesUp(tv.Thread.Info.ID) })
-		})
-		ui.Dynamic(func() {
+	// Horizontally scrollable path strip with Up and clickable
+	// breadcrumb segments so deep paths stay reachable on phones.
+	ui.Dynamic(func() {
+		ui.Row().Style(s.Gap(4), s.Align(s.Center), s.Width(s.Fill),
+			s.Overflow(s.ScrollX), s.Padding(0, 0, 4, 0)).Children(func() {
+			if f.Path.Get() != "" {
+				iconButton(iconArrowUp, "Up").Tooltip("Up").
+					OnClick(func() { a.filesUp(tv.Thread.Info.ID) })
+			}
 			a.filesBreadcrumb(tv)
 		})
-		ui.Spacer()
 	})
 	ui.Show(func() bool { return f.Err.Get() != "" }, func() {
-		ui.Text(f.Err).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Padding(4, 6),
+			s.Radius(6), s.Background(raisedColor)).Children(func() {
+			ui.Icon(iconAlert).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.Danger))
+			ui.Text(f.Err).Style(s.FontSize(12), s.TextColor(s.Palette.Danger),
+				s.Grow(1), s.MinWidth(0), s.Wrap(true))
+			ghostPillButton("Retry").OnClick(func() {
+				op := f.RetryOp.Peek()
+				if rest, ok := strings.CutPrefix(op, "file:"); ok && rest != "" {
+					a.filesOpenFile(tv.Thread.Info.ID, rest)
+					return
+				}
+				tv.Files.Busy.Set(true)
+				a.loadPane(paneFiles)
+			})
+		})
 	})
 	ui.Show(func() bool { return f.Busy.Get() }, func() {
 		ui.Text("Loading…").Style(smallMuted)
@@ -171,18 +208,27 @@ func (a *App) filesInspector() {
 		ui.Show(func() bool { return f.Tree.Get() == nil }, func() {
 			ui.Text("Loading files…").Style(muted)
 		}, func() {
+			in := ui.TextInput(f.Filter).Placeholder("Filter files…")
+			in.Label("Filter files")
+			in.Style(s.Width(s.Fill))
 			ui.Dynamic(func() {
 				tree := f.Tree.Get()
 				if tree == nil {
 					return
 				}
 				if len(tree.Entries) == 0 {
-					ui.Text("Empty directory").Style(muted)
+					ui.Text("Empty directory — no files here.").Style(muted)
 					return
 				}
+				query := strings.ToLower(strings.TrimSpace(f.Filter.Get()))
+				visible := 0
 				ui.ScrollView().Style(s.Grow(1), s.Gap(2)).Children(func() {
 					for _, entry := range tree.Entries {
 						e := entry
+						if query != "" && !strings.Contains(strings.ToLower(e.Name), query) {
+							continue
+						}
+						visible++
 						// A tree row: glyph + name, muted size on files.
 						ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Radius(6),
 							s.Padding(2, 6), s.Hover(s.Background(hoverColor))).Children(func() {
@@ -212,6 +258,12 @@ func (a *App) filesInspector() {
 							}
 						})
 					}
+					if visible == 0 {
+						ui.Column().Style(s.Padding(8, 4), s.Gap(4)).Children(func() {
+							ui.Text("No files match " + strconv.Quote(query)).Style(smallMuted)
+							ghostPillButton("Clear filter").OnClick(func() { f.Filter.Set("") })
+						})
+					}
 				})
 			})
 		})
@@ -219,48 +271,94 @@ func (a *App) filesInspector() {
 }
 
 // filesBreadcrumb renders / + each path segment as a clickable
-// button navigating to that prefix.
+// button navigating to that prefix; it is called inside an
+// overflow-scroll row so deep paths can be panned.
 func (a *App) filesBreadcrumb(tv *ThreadView) {
 	f := tv.Files
-	ui.Row().Style(s.Gap(2), s.Align(s.Center)).Children(func() {
-		ghostPillButton("/").Label("Root directory").OnClick(func() {
-			a.filesOpenDir(tv.Thread.Info.ID, "")
-		})
-		var seg strings.Builder
-		for part := range strings.SplitSeq(f.Path.Get(), "/") {
-			if part == "" {
-				continue
-			}
-			if seg.Len() > 0 {
-				seg.WriteByte('/')
-			}
-			seg.WriteString(part)
-			dst := seg.String()
-			ui.Icon(iconChevronRight).Style(s.Width(10), s.Height(10),
-				s.TextColor(s.Palette.TextMuted))
-			ghostPillButton(part).Label("Open " + dst).OnClick(func() {
-				a.filesOpenDir(tv.Thread.Info.ID, dst)
-			})
-		}
+	ghostPillButton("/").Label("Root directory").OnClick(func() {
+		a.filesOpenDir(tv.Thread.Info.ID, "")
 	})
+	var seg strings.Builder
+	for part := range strings.SplitSeq(f.Path.Get(), "/") {
+		if part == "" {
+			continue
+		}
+		if seg.Len() > 0 {
+			seg.WriteByte('/')
+		}
+		seg.WriteString(part)
+		dst := seg.String()
+		ui.Icon(iconChevronRight).Style(s.Width(10), s.Height(10),
+			s.TextColor(s.Palette.TextMuted))
+		ghostPillButton(part).Label("Open " + dst).OnClick(func() {
+			a.filesOpenDir(tv.Thread.Info.ID, dst)
+		})
+	}
+}
+
+func isMarkdownPath(p string) bool {
+	switch strings.ToLower(path.Ext(p)) {
+	case ".md", ".markdown", ".mdown", ".mkd":
+		return true
+	}
+	return false
 }
 
 func (a *App) fileContentView(tv *ThreadView) {
 	f := tv.Files.File.Get()
-	ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
 		ghostButton("← Back").OnClick(func() { tv.Files.File.Set(nil) })
-		ui.Text(f.Path).Style(s.Font("monospace"), s.FontSize(12), s.FontWeight(s.Bold), s.Grow(1))
+		ui.Text(f.Path).Style(s.Font("monospace"), s.FontSize(12), s.FontWeight(s.Bold),
+			s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
+	})
+	ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Overflow(s.ScrollX)).Children(func() {
 		ui.Textf("%s · %d lines", humanBytes(f.Size), f.LineCount).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+		ui.ButtonBase().Label(func() string {
+			if tv.Files.Copied.Get() {
+				return "Copied path"
+			}
+			return "Copy path"
+		}).Style(ghostPillStyle).Tooltip("Copy path").
+			OnClick(func() { a.copyFilePath(tv, f.Path) }).Children(func() {
+			ui.Text(func() string {
+				if tv.Files.Copied.Get() {
+					return "Copied path"
+				}
+				return "Copy path"
+			}).Style(s.SingleLine(true))
+		})
+		if isMarkdownPath(f.Path) && !f.Binary && !f.Truncated {
+			if tv.Files.MarkdownSource.Get() {
+				ghostPillButton("Preview Markdown").OnClick(func() { tv.Files.MarkdownSource.Set(false) })
+			} else {
+				ghostPillButton("Show source").OnClick(func() { tv.Files.MarkdownSource.Set(true) })
+			}
+		}
 	})
 	if f.Binary {
-		ui.Text("Binary file — preview unavailable").Style(muted)
+		ui.Column().Style(s.Align(s.Center), s.Gap(6), s.Padding(16, 12)).Children(func() {
+			ui.Icon(iconFile).Style(s.Width(22), s.Height(22), s.TextColor(s.Palette.TextMuted))
+			ui.Text("Binary file — preview unavailable").Style(s.FontSize(12), s.FontWeight(s.Semibold))
+			ui.Textf("%s — copy the path to open it with a local application.", humanBytes(f.Size)).Style(smallMuted)
+		})
 		return
 	}
 	if f.Truncated {
-		ui.Text("Showing the first part of this file (truncated)").Style(s.FontSize(12), s.TextColor(s.Palette.Warning))
+		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Padding(4, 6),
+			s.Radius(6), s.Background(raisedColor)).Children(func() {
+			ui.Icon(iconAlert).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.Warning))
+			ui.Textf("Showing the first %s of %s (truncated)", humanBytes(int64(len(f.Content))), humanBytes(f.Size)).
+				Style(s.FontSize(12), s.TextColor(s.Palette.Warning), s.Wrap(true))
+		})
 	}
-	// Read-only code viewer with syntax highlighting via the shared
-	// editor widget; it is read-only, so no editing paths exist.
+	if isMarkdownPath(f.Path) && !f.Truncated && !tv.Files.MarkdownSource.Get() {
+		ui.Column().Style(s.Width(s.Fill), s.Padding(2, 2)).Children(func() {
+			markdown.View(f.Content, &a.md)
+		})
+		return
+	}
+	// Read-only code viewer with syntax highlighting and line-number
+	// gutter via the shared editor widget.
 	// The inspector wraps panes in a ScrollView, so the editor needs an
 	// explicit height (Grow collapses to zero inside unbounded scroll
 	// content) or it paints nothing.
@@ -278,11 +376,27 @@ func (a *App) fileContentView(tv *ThreadView) {
 	})
 }
 
+func (a *App) copyFilePath(tv *ThreadView, p string) {
+	if tv == nil || p == "" || a.ctx == nil {
+		return
+	}
+	a.ctx.WriteClipboard(p)
+	f := tv.Files
+	f.Copied.Set(true)
+	if f.copyCancel != nil {
+		f.copyCancel()
+	}
+	f.copyCancel = a.ctx.After(1500*time.Millisecond, func() {
+		f.Copied.Set(false)
+		f.copyCancel = nil
+	})
+}
+
 // fileEditorState builds the read-only editor.State for an open file.
 func fileEditorState(f *protocol.FileReadResponse) *editor.State {
 	buf := editor.NewBuffer(f.Content)
 	buf.SetLanguage(editor.LanguageFor(f.Path))
-	return &editor.State{Buffer: buf, ReadOnly: true}
+	return &editor.State{Buffer: buf, ReadOnly: true, LineNumbers: editor.LineNumbersOn}
 }
 
 func humanBytes(n int64) string {

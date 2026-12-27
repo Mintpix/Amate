@@ -46,7 +46,8 @@ func (a *App) refreshHostInfo(gen int, b Backend) {
 func (a *App) saveAgentPaths() {
 	store := a.cfg()
 	if store == nil {
-		a.hostFormErr.Set("settings are not persisted on this platform")
+		a.agentPathOK.Set(false)
+		a.agentPathMsg.Set("Agent path settings are not persisted on this platform")
 		return
 	}
 	pi := strings.TrimSpace(a.piPathIn.Peek())
@@ -54,19 +55,29 @@ func (a *App) saveAgentPaths() {
 	a.piPathIn.Set(pi)
 	a.agyPathIn.Set(agy)
 	saved := true
+	var saveErr error
 	a.cfgSave(func(st *config.Store) error {
 		if err := st.SetAgentPaths(pi, agy); err != nil {
 			saved = false
+			saveErr = err
 			return err
 		}
 		return nil
 	})
 	if !saved {
+		msg := "Could not save agent paths"
+		if saveErr != nil {
+			msg += ": " + saveErr.Error()
+		}
+		a.agentPathOK.Set(false)
+		a.agentPathMsg.Set(msg)
 		return
 	}
 	if a.onAgentPathsChange != nil {
 		a.onAgentPathsChange(pi, agy)
 	}
+	a.agentPathOK.Set(true)
+	a.agentPathMsg.Set("Agent paths saved")
 	if a.backend != nil && a.connState.Peek() == "online" {
 		a.refreshHostInfo(a.connGen, a.backend)
 	}
@@ -158,6 +169,28 @@ func (a *App) settingsAgents() {
 				if a.backend != nil && a.connState.Peek() == "online" {
 					a.refreshHostInfo(a.connGen, a.backend)
 				}
+			})
+		})
+		ui.Show(func() bool { return a.agentPathMsg.Get() != "" }, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Padding(4, 6),
+				s.Radius(6), s.Background(raisedColor)).Children(func() {
+				ui.Icon(func() *ui.SVG {
+					if a.agentPathOK.Get() {
+						return iconCheck
+					}
+					return iconAlert
+				}).Style(s.Width(12), s.Height(12), s.Dynamic(func() s.Attr {
+					if a.agentPathOK.Get() {
+						return s.TextColor(successColor)
+					}
+					return s.TextColor(s.Palette.Danger)
+				}))
+				ui.Text(a.agentPathMsg).Style(s.FontSize(12), s.Dynamic(func() s.Attr {
+					if a.agentPathOK.Get() {
+						return s.TextColor(successColor)
+					}
+					return s.TextColor(s.Palette.Danger)
+				}), s.Grow(1), s.MinWidth(0), s.Wrap(true))
 			})
 		})
 		ui.Box().Style(s.Height(1), s.Background(borderColor))

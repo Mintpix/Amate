@@ -75,9 +75,14 @@ func (a *App) refreshNeedsYou(gen int, b Backend) {
 	a.guarded(gen, func() {
 		items, nerr = b.NeedsYou(ctx)
 	}, func() bool { return seq == a.needsSeq }, func() {
-		if nerr == nil {
-			a.needsYou.Set(items)
+		if nerr != nil {
+			if ctx.Err() == nil {
+				a.needsErr.Set("Could not refresh Needs you: " + nerr.Error())
+			}
+			return
 		}
+		a.needsErr.Set("")
+		a.needsYou.Set(items)
 	})
 }
 
@@ -445,7 +450,11 @@ func (a *App) sendPromptTo(id, text string, running bool) {
 	}
 	a.callError(gen, "Could not send message", scope, valid, func(ctx context.Context) error {
 		return b.SendPrompt(ctx, id, text, running)
-	}, retry, nil, onFail)
+	}, retry, func() {
+		if a.backend != nil {
+			a.refreshNeedsYou(a.connGen, a.backend)
+		}
+	}, onFail)
 }
 
 func (a *App) abortActive() {
@@ -473,7 +482,11 @@ func (a *App) abortSession(id string) {
 	}
 	a.callError(gen, "Could not stop session", scope, valid, func(ctx context.Context) error {
 		return b.Abort(ctx, id)
-	}, retry, nil, nil)
+	}, retry, func() {
+		if a.backend != nil {
+			a.refreshNeedsYou(a.connGen, a.backend)
+		}
+	}, nil)
 }
 
 func (a *App) sendKeys(keys string) {
@@ -546,5 +559,8 @@ func (a *App) resolveApproval(req *protocol.ApprovalRequest, dec protocol.Resolv
 			a.syncThreadByID(target)
 		}
 		delete(a.approvalIn, reqID)
+		if a.backend != nil {
+			a.refreshNeedsYou(a.connGen, a.backend)
+		}
 	}, nil)
 }

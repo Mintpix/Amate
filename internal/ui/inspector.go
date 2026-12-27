@@ -5,7 +5,6 @@ package ui
 import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 )
 
 // paneIcon is the rail and pane-header icon for an inspector pane.
@@ -148,6 +147,7 @@ func (a *App) diffInspector() {
 				return
 			}
 			ui.Text("Workspace diff").Style(s.FontWeight(s.Semibold))
+			ui.Text("Combined staged + worktree changes").Style(smallMuted)
 			ui.Text(func() string {
 				if d.Branch != "" {
 					return d.Branch
@@ -189,34 +189,6 @@ func (a *App) diffInspector() {
 					ui.Text("Working tree clean").Style(muted)
 				}
 			})
-		})
-	})
-}
-
-func (a *App) briefInspector() {
-	tv := a.threadView(a.activeID.Peek())
-	ui.Show(func() bool { return tv.Brief.Get() == nil }, func() {
-		ui.Text("No brief for this session.").Style(muted)
-	}, func() {
-		ui.Dynamic(func() {
-			b := tv.Brief.Get()
-			if b == nil {
-				return
-			}
-			ui.Text(b.Goal).Style(smallMuted)
-			ui.ScrollView().Style(s.Grow(1)).Children(func() {
-				markdown.View(b.PlanMarkdown, &a.md)
-			})
-			if len(b.AcceptanceCriteria) > 0 {
-				ui.Text("Acceptance").Style(gitSectionStyle)
-				for i, c := range b.AcceptanceCriteria {
-					ui.Row().Style(s.Gap(6)).Children(func() {
-						ui.Icon(iconCheck).Style(s.Width(12), s.Height(12),
-							s.TextColor(successColor))
-						ui.Textf("%d. %s", i+1, c).Style(s.FontSize(12), s.Grow(1))
-					})
-				}
-			}
 		})
 	})
 }

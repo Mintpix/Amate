@@ -24,6 +24,7 @@ type TerminalViewState struct {
 	TerminalID string
 	SessionID  string
 	SessionPTY bool
+	Cwd        string
 
 	Emu *termemu.Emulator
 
@@ -31,6 +32,9 @@ type TerminalViewState struct {
 	Err       *ui.Signal[string]
 	Alive     *ui.Signal[bool]
 	Rev       *ui.Signal[int]
+	Copied    *ui.Signal[bool]
+
+	copyCancel func()
 
 	Cols int
 	Rows int
@@ -185,11 +189,13 @@ func (a *App) ensureTerminalForSession(sid string) {
 			Key:        termKeySession(sid),
 			SessionID:  sid,
 			SessionPTY: true,
+			Cwd:        th.Info.Cwd,
 			Emu:        termemu.New(120, 40),
 			InputLine:  ui.NewSignal(""),
 			Err:        ui.NewSignal(""),
 			Alive:      ui.NewSignal(true),
 			Rev:        ui.NewSignal(0),
+			Copied:     ui.NewSignal(false),
 			Cols:       120,
 			Rows:       40,
 		}
@@ -221,7 +227,9 @@ func (a *App) ensureTerminalForSession(sid string) {
 			}
 		}
 		if info.ID == "" {
-			info, err = b.CreateTerminal(ctx, protocol.CreateTerminalRequest{SessionID: sid, Cols: 120, Rows: 40})
+			info, err = b.CreateTerminal(ctx, protocol.CreateTerminalRequest{
+				SessionID: sid, Cwd: th.Info.Cwd, Cols: 120, Rows: 40,
+			})
 		}
 		a.post(func() {
 			if !a.live(gen) || a.termWS[sid] != ws {
@@ -251,14 +259,17 @@ func (a *App) addShellTerminal(sid string) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	cwd := th.Info.Cwd
 	a.run(func() {
-		info, err := b.CreateTerminal(ctx, protocol.CreateTerminalRequest{SessionID: sid, Cols: 120, Rows: 40})
+		info, err := b.CreateTerminal(ctx, protocol.CreateTerminalRequest{
+			SessionID: sid, Cwd: cwd, Cols: 120, Rows: 40,
+		})
 		a.post(func() {
 			if !a.live(gen) || a.termWS[sid] != ws {
 				return
 			}
 			if err != nil {
-				ws.Err.Set(err.Error())
+				ws.Err.Set("Could not start workspace shell: " + err.Error())
 				return
 			}
 			ws.Err.Set("")
@@ -283,11 +294,13 @@ func (a *App) addTerminalTab(ws *TerminalWorkspace, sid string, info protocol.Te
 		Key:        termKeyTerminal(info.ID),
 		TerminalID: info.ID,
 		SessionID:  sid,
+		Cwd:        info.Cwd,
 		Emu:        termemu.New(cols, rows),
 		InputLine:  ui.NewSignal(""),
 		Err:        ui.NewSignal(""),
 		Alive:      ui.NewSignal(info.Alive),
 		Rev:        ui.NewSignal(0),
+		Copied:     ui.NewSignal(false),
 		Cols:       cols,
 		Rows:       rows,
 	}
@@ -532,7 +545,7 @@ func (a *App) sendTerminalKey(ts *TerminalViewState, key string) {
 		data = "\x1b[C"
 	case "Enter":
 		data = "\r"
-	case "Clear":
+	case "Clear", "Ctrl-L":
 		data = "\x0c"
 	default:
 		data = key
@@ -704,6 +717,141 @@ func (a *App) applyTerminalChunk(gen int, ts *TerminalViewState, sseq int, ch pr
 	})
 }
 
+// restartTerminalTab replaces a workspace shell with a fresh one in the
+// same slot, keeping the session's working directory. An agy session PTY
+// belongs to the agent process and cannot be restarted independently.
+func (a *App) restartTerminalTab(sid, key string) {
+	th := a.threads[sid]
+	ws := a.terminalWorkspace(sid)
+	old := ws.find(key)
+	if th == nil || ws == nil || old == nil || old.SessionPTY || a.backend == nil {
+		return
+	}
+	gen := a.connGen
+	b := a.backend
+	ctx := a.workCtxOrBG()
+	cwd := th.Info.Cwd
+	if cwd == "" {
+		cwd = old.Cwd
+	}
+	a.cancelTerminal(old)
+	if old.TerminalID != "" {
+		a.deleteTerminalAsync(gen, b, old.TerminalID)
+	}
+	ws.Err.Set("")
+	a.run(func() {
+		info, err := b.CreateTerminal(ctx, protocol.CreateTerminalRequest{
+			SessionID: sid, Cwd: cwd, Cols: 120, Rows: 40,
+		})
+		a.post(func() {
+			if !a.live(gen) || a.termWS[sid] != ws {
+				return
+			}
+			if err != nil {
+				ws.Err.Set("Could not restart workspace shell: " + err.Error())
+				return
+			}
+			if ws.find(termKeyTerminal(info.ID)) != nil {
+				ws.Active.Set(termKeyTerminal(info.ID))
+				return
+			}
+			tabs := ws.Tabs.Peek()
+			out := make([]*TerminalViewState, 0, len(tabs))
+			at := -1
+			for _, t := range tabs {
+				if t.Key == key {
+					at = len(out)
+					continue
+				}
+				out = append(out, t)
+			}
+			ws.Tabs.Set(out)
+			a.addTerminalTabAt(ws, sid, info, at)
+			ws.Active.Set(termKeyTerminal(info.ID))
+		})
+	})
+}
+
+func (a *App) addTerminalTabAt(ws *TerminalWorkspace, sid string, info protocol.TerminalInfo, at int) {
+	before := append([]*TerminalViewState(nil), ws.Tabs.Peek()...)
+	a.addTerminalTab(ws, sid, info)
+	after := ws.Tabs.Peek()
+	if at < 0 || at >= len(after)-1 {
+		return
+	}
+	last := after[len(after)-1]
+	out := make([]*TerminalViewState, 0, len(after))
+	out = append(out, after[:at]...)
+	out = append(out, last)
+	for _, t := range before[at:] {
+		if t.Key != last.Key {
+			out = append(out, t)
+		}
+	}
+	ws.Tabs.Set(out)
+}
+
+func terminalScreenText(ts *TerminalViewState) string {
+	if ts == nil {
+		return ""
+	}
+	if t, ok := ts.desktop.(interface{ Text() string }); ok {
+		if s := t.Text(); s != "" {
+			return s
+		}
+	}
+	if ts.Emu != nil {
+		return ts.Emu.ScreenText()
+	}
+	return ""
+}
+
+func (a *App) copyTerminal(ts *TerminalViewState) {
+	text := terminalScreenText(ts)
+	if text == "" || a.ctx == nil {
+		return
+	}
+	a.ctx.WriteClipboard(text)
+	if ts.Copied != nil {
+		ts.Copied.Set(true)
+		if ts.copyCancel != nil {
+			ts.copyCancel()
+		}
+		ts.copyCancel = a.ctx.After(1500*time.Millisecond, func() {
+			ts.Copied.Set(false)
+			ts.copyCancel = nil
+		})
+	}
+}
+
+func (a *App) pasteTerminal(ts *TerminalViewState) {
+	if ts == nil || a.ctx == nil {
+		return
+	}
+	text := a.ctx.Clipboard().Text()
+	if text == "" {
+		return
+	}
+	if t, ok := ts.desktop.(interface{ Paste(string) }); ok {
+		t.Paste(text)
+		return
+	}
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	text = strings.ReplaceAll(text, "\n", "\r")
+	a.sendTerminalInput(ts, []byte(text))
+}
+
+func (a *App) clearTerminal(ts *TerminalViewState) {
+	if ts == nil {
+		return
+	}
+	if ts.Emu != nil {
+		_, _ = ts.Emu.Write([]byte("\x1b[2J\x1b[H"))
+		ts.Rev.Set(ts.Rev.Peek() + 1)
+	}
+	a.sendTerminalInput(ts, []byte("\x0c"))
+}
+
 // renderPureTerminal is the Android/iOS terminal and the desktop fallback.
 func (a *App) renderPureTerminal(ts *TerminalViewState) {
 	if ts == nil {
@@ -731,7 +879,7 @@ func (a *App) renderPureTerminal(ts *TerminalViewState) {
 		// from the control strip below it.
 		ui.Row().Style(s.Gap(4), s.Overflow(s.ScrollX), s.Padding(4, 4, 0, 4),
 			s.BorderWidth(s.Pad(1, 0, 0, 0)), s.BorderColor(borderColor)).Children(func() {
-			for _, key := range []string{"Esc", "Tab", "Ctrl-C", "↑", "↓", "←", "→", "Enter", "Clear"} {
+			for _, key := range []string{"Esc", "Tab", "Ctrl-C", "↑", "↓", "←", "→", "Enter", "Ctrl-L"} {
 				k := key
 				ghostPillButton(k).OnClick(func() { a.sendTerminalKey(ts, k) })
 			}
@@ -840,6 +988,56 @@ func (a *App) terminalBody() {
 				OnClick(func() { a.addShellTerminal(id) }).Children(func() {
 				ui.Icon(iconPlus).Style(s.Width(12), s.Height(12))
 				ui.Text("Shell").Style(s.FontSize(12), s.SingleLine(true))
+			})
+		})
+		// Context strip: makes the agy session PTY and workspace shell
+		// distinction explicit and exposes the common terminal actions.
+		ui.DynamicOn(ws.Active.Get, func(key string) {
+			ts := ws.find(key)
+			if ts == nil {
+				ts = ws.active()
+			}
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center),
+				s.Overflow(s.ScrollX), s.Padding(4, 8), s.Background(raisedColor),
+				s.BorderWidth(s.Pad(0, 0, 1, 0)), s.BorderColor(borderColor)).Children(func() {
+				kind := "Workspace Shell"
+				if ts != nil && ts.SessionPTY {
+					kind = "agy session PTY"
+				}
+				ui.Text(kind).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.SingleLine(true))
+				cwd := ""
+				if ts != nil {
+					cwd = ts.Cwd
+				}
+				if cwd == "" {
+					if th := a.threads[id]; th != nil {
+						cwd = th.Info.Cwd
+					}
+				}
+				ui.Text(cwd).Style(s.Font("monospace"), s.FontSize(10), muted,
+					s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
+				ui.Show(func() bool { return ts != nil }, func() {
+					ui.ButtonBase().Label(func() string {
+						if ts.Copied != nil && ts.Copied.Get() {
+							return "Copied"
+						}
+						return "Copy"
+					}).Style(ghostPillStyle).Tooltip("Copy terminal screen").
+						OnClick(func() { a.copyTerminal(ts) }).Children(func() {
+						ui.Text(func() string {
+							if ts.Copied != nil && ts.Copied.Get() {
+								return "Copied"
+							}
+							return "Copy"
+						}).Style(s.SingleLine(true))
+					})
+					ghostPillButton("Paste").Tooltip("Paste from clipboard").OnClick(func() { a.pasteTerminal(ts) })
+					ghostPillButton("Clear").Tooltip("Clear the terminal screen").OnClick(func() { a.clearTerminal(ts) })
+					ui.Show(func() bool { return !ts.SessionPTY }, func() {
+						ghostPillButton("Restart").Tooltip("Start a fresh workspace shell in the same directory").
+							OnClick(func() { a.restartTerminalTab(id, ts.Key) })
+					})
+				})
 			})
 		})
 		ui.Show(func() bool { return ws.Err.Get() != "" }, func() {

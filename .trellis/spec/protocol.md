@@ -62,6 +62,19 @@ Store 在追加时分配的每会话单调序列——仅在该行落盘后提�
 时绝不重新发出。为已 `stopped`/已删除会话到达的 `status.changed`
 仍被拒绝——记录已不存在。
 
+- **默认工作目录**：`CreateSession`、`TerminalHub.Create` 与目录浏览
+  的空路径解析共享默认工作目录 helper；优先使用经验证的
+  `os.UserHomeDir()`，不可用时返回错误，绝不回退到守护进程进程 cwd
+  （可能落在 shim 或安装目录）。
+- **pi RPC 运行时诊断**：适配器持续读取 stderr 并保留有限尾部
+  （8 KiB），记录解析后的可执行文件与 argv（含 Windows shim 命令）；
+  stdout EOF 关闭 `done` 唤醒命令等待者，`Wait` 结果单独在
+  `waited` 上；意外退出在 `Wait` 与 stderr 排空后发出
+  `status.changed(error)` 与 `turn.error`，detail 包含解析路径、argv、
+  退出状态与真实 stderr。命令写入/等待失败复用同一诊断，不返回泛泛的
+  “process exited”。Windows 原生 CI 用真实 `pi.cmd`/Node
+  `--mode rpc` shim 覆盖该启动链路。
+
 交付模型：每个会话的持久化→记账→保存流水线串行化（`evMu`），
 Store 串行化 seq 分配 + 文件追加，因此 `events.jsonl` 顺序始终严格
 单调。订阅者不接收负载——每个获得合并唤醒并排空

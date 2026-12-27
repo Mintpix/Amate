@@ -491,3 +491,81 @@ func TestTerminalChunkRejectsStaleBeforeMutation(t *testing.T) {
 		t.Fatalf("duplicate chunk screen = %q", got)
 	}
 }
+
+func TestTerminalActionsCwdCopyPasteClearRestart(t *testing.T) {
+	a, m := seedApp(t)
+	m.sessions[0].Cwd = "/work/repo"
+	a.threads["s-1"].Info.Cwd = "/work/repo"
+	tt := newTester(t, a.View, 1280, 800)
+	tt.Frame()
+	selectSession(t, tt, a, "s-1")
+	click(t, tt, "Terminal")
+	tt.Frame()
+	ws := a.terminalWorkspace("s-1")
+	ts := ws.active()
+	if ts == nil || ts.TerminalID != "t-1" {
+		t.Fatalf("active terminal = %+v", ts)
+	}
+	m.mu.Lock()
+	if len(m.createTerms) != 1 || m.createTerms[0].Cwd != "/work/repo" || m.createTerms[0].SessionID != "s-1" {
+		t.Fatalf("terminal create requests = %+v", m.createTerms)
+	}
+	m.mu.Unlock()
+	if !textsHave(tt, "Workspace Shell") {
+		t.Fatalf("workspace shell context missing, texts %q", tt.Texts())
+	}
+	_, _ = ts.Emu.Write([]byte("shell output\r\n"))
+	ts.Rev.Set(ts.Rev.Peek() + 1)
+	tt.Frame()
+	click(t, tt, "Copy")
+	if got := tt.Clipboard(); !strings.Contains(got, "shell output") {
+		t.Fatalf("clipboard = %q", got)
+	}
+	tt.SetClipboard("echo hi\nls")
+	click(t, tt, "Paste")
+	m.mu.Lock()
+	raw, _ := base64.StdEncoding.DecodeString(m.termInputs["t-1"][len(m.termInputs["t-1"])-1].Data)
+	m.mu.Unlock()
+	if string(raw) != "echo hi\rls" {
+		t.Fatalf("paste input = %q", raw)
+	}
+	click(t, tt, "Clear")
+	tt.Frame()
+	if got := ts.Emu.ScreenText(); strings.Contains(got, "shell output") {
+		t.Fatalf("clear did not empty screen: %q", got)
+	}
+	click(t, tt, "Restart")
+	tt.Frame()
+	ws = a.terminalWorkspace("s-1")
+	if len(ws.Tabs.Peek()) != 1 || ws.Tabs.Peek()[0].TerminalID != "t-2" || ws.Active.Peek() != termKeyTerminal("t-2") {
+		t.Fatalf("restart tabs=%+v active=%q", ws.Tabs.Peek(), ws.Active.Peek())
+	}
+	m.mu.Lock()
+	lastCreate := m.createTerms[len(m.createTerms)-1]
+	deleted := append([]string(nil), m.deletedTerms...)
+	m.mu.Unlock()
+	if lastCreate.Cwd != "/work/repo" {
+		t.Fatalf("restart cwd = %q", lastCreate.Cwd)
+	}
+	if len(deleted) != 1 || deleted[0] != "t-1" {
+		t.Fatalf("restart deletes = %v", deleted)
+	}
+	if !textsHave(tt, "Shell") || !textsHave(tt, "Workspace Shell") {
+		t.Fatalf("restarted tab labels missing, texts %q", tt.Texts())
+	}
+}
+
+func TestTerminalAgyContextDistinguishesSessionPTY(t *testing.T) {
+	a, _ := seedApp(t)
+	tt := newTester(t, a.View, 1280, 800)
+	tt.Frame()
+	selectSession(t, tt, a, "s-2")
+	click(t, tt, "Terminal")
+	tt.Frame()
+	if !textsHave(tt, "agy session PTY") {
+		t.Fatalf("agy context missing, texts %q", tt.Texts())
+	}
+	if _, ok := tt.Find("Restart"); ok {
+		t.Fatalf("agy session PTY must not expose shell restart")
+	}
+}

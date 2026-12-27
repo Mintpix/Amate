@@ -356,7 +356,7 @@ func (h *TerminalHub) Create(ctx context.Context, req protocol.CreateTerminalReq
 	}
 	if cwd == "" {
 		var err error
-		cwd, err = os.Getwd()
+		cwd, err = defaultWorkingDir()
 		if err != nil {
 			return protocol.TerminalInfo{}, err
 		}

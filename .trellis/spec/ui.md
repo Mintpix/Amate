@@ -102,8 +102,9 @@ Local 显式传入带平台引号的 agy hook 命令。
   一条极细可关闭的琥珀色提示条（`chatPane` 顶部，空时不占
   空间），Settings 页底部同步显示。
 - `actionErr`/`actionCanRetry`/`actionRetry`：核心操作失败（发送
-  提示、停止/按键、审批、删除会话、移除终端、SSE 流失联）在
-  composer 上方/Settings 顶部持久显示可读错误（含实际错误原因），带
+  提示、停止/按键、审批、删除会话、移除终端、SSE 流失联）在聊天
+  模式 composer 上方、终端模式 `terminalBody` 顶部/Settings 顶部
+  持久显示可读错误（含实际错误原因），带
   `Retry`（重放原操作）与 `Dismiss error`。错误按操作 scope 隔离，
   `callError` 用每 scope 操作序号与有效性谓词丢弃迟到回调；切换
   会话会使旧会话的 Retry 失效，新的成功提交会清除过时 Retry，新的
@@ -116,15 +117,16 @@ Local 显式传入带平台引号的 agy hook 命令。
 - 首启卡（`firstRunCard`）：主机名/URL/Token 表单 + Connect &
   Save + “Use localhost (127.0.0.1:7777)”；错误摘要内联，
   技术细节默认折叠（`safeDetail` 仅给安全原因，暴露
-  userinfo/query 的 URL 与令牌绝不上屏）。
+  userinfo/query 的 URL 与令牌绝不上屏）。卡片位于全高可滚动
+  容器内并垂直/水平居中，窄屏仍可滚动到全部操作。
 - Offline 卡：`Offline · 主机`（`connHost` 脱敏）、错误摘要、
   折叠 Details、`Retry` / `Open Settings`，桌面端另有
   `Switch to Local`。离线/关于页只显示 `connHost` 的 host:port，
-  不显示原始端点 URL。
+  不显示原始端点 URL。Offline 卡与首启卡共用居中可滚动容器。
 - **Settings 中心**（整列替换工作区）：固定五分区左导航
   `Connections` / `Appearance` / `Agents` / `Sidebar` / `About`
-  （窄屏改为垂直导航）；`← Back` 与右上角 `×` 均可关闭并清理
-  编辑态。Connections 顶置只读 **`Local (This Machine)`**（带
+  （窄屏改为横向可滚动分段导航，各标签 `NoShrink` 不挤压）；
+  `← Back` 与右上角 `×` 均可关闭并清理编辑态。Connections 顶置只读 **`Local (This Machine)`**（带
   `Built-in` 标记，不可删，非激活时提供 `Switch to Local`），其下
   为已保存局域网主机（唯一 Active 标记 / 非激活时 Connect / Edit /
   Test / Delete）与新增/编辑表单（保存也走 intentSave）；完整
@@ -164,9 +166,9 @@ footer（顶边分隔线：设置/主题切换/连接状态词）。检查器
 （`openPane` 读 `winSize`），保证阅读区与检查器空间；用户可
 手动重开。
 
-**窄屏**：48 DIP 单行顶栏（抽屉、标题、Needs-you 铃铛、
-`Chat|Terminal`、连接状态点（32 DIP 触控目标，主机名在抽屉）、
-Inspector、关闭会话）；侧栏在 `mobile.Drawer`（内含完整
+**窄屏**：48 DIP 单行顶栏（抽屉、标题、可点击的 Needs-you 铃铛
+（打开抽屉）、`Chat|Terminal`、连接状态点（32 DIP 触控目标，主机名
+在抽屉）、Inspector、关闭会话）；侧栏在 `mobile.Drawer`（内含完整
 host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
 向图标面板选择器 + 共享刷新 + 关闭，内容与宽屏检查器共享。
 
@@ -197,20 +199,28 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   JSON）；展开后的参数与输出在限高滚动容器内，保留 `Raw`
   切换。
 - **回复与错误**：Assistant 回复完成后提供 `Copy` 按钮与 `Copied`
-  反馈，过滤空占位行；错误卡片显示可读原因，并在适用时提供
-  `Retry` 与 agy 的 `Open terminal`。
-- **Composer 与发送失败**：运行中发送保持 steer 语义并显示
+  反馈，过滤空占位行；Markdown 代码块使用 MyGo 内置复制按钮；错误
+  卡片显示可读原因（运行时错误含解析路径、argv、退出码与 stderr），
+  并在适用时提供 `Retry` 与 agy 的 `Open Terminal`。
+- **Composer 与发送失败**：Composer 为增长受限的多行 `TextArea`
+  （`Lines(1,8)`、`MinHeight(0)`）：`Enter` 发送、`Shift+Enter`
+  插入换行、Cmd/Ctrl+Enter 也提交；运行中发送保持 steer 语义并显示
   `Steer — interject while the agent runs…` 提示与 `Stop`；发送
   失败必须在输入框上方持久显示错误（含实际原因、`Retry`、
   `Dismiss error`），恢复草稿而不是静默丢弃。
+- **长对话导航**：线程 `ScrollView` 绑定 `ChatScroll`；离底部超过
+  阈值时在消息区与审批/输入区之间显示 `Scroll to bottom` 按钮，
+  点击平滑滚动到最新消息。
 - **适配器链路**：pi 的 `extension_ui_request`
   `select`/`confirm`/`input`/`editor` 与响应 JSON（`value`、
   `confirmed`、`cancelled`）完整往返；agy `PreToolUse` 人工审批
   携带 `ToolName` 与 `ToolArgs` 并支持 allow/deny/cancel。
-- **回归测试与截图**：`chat_qa_test.go` 以真实 `ui.NewTester`
-  覆盖上述点击提交、自定义回答、取消留痕、工具权限、运行状态、
-  复制与发送失败；`TestRenderChatShotsV027`
-  （`AMATE_SCREENSHOT_DIR` 驱动）渲染桌面与手机关键状态。
+- **回归测试与截图**：`chat_qa_test.go`、`chat_extra_test.go` 以
+  真实 `ui.NewTester` 覆盖上述点击提交、自定义回答、取消留痕、
+  工具权限、运行状态、复制、多行发送与回到底部；适配器测试覆盖
+  pi stderr/秒退诊断、Windows `.cmd` shim RPC 与 agy 人工审批参数；
+  `TestRenderChatShotsV027` 与 `TestRenderFullShots`
+  （`AMATE_SCREENSHOT_DIR` 驱动）渲染桌面、平板与手机关键状态。
 
 ## 工作区侧栏与目录选择器（`sidebar.go`、`dirbrowser.go`）
 
@@ -239,6 +249,11 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   客户端 `filepath`）：Windows 盘符/UNC/反斜杠/大小写不敏感，Unix
   大小写敏感；路径原始字节（包括尾随空格）不被 `TrimSpace` 改写。
   目录 API 仍拒绝 UNC/设备命名空间请求，UNC 仅作为本地词法工具兼容。
+- **Needs you 聚合**：`needsYouKey` 必须区分同一会话的多条待处理项
+  （不能只用 `SessionID`）；点击条目选中会话并切回 `Chat` 模式。
+  `refreshNeedsYou` 失败在侧栏显示 `Could not refresh Needs you: …`
+  与 `Retry`，后续成功清除；审批解决/提示发送/中断成功及轮询后立即
+  刷新列表。手机顶栏铃铛可点击打开抽屉。
 - **目录选择器**：`ui.Dialog` 模态，调用 `Backend.FSDirs`
   （`GET /api/v1/fs/dirs`）浏览主机目录；含面包屑/当前路径、`Up`、
   `Home`/盘符快捷位置、过滤框、仅子目录列表（Git 仓库带图标/徽
@@ -259,8 +274,8 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
 ## Settings 中心（`settings.go`、`agents.go`、`theme.go`）
 
 - **五分区导航**：左侧 `Connections` / `Appearance` / `Agents` /
-  `Sidebar` / `About`；桌面/平板为侧栏 + 内容两栏，窄屏收起为
-  垂直导航；`← Back` 与右上角 `×` 均可关闭并清理编辑态。
+  `Sidebar` / `About`；桌面/平板为侧栏 + 内容两栏，窄屏为横向
+  可滚动分段导航；`← Back` 与右上角 `×` 均可关闭并清理编辑态。
 - **Connections**：置顶只读 `Local (This Machine)`，已保存 LAN
   主机支持添加/编辑/删除/连接（`Active` 仅由 `connectedURL` 判
   定）与 `Test` 健康检查；测试结果按主机名回显 `healthy`/
@@ -281,7 +296,9 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   新建会话读取同一份快照，已有适配器保持原配置；启动时从配置载入，
   清空后恢复 PATH 探测，持久化失败不调用回调/不改变运行中 daemon；
   界面明确提示覆盖仅作用于桌面 Local，远程 daemon 与移动端保持
-  自己的路径。可设默认 Agent `pi|agy` 与审批模式 `auto|manual`
+  自己的路径。保存成功在 Agents 分区显示 `Agent paths saved`，失败
+  显示 `Could not save agent paths: …`（不再写到 Connections 专用
+  信号）。可设默认 Agent `pi|agy` 与审批模式 `auto|manual`
   （持久化）。`Refresh detection` 重新拉取主机信息。
 - **新建会话草稿与错误恢复**：New session 弹窗使用独立的
   `newAgentSel`/`newManualAppr` 草稿信号，打开时从持久化默认值
@@ -296,16 +313,18 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
 - **Sidebar**：分组/平铺（`SidebarGrouped`）、显示 Needs You
   区块（`ShowNeedsYou`）与 `Reset split widths`（重置为 248/320）
   均即时生效、落盘并更新几何；宽度记忆仍走原有 `PaneWidths`。
-- **About**：显示 `Amate 0.2.7`（与 CLI/MCP 共享
+- **About**：显示 `Amate 0.2.8`（与 CLI/MCP 共享
   `internal/version.Number` 常量）、主机 OS/arch、经 `connHost`
   脱敏的 `Daemon: host:port — healthy` 状态与项目链接
   `https://github.com/Mintpix/Amate`；不展示任何令牌或完整 URL。
 - **真实交互截图**：`AMATE_SCREENSHOT_DIR` 驱动
-  `TestRenderScreenshots` 与 `TestRenderChatShotsV027`，全部经真实
+  `TestRenderScreenshots`、`TestRenderChatShotsV027` 与
+  `TestRenderFullShots`，全部经真实
   `NewApp`/`View→Start`/`SetBackend` 生命周期与真实点击生成
-  （桌面 Local、目录浏览器、Settings Agents、Settings
-  Appearance、Tokyo Night 工作台、390 手机抽屉工作区、Chatbox
-  各问答与运行状态，移动端不注册 Local）。
+  （桌面 Local、目录浏览器、Settings Agents/Appearance/Connections、
+  Tokyo Night 工作台、Chatbox 与运行时诊断、终端、Files/Markdown、
+  Git/Patch、Brief 读写、Needs you 多项、平板工作台与 390 手机
+  抽屉/Chat/终端/Inspector/设置导航，移动端不注册 Local）。
 
 ## 检查器契约
 
@@ -327,17 +346,28 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
 - **Git**：`Changes|History` `ui.Segmented`；分区顺序 Conflicted
   → Staged → Changes → Untracked；28 DIP 文件行（状态 glyph +
   红/绿 `+N −N` + 行内图标 Stage/Unstage/Discard（两步确认）+
-  Patch）；分区头为名称+计数胶囊+批量图标。**冲突行只读仅留
-  Patch**（daemon 编码 `"conflicted"`）。分支显示在
-  `viewer_header` 元信息。
-- **Files**：Up 图标 + 可点击面包屑 + 目录/文件图标行；查看器
-  为 `editor.View`（ReadOnly + `LanguageFor`），保留二进制/截断
-  提示与 Back。
+  Patch；路径按钮本身也可点开 Patch）；分区头为名称+计数胶囊+
+  批量图标。**冲突行只读仅留 Patch**（daemon 编码
+  `"conflicted"`）。分支显示在 `viewer_header` 元信息。写入成功后
+  显示可关闭的成功提示（`Staged/Unstaged/Discarded/Committed …`），
+  读取错误带 `Retry`；Patch 区头部可 `Dismiss patch` 清除选择。
+- **Diff**：`Workspace diff` 明确标注
+  `Combined staged + worktree changes`，逐文件卡片显示增减计数与
+  Show/Hide 补丁预览。
+- **Files**：Up 图标 + 横向可滚动可点击面包屑 + 文件过滤框
+  （无匹配显示 Clear filter）+ 目录/文件图标行；查看器头部提供
+  `Copy path`/`Copied path` 反馈，Markdown 默认渲染预览并可
+  `Show source`/`Preview Markdown` 切换；代码源为只读
+  `editor.View`（`LanguageFor` + `LineNumbersOn`），二进制/截断/
+  空目录提示完整，读取错误带 `Retry`。
 - **Patch/Diff**：`patchView` 共用——`editor.ParsePatch` 逐文件
   出 hunks 时挂 `editor.DiffView`（unified，多文件各自挂标题），
   否则回退深色等宽文本。
-- **Brief** 为 Markdown + Acceptance 清单；**PTY** 为深色等宽
-  快照 + 紧凑软键条。
+- **Brief**：管理持久化简报列表、选择与新建/编辑；`Backend.SaveBrief`
+  走 `POST /api/v1/briefs`，本地校验标题必填，保存成功更新列表、
+  选中项并显示 `Saved brief …`，失败保留草稿并显示带 `Retry` 的
+  错误；只读视图渲染 Markdown Plan 与 Acceptance 清单。**PTY** 为
+  深色等宽快照 + 紧凑软键条。
 
 ## 状态机与异步所有权（不变量）
 
@@ -352,8 +382,9 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
 - 编辑器契约：非空才可 Send；运行中 Send 文本 steer 当前轮，
   另有 Stop→Abort。终端模式切换走 `SetTerminalMode`（含终端
   创建/恢复副作用），绝不直接写 `ws.Mode`。Composer 为单层圆
-  角容器（raised+inputBorder+FocusWithin 环），内层 TextInput
-  无边框无背景；用户气泡右对齐 raised+发丝边；Thinking 用
+  角容器（raised+inputBorder+FocusWithin 环），内层为无边框无背景的
+  多行 `TextArea`（`Lines(1,8)`、`MinHeight(0)`）；用户气泡右对齐
+  raised+发丝边；Thinking 用
   chevron SVG（不用 unicode ▸/▾）；工具卡 Show/Hide/Raw、审批
   Deny/Cancel、文件树行、面包屑、PTY 软键均为 ghost 原语。
 
@@ -361,7 +392,13 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
 
 - 每会话 `TerminalWorkspace`（模式 0/1、标签、活动键）；切换
   不重建另一侧。agy 挂 `StreamSessionPTY`，pi 经 `CreateTerminal`
-  并先查 `ListTerminals` 复用。
+  并先查 `ListTerminals` 复用；创建/重启 Workspace Shell 显式传入
+  会话 `Cwd`。
+- **上下文工具栏**：活动标签下显示上下文条，区分 `agy session PTY`
+  与 `Workspace Shell`、等宽 cwd、`Copy`/`Copied`、`Paste`、
+  `Clear`、`Restart`（仅 Workspace Shell）；纯 Go 渲染器下
+  Copy/Paste 通过 emulator 文本与剪贴板工作，桌面渲染器调用
+  Terminal 插件 `Text()`/`Paste()`。
 - 标签条复用 28 DIP `pane_header_bar`：活跃标签 raised 芯片+绿点，
   `Shell`/`Shell #N` 命名，`×` 带 `Close <名>` 标签。
 - 纯 Go 渲染器（termemu）用于 Android/iOS/无头；桌面仅在
@@ -384,7 +421,7 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   `internal/androidnet` 原生模块向合并后的 manifest/res 注入
   `usesCleartextTraffic=true` 与允许明文的 `networkSecurityConfig`
   （`mygo.json` 关闭仅限回环的 `android.cleartextLocalhost`）。真实
-  `amate-0.2.7.apk` 已用 `apkanalyzer`/`unzip` 实证：manifest
+  `amate-0.2.8.apk` 已用 `apkanalyzer`/`unzip` 实证：manifest
   的 `<application>` 带 `android:usesCleartextTraffic="true"` 与
   `android:networkSecurityConfig="@xml/amate_network_security"`，
   且该资源含 `base-config cleartextTrafficPermitted="true"`，因此

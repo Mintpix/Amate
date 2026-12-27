@@ -310,7 +310,7 @@ func (m *Manager) CreateSession(ctx context.Context, req protocol.CreateSessionR
 	cwd := req.Cwd
 	if cwd == "" {
 		var err error
-		cwd, err = os.Getwd()
+		cwd, err = defaultWorkingDir()
 		if err != nil {
 			return protocol.SessionInfo{}, err
 		}
