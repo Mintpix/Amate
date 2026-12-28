@@ -27,11 +27,26 @@ func resolveExplicitExecutable(name, override string) resolvedExec {
 // file, skipping implicit current directory, relative entries,
 // directories, and special files such as FIFOs.
 func searchExecutable(name string) resolvedExec {
-	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+	return searchUnixDirs(name, filepath.SplitList(os.Getenv("PATH")), fallbackUnixDirs())
+}
+
+// searchUnixDirs scans explicit PATH entries first, then fallback
+// directories (mise shims, Homebrew, user tool locations). Entries are
+// absolute, regular executable files; symlink shims stay at their shim
+// path so argv[0] identifies the requested tool. Both lists are bounded
+// and deduplicated without consulting the current directory.
+func searchUnixDirs(name string, pathDirs, fallbackDirs []string) resolvedExec {
+	seen := map[string]bool{}
+	for _, dir := range append(append([]string{}, pathDirs...), fallbackDirs...) {
 		if dir == "" || !filepath.IsAbs(dir) {
 			continue
 		}
-		cand := filepath.Join(dir, name)
+		clean := filepath.Clean(dir)
+		if seen[clean] {
+			continue
+		}
+		seen[clean] = true
+		cand := filepath.Join(clean, name)
 		if isExecutableFile(cand) {
 			return directExec(cand)
 		}

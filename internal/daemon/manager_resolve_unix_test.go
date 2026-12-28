@@ -57,6 +57,75 @@ func TestManagerPiPathOverrideReachesRealAdapter(t *testing.T) {
 
 // An invalid explicit override must fail explicitly and never fall back
 // to a pi found on PATH.
+// A mise-style symlink shim found through the Unix fallback dirs must
+// resolve in HostInfo, launch through the real pi adapter, and receive
+// the enriched PATH needed for a helper that exists only beside the shim.
+func TestManagerMiseShimLaunchWithMinimalPATH(t *testing.T) {
+	home := t.TempDir()
+	marker := filepath.Join(t.TempDir(), "shim-launch.txt")
+	shimDir := filepath.Join(home, ".local", "share", "mise", "shims")
+	if err := os.MkdirAll(shimDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	helper := filepath.Join(shimDir, "pi-helper")
+	helperBody := "#!/bin/sh\nout=\"$1\"; shift\nprintf '%s\\n' \"$PWD\" > \"$out\"\nprintf '%s\\n' \"$@\" >> \"$out\"\n"
+	if err := os.WriteFile(helper, []byte(helperBody), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fakeMise := filepath.Join(shimDir, "fake-mise")
+	miseBody := "#!/bin/sh\npi-helper '" + marker + "' \"$@\"\n"
+	if err := os.WriteFile(fakeMise, []byte(miseBody), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	shimPath := filepath.Join(shimDir, "pi")
+	if err := os.Symlink(fakeMise, shimPath); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("HOME", home)
+	t.Setenv("MISE_SHIMS_DIR", "")
+	t.Setenv("MISE_DATA_DIR", "")
+	t.Setenv("XDG_DATA_HOME", "")
+	t.Setenv("AMATE_PI_BIN", "")
+	t.Setenv("AMATE_AGY_BIN", "")
+	t.Setenv("PATH", t.TempDir())
+	workDir := t.TempDir()
+
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewManager(store, ManagerOptions{})
+	t.Cleanup(func() { mgr.Close(context.Background()) })
+	info := mgr.HostInfo()
+	if !info.PiFound || info.PiPath != shimPath {
+		t.Fatalf("HostInfo pi resolution = %+v, want shim %q", info, shimPath)
+	}
+	if _, err := mgr.CreateSession(context.Background(), protocol.CreateSessionRequest{
+		Agent: protocol.AgentPi,
+		Cwd:   workDir,
+	}); err != nil {
+		t.Fatalf("create session via mise shim: %v", err)
+	}
+	got := waitFileText(t, marker, 5*time.Second)
+	lines := strings.Split(strings.TrimSpace(got), "\n")
+	if len(lines) < 3 {
+		t.Fatalf("shim launch output = %q, want cwd plus --mode rpc", got)
+	}
+	expectedCwd := workDir
+	if resolved, err := filepath.EvalSymlinks(workDir); err == nil {
+		expectedCwd = resolved
+	}
+	if lines[0] != expectedCwd && lines[0] != workDir {
+		t.Fatalf("shim cwd = %q, want %q", lines[0], workDir)
+	}
+	if lines[1] != "--mode" || lines[2] != "rpc" {
+		t.Fatalf("shim args = %q, want --mode rpc", lines[1:])
+	}
+}
+
+// An invalid explicit override must fail explicitly and never fall back
+// to a pi found on PATH.
 func TestManagerInvalidPiPathDoesNotFallBackToPATH(t *testing.T) {
 	binDir := t.TempDir()
 	marker := filepath.Join(binDir, "ran.txt")

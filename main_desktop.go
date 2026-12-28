@@ -32,6 +32,7 @@ func startLocalDaemon(ctx context.Context) (url, token string, stop func(), err 
 // overrides without restarting the endpoint, changing its token, or
 // interrupting live sessions.
 func startLocalDaemonManaged(ctx context.Context, piPath, agyPath string) (url, token string, updatePaths func(pi, agy string), stop func(), err error) {
+	daemon.BootstrapDesktopPath(ctx)
 	tok := make([]byte, 24)
 	if _, err := rand.Read(tok); err != nil {
 		return "", "", nil, nil, fmt.Errorf("local token: %w", err)

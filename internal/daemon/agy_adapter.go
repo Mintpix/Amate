@@ -131,12 +131,12 @@ func (a *agyAdapter) Start(ctx context.Context) error {
 		return fmt.Errorf("agy command: %w", err)
 	}
 	cmd.Dir = a.cfg.Cwd
-	cmd.Env = append(os.Environ(),
-		"AMATE_DAEMON_URL="+a.cfg.DaemonURL,
-		"AMATE_SESSION_ID="+a.sid,
-		"AMATE_TOKEN="+a.cfg.Token,
-	)
-	cmd.Env = append(cmd.Env, a.cfg.Env...)
+	baseEnv := []string{
+		"AMATE_DAEMON_URL=" + a.cfg.DaemonURL,
+		"AMATE_SESSION_ID=" + a.sid,
+		"AMATE_TOKEN=" + a.cfg.Token,
+	}
+	withAgentEnv(cmd, resolved, append(baseEnv, a.cfg.Env...)...)
 
 	proc, err := startAgyProcess(cmd, 40, 120)
 	if err != nil {

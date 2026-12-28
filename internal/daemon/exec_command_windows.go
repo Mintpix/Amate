@@ -3,6 +3,7 @@
 package daemon
 
 import (
+	"os"
 	"os/exec"
 	"syscall"
 )
@@ -25,4 +26,10 @@ func buildAgentCommand(res resolvedExec, args []string) (*exec.Cmd, error) {
 	cmd := exec.Command(res.CommandPath, full...)
 	configureNoConsole(cmd)
 	return cmd, nil
+}
+
+// withAgentEnv keeps the existing Windows environment plus adapter
+// variables; PATH discovery and shims are native on Windows.
+func withAgentEnv(cmd *exec.Cmd, _ resolvedExec, extra ...string) {
+	cmd.Env = append(os.Environ(), extra...)
 }

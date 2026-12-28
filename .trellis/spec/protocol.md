@@ -171,7 +171,22 @@ Store 串行化 seq 分配 + 文件追加，因此 `events.jsonl` 顺序始终�
 - 执行文件解析：`ManagerOptions.PiPath`/`AgyPath`（显式配置）优先
   于环境变量 `AMATE_PI_BIN`/`AMATE_AGY_BIN`，再查 PATH；显式/环境
   覆盖无效或不安全时直接失败，不回退到 PATH。Unix 只接受带可执行
-  权限的普通文件。Windows PATH 只扫描绝对本地目录项（忽略空项、
+  权限的普通文件，并在显式 PATH 之后追加确定性回退目录（已存在、
+  绝对、去重）：`MISE_SHIMS_DIR`、`MISE_DATA_DIR/shims`、
+  `$XDG_DATA_HOME/mise/shims`（默认 `~/.local/share/mise/shims`）、
+  `/usr/local/share/mise/shims`，以及 Homebrew、`~/.local/bin`、
+  `~/.asdf/shims`、Volta、Bun、Cargo、Nix 等常见用户工具目录；
+  符号链接 shim 保留 shim 自身路径作为 argv[0]，不解析到真实目标。
+  桌面进程从最小 GUI PATH（仅 `/usr/bin`、`/bin`、`/usr/sbin`、
+  `/sbin`，以及现代 macOS 的 `/Library/Apple/usr/bin` 与
+  `/var/run/com.apple.security.cryptexd/`、`/System/Cryptexes/`
+  等 Apple Cryptex 系统路径）启动时，会以约 3 秒总预算探测登录+交互 shell 的 PATH
+  （唯一首尾标记包裹 `printenv PATH`，忽略 MOTD/启动输出，过滤空项
+  与相对项）；探测成功时其路径排在最小 GUI 系统路径之前（避免
+  `/usr/bin` 遮蔽 mise/Homebrew），并与确定性回退目录合并回进程 PATH；拉起的 `pi`/`agy`
+  子进程通过 `withAgentEnv` 保留现有 PATH 在前并补充已解析可执行
+  目录与回退目录，使 mise shim 及 `#!/usr/bin/env node` 后继查找
+  在 macOS 桌面环境下可用。Windows PATH 只扫描绝对本地目录项（忽略空项、
   相对项与 UNC 项），跳过无效扩展名，未解析候选不会遮蔽后续可用
   程序。遇到 `.cmd`/`.bat`/`.ps1` shim 时只识别真正转发 `%*`/
   `$args`/`@args` 的调用语句，且该唯一完整转发标记必须在参数末尾

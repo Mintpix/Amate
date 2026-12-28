@@ -154,7 +154,7 @@ func (a *piAdapter) Start(ctx context.Context) error {
 		return fmt.Errorf("pi command (%s): %w", launch, err)
 	}
 	cmd.Dir = a.cfg.Cwd
-	cmd.Env = append(os.Environ(), a.cfg.Env...)
+	withAgentEnv(cmd, resolved, a.cfg.Env...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return fmt.Errorf("pi stdin (%s): %w", launch, err)
