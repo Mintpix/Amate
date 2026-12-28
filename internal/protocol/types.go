@@ -582,6 +582,10 @@ type HostInfo struct {
 	// probe support without guessing (for example "session-events" for
 	// the global GET /api/v1/events change stream).
 	Capabilities []string `json:"capabilities,omitempty"`
+	// Addresses lists non-loopback interface addresses on the daemon
+	// host so clients can show candidate LAN host URLs without network
+	// scanning (sorted, deduplicated).
+	Addresses []string `json:"addresses,omitempty"`
 }
 
 // SkillStatus reports the bundled agent skill's state on a host.

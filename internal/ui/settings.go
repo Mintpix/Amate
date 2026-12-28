@@ -90,6 +90,7 @@ func (a *App) firstRunCard() {
 						a.onboardErr.Set("")
 						a.Connect()
 					})
+					ghostButton("Paste connection details").OnClick(a.pasteConnectionDetailsFields)
 					ghostButton("Use localhost (127.0.0.1:7777)").OnClick(func() {
 						a.daemonURLIn.Set("http://127.0.0.1:7777")
 						a.onboardErr.Set("")
@@ -301,6 +302,22 @@ func (a *App) settingsConnections() {
 						ghostPillButton("Switch to Local").OnClick(a.connectLocal)
 					})
 				})
+				ui.Show(func() bool { return a.isConnectedURL(a.localURL) }, func() {
+					ui.DynamicOn(a.hostInfo.Get, func(infoPtr *protocol.HostInfo) {
+						if infoPtr == nil || len(infoPtr.Addresses) == 0 {
+							return
+						}
+						ui.Column().Style(surfaceCard(10, 12), s.Width(s.Fill), s.Gap(6)).Children(func() {
+							ui.Text(T("This machine's LAN addresses")).Style(s.FontWeight(s.Semibold))
+							for _, addr := range infoPtr.Addresses {
+								ui.Text(candidateHostURL(addr, "7777")).Selectable().Style(s.FontSize(12), s.Font("monospace"))
+							}
+							ui.Text(T("The built-in daemon only listens on 127.0.0.1. To connect a phone, run amated on this machine with --addr 0.0.0.0:7777 and a secret token.")).
+								Style(smallMuted)
+							ghostPillButton("Copy amated command").OnClick(a.copyAmatedLANCommand)
+						})
+					})
+				})
 			})
 			// Rebuild the saved-host list whenever hostsVer moves (add /
 			// edit / delete). No derived key holds credential material.
@@ -341,6 +358,9 @@ func (a *App) settingsConnections() {
 						ghostPillButtonNamed(Tf("Test %s", firstNonEmpty(host.Name, host.URL)), T("Test")).
 							Style(s.Of(ghostPillStyle, s.MinHeight(28))).
 							OnClick(func() { a.testSavedHost(host) })
+						iconButton(iconCopy, Tf("Copy connection details for %s", firstNonEmpty(host.Name, host.URL))).
+							Tooltip(T("Copy connection details")).
+							OnClick(func() { a.copyHostConnection(host) })
 						iconButton(iconEdit, Tf("Edit %s", firstNonEmpty(host.Name, host.URL))).Tooltip(T("Edit")).
 							OnClick(func() { a.editHost(host) })
 						iconButton(iconClose, Tf("Delete %s", firstNonEmpty(host.Name, host.URL))).Tooltip(T("Delete")).
@@ -384,7 +404,8 @@ func (a *App) settingsConnections() {
 							s.Grow(1), s.MinWidth(0), s.Wrap(true))
 					})
 				})
-				ui.Row().Style(s.Gap(8), s.Padding(2, 0, 0, 0)).Children(func() {
+				ui.Row().Style(s.Gap(8), s.Wrap(true), s.Align(s.Center)).Children(func() {
+					ghostButton("Paste connection details").OnClick(a.pasteConnectionDetailsHostForm)
 					ui.PrimaryButton(func() string {
 						if a.editHostID.Get() != "" {
 							return T("Save")

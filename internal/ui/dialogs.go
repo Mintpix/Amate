@@ -89,6 +89,9 @@ func (a *App) connectDialog() {
 				s.Shadow(shadowFloating))
 		}))
 		dialogHeader("Connect to amated", "Close Connect dialog", func() { a.connectDlg.Set(false) })
+		ui.Row().Style(s.Width(s.Fill), s.Wrap(true)).Children(func() {
+			ghostButton("Paste connection details").OnClick(a.pasteConnectionDetailsFields)
+		})
 		fieldLabel("Daemon URL")
 		ui.TextInput(a.daemonURLIn).Placeholder("http://host:7777").Label(T("Daemon URL field"))
 		fieldLabel("Token (optional)")

@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -70,6 +71,9 @@ func run(ctx context.Context, args []string, stderr *log.Logger) error {
 	if err := mgr.LeaseError(); err != nil {
 		_ = ln.Close()
 		return err
+	}
+	if addrs := mgr.HostInfo().Addresses; len(addrs) > 0 {
+		stderr.Printf("amated LAN addresses: %s (bind --addr 0.0.0.0:<port> to accept LAN clients)", strings.Join(addrs, ", "))
 	}
 	defer func() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

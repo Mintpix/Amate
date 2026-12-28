@@ -778,6 +778,22 @@ stopped 行；草稿继续持久化，Continue 恢复会话时回填同一草稿
   流失败才降级到自适应轮询；无能力时按活动会话 5 秒、空闲 30 秒
   轮询，不再固定 5 秒全量拉取。流错误在 `err == nil` 时用明确的
   "stream ended" 文案，且过期的失败计数在流成功建立或收到事件后清零。
+- **连接配置导入/导出与候选地址**：坚持无二维码、不扫描网络，不注册自定义
+  URL scheme（令牌不会进入浏览器历史或 URL）。Settings → Connections
+  的每个已保存主机提供显式 `Copy connection details` 按钮，写入一条
+  `amate connect {"name":...,"url":...,"token":...}` 纯文本行；首启卡、
+  Connect 对话框与 Add host 表单的 `Paste connection details` 按钮仅在
+  用户点击时读取一次剪贴板，严格校验前缀/JSON/URL（拒绝 userinfo、query、
+  fragment）/令牌控制字符后填入表单字段，不自动拨号、不在错误中回显
+  剪贴板或令牌。桌面 Local 卡片（仅当前连接为内置 Local 时）展示
+  `HostInfo.addresses` 推导的候选 `http://<addr>:7777`，并提供
+  `Copy amated command`：显式点击生成一次性随机令牌并只复制
+  `amated --addr 0.0.0.0:7777 --token <随机值>` 到剪贴板（不持久化、
+  不写日志、不显示在界面）。切换主机时 `beginWith` 重置
+  `eventsLive`/`eventsDisabled`/`eventsForGen`/`loopGen`、取消旧流
+  context、清空旧会话与草稿视图，旧代回调因 `live(gen)` 失败被丢弃，
+  新主机的上次会话和草稿按端点身份恢复；测试覆盖流隔离、草稿/会话
+  恢复、旧回调丢弃与 3 次失败标记在新主机重置后重试。
 - **手机输入与首启：**窄视口输入栏提供 `New line` 按钮，在当前光标
 位置插入换行且不发送（无 Shift+Enter 也可多行）；首启卡文案直接
 给出宿主机 `amated --addr 0.0.0.0:7777 --token <secret>` 启动提示

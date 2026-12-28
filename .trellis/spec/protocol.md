@@ -272,9 +272,12 @@ Store 串行化 seq 分配 + 文件追加，因此 `events.jsonl` 顺序始终�
 - `GET /api/v1/host/info` —— 返回 `HostInfo`：`os`、`arch`、
   `home_dir`、`default_root`、`pi_path`/`pi_found`/`pi_is_shim`、
   `agy_path`/`agy_found`/`agy_is_shim`（含 `pi_shim_resolved`/
-  `agy_shim_resolved` 标志）、`warnings` 及 `capabilities`；新守护进程
-  声明 `session-events` 表示支持全局 `/api/v1/events` 变更流。所有路径使用可选认证；
+  `agy_shim_resolved` 标志）、`warnings`、`capabilities` 及 `addresses`；
+  新守护进程声明 `session-events` 表示支持全局 `/api/v1/events` 变更流；
+  `addresses` 是守护进程主机的非回环、非链路本地接口地址（排序去重），
+  供客户端展示候选局域网地址而无需扫描网络（不包含端口）。所有路径使用可选认证；
   `pi_path`/`agy_path` 是发现的源路径（若为 shim 即 shim 路径）。
+  `cmd/amated` 启动时还会在 stderr 打印不含令牌的 LAN 地址提示行。
   `pi_found`/`agy_found` 只表示已解析到入口命令路径（直接可执行
   目标，或尚未解析成功的受控 shell 回退）；它不代表命令已实际
   启动或启动成功，需结合 `*_is_shim`/`*_shim_resolved`/`warnings`

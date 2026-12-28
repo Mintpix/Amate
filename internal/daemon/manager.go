@@ -224,6 +224,7 @@ func (m *Manager) HostInfo() protocol.HostInfo {
 		AgyIsShim:       agy.IsShim,
 		AgyShimResolved: agy.ShimResolved,
 		Capabilities:    []string{"session-events"},
+		Addresses:       localNetworkAddresses(),
 	}
 	if pi.Warning != "" {
 		info.Warnings = append(info.Warnings, "pi: "+pi.Warning)

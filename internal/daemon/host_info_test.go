@@ -5,6 +5,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -109,6 +110,15 @@ func TestHostInfoEndpoint(t *testing.T) {
 	info := decodeHostInfo(t, getWithToken(t, ts.URL+"/api/v1/host/info", "tok"))
 	if info.OS != runtime.GOOS || info.Arch != runtime.GOARCH {
 		t.Fatalf("os/arch: %+v", info)
+	}
+	for i, addr := range info.Addresses {
+		ip := net.ParseIP(addr)
+		if ip == nil || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+			t.Fatalf("bad address candidate %q in %v", addr, info.Addresses)
+		}
+		if i > 0 && info.Addresses[i-1] >= addr {
+			t.Fatalf("addresses not strictly sorted/deduped: %v", info.Addresses)
+		}
 	}
 	if info.HomeDir == "" || info.DefaultRoot != info.HomeDir {
 		t.Fatalf("home/default root: %+v", info)
