@@ -161,6 +161,16 @@ func assertPTYNonblock(t *testing.T, f *os.File) {
 	}
 }
 
+// blockedPTYPayload fills the slave input queue deterministically on
+// both Linux and Darwin: complete canonical lines accumulate in a
+// process that never reads stdin. A single newline-free line can be
+// discarded by the Darwin line discipline instead of blocking.
+func blockedPTYPayload(size int) []byte {
+	line := append(bytes.Repeat([]byte("x"), 63), '\n')
+	count := size / len(line)
+	return bytes.Repeat(line, count)
+}
+
 func testHub(t *testing.T) *TerminalHub {
 	t.Helper()
 	h := NewTerminalHub()
@@ -284,11 +294,13 @@ func TestPollPTYPipeRoundTripAndResize(t *testing.T) {
 
 // A descendant holding the slave open must not stop cancelRead from
 // waking the blocked poll reader with a deadline error (macOS close path).
+// The parent stays alive too: on Darwin a session leader exit can close
+// the PTY before the descendant is consulted.
 func TestPollPTYPipeCancelReadWithLingeringSlave(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "child.pid")
-	p, _, _ := startPollTestShell(t, "linger", "GO_AMATE_FAKE_PIDFILE="+pidFile)
+	p, _, _ := startPollTestShell(t, "lingerhold", "GO_AMATE_FAKE_PIDFILE="+pidFile)
 	out := startPollReadLoop(p)
-	out.waitFor(t, "linger-parent")
+	out.waitFor(t, "linger-hold")
 	pid := waitPIDFile(t, pidFile)
 	t.Cleanup(func() { cleanupPID(pid) })
 	time.Sleep(50 * time.Millisecond)
@@ -801,7 +813,7 @@ func TestTerminalDeleteUnblocksBlockedInput(t *testing.T) {
 	writeErr := make(chan error, 1)
 	go func() {
 		writeErr <- h.Input(info.ID, protocol.TerminalInputRequest{
-			Text: strings.Repeat("a", 1<<20),
+			Text: string(blockedPTYPayload(1 << 20)),
 		})
 	}()
 	select {
@@ -1100,7 +1112,7 @@ func TestTerminalLingeringDescendantBlockedWriteCancellation(t *testing.T) {
 	t.Cleanup(func() { cleanupPID(pid) })
 	term := h.lookup(info.ID)
 
-	payload := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("x"), 1<<20))
+	payload := base64.StdEncoding.EncodeToString(blockedPTYPayload(1 << 20))
 	writeDone := make(chan error, 1)
 	go func() {
 		writeDone <- h.Input(info.ID, protocol.TerminalInputRequest{Data: payload})
@@ -1163,7 +1175,7 @@ func TestAgyLingeringDescendantBlockedWriteCancellation(t *testing.T) {
 
 	writeDone := make(chan error, 1)
 	go func() {
-		writeDone <- ad.WriteRawPTY(bytes.Repeat([]byte("x"), 1<<20))
+		writeDone <- ad.WriteRawPTY(blockedPTYPayload(1 << 20))
 	}()
 	select {
 	case err := <-writeDone:
