@@ -4,6 +4,7 @@ package ui
 
 import (
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -16,15 +17,79 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 )
 
+func (a *App) emptyWorkspaceShortcuts() {
+	ui.DynamicOn(a.workspacesVer.Get, func(_ int) {
+		ws := a.workspaceList()
+		if len(ws) == 0 {
+			return
+		}
+		if len(ws) > 3 {
+			ws = ws[:3]
+		}
+		ui.Text(T("Workspaces")).Style(s.FontSize(11), s.FontWeight(s.Semibold),
+			s.TextColor(s.Palette.TextMuted), s.Width(s.Fill), s.Align(s.Start))
+		for _, w := range ws {
+			workspace := w
+			name := workspaceDisplayName(workspace)
+			ui.ButtonBase().Label(T("Start session in ") + name).
+				Style(s.Of(surfaceCard(8, 10), s.Width(s.Fill), s.Justify(s.Start),
+					s.Hover(s.Background(hoverColor)), microMotion())).
+				OnClick(func() { a.openNewSessionDialogAt(workspace.Path) }).Children(func() {
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Start), s.Gap(0)).Children(func() {
+					ui.Text(name).Style(s.FontSize(12), s.FontWeight(s.Medium),
+						s.SingleLine(true), s.Ellipsis("…"))
+					ui.Text(workspace.Path).Style(s.FontSize(10), s.Font("monospace"),
+						s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Ellipsis("…"))
+				})
+			})
+		}
+	})
+}
+
+func (a *App) emptyRecentConversations() {
+	ui.DynamicOn(a.sessionsVer.Get, func(_ int) {
+		list := append([]protocol.SessionInfo(nil), a.sessions.Peek()...)
+		if len(list) == 0 {
+			return
+		}
+		sort.SliceStable(list, func(i, j int) bool {
+			return list[i].UpdatedAt.After(list[j].UpdatedAt)
+		})
+		if len(list) > 3 {
+			list = list[:3]
+		}
+		ui.Text(T("Recent conversations")).Style(s.FontSize(11), s.FontWeight(s.Semibold),
+			s.TextColor(s.Palette.TextMuted), s.Width(s.Fill), s.Align(s.Start))
+		for _, item := range list {
+			si := item
+			title := sessionTitle(si)
+			ui.ButtonBase().Label(T("Open recent conversation: ") + title).
+				Style(s.Of(surfaceCard(8, 10), s.Width(s.Fill), s.Justify(s.Start),
+					s.Hover(s.Background(hoverColor)), microMotion())).
+				OnClick(func() { a.selectSession(si.ID) }).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Gap(7), s.Align(s.Center)).Children(func() {
+					ui.Text(title).Style(s.FontSize(12), s.FontWeight(s.Medium), s.Grow(1),
+						s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
+					ui.Text(statusLabel(si.Status)).Style(s.FontSize(10),
+						s.TextColor(s.Palette.TextMuted))
+				})
+			})
+		}
+	})
+}
+
 func (a *App) chatBody() {
 	ui.DynamicOn(a.activeID.Get, func(id string) {
 		if id == "" {
-			// Empty state: a centered raised card with the primary
+			// Empty state: workspace-first dashboard with recent
+			// conversations and workspace shortcuts, plus the primary
 			// actions, as in the welcome pane.
-			ui.Column().Style(fillStyle).Children(func() {
-				a.actionErrorStrip()
-				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					ui.Column().Style(s.Align(s.Center), s.Gap(12), s.Padding(28, 30),
+			ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				ui.Column().Style(s.MinHeight(s.Percent(100)), s.Width(s.Fill),
+					s.Align(s.Center), s.Justify(s.Center), s.Padding(16)).Children(func() {
+					a.actionErrorStrip()
+					ui.Column().Style(s.Align(s.Center), s.Gap(10), s.Padding(22, 24),
+						s.MaxWidth(460), s.Width(s.Fill),
 						s.Radius(16), s.Background(popoverColor),
 						s.BorderWidth(1), s.BorderColor(borderColor),
 						s.Shadow(shadowFloating)).Children(func() {
@@ -36,14 +101,19 @@ func (a *App) chatBody() {
 								return T("Choose a session, or create a new one.")
 							}
 							return T("Connect to amated, then choose or create a session.")
-						}).Style(muted)
-						ui.Row().Style(s.Gap(8)).Children(func() {
+						}).Style(muted, s.Wrap(true))
+						ui.Row().Style(s.Gap(8), s.Wrap(true), s.Justify(s.Center)).Children(func() {
 							ui.Show(func() bool { return !a.online.Get() }, func() {
 								primaryButton("Connect").OnClick(a.openConnectDialog)
 							})
 							ui.Show(func() bool { return a.online.Get() }, func() {
 								primaryButton("New session").OnClick(a.openNewSessionDialog)
+								ghostButton("Past conversations").OnClick(a.openHistory)
 							})
+						})
+						ui.Show(func() bool { return a.online.Get() }, func() {
+							a.emptyWorkspaceShortcuts()
+							a.emptyRecentConversations()
 						})
 					})
 				})

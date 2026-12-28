@@ -37,6 +37,7 @@ func main() {
 		os.Exit(code)
 	}
 	a := amateui.NewApp()
+	a.SetPreferredLanguagesSource(mygo.App.PreferredLanguages)
 	// Persisted hosts/settings; degrades to memory-only where the
 	// platform has no config dir.
 	store := config.Open()

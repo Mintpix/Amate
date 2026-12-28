@@ -671,15 +671,23 @@ func (s *Store) SetCustomCwd(path string) error {
 	return s.update(func(c *Config) { c.CustomCwd = path })
 }
 
-// Language returns the persisted interface language ("en" or "zh-CN").
+// Language returns the persisted interface language ("en" or "zh-CN"),
+// or "" when the user has not chosen one yet so first run can follow the
+// system preferred languages.
 func (s *Store) Language() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.cfg.Language == "zh-CN" {
 		return "zh-CN"
 	}
-	return "en"
+	if s.cfg.Language == "en" {
+		return "en"
+	}
+	return ""
 }
+
+// HasLanguage reports whether the interface language was explicitly saved.
+func (s *Store) HasLanguage() bool { return s.Language() != "" }
 
 // SetLanguage persists the interface language.
 func (s *Store) SetLanguage(v string) error {

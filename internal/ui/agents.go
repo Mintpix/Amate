@@ -174,7 +174,6 @@ func (a *App) settingsAgents() {
 		ui.Box().Style(s.Height(1), s.Background(borderColor))
 		a.anchorBlock("agents-paths", a.settingsAgentPaths)
 		a.anchorBlock("agent-skill", a.settingsSkill)
-		a.settingsExternalApps()
 		ui.Box().Style(s.Height(1), s.Background(borderColor))
 		a.anchorBlock("agent-defaults", func() {
 			ui.Column().Style(surfaceCard(14, 14), s.Width(s.Fill), s.Gap(10)).Children(func() {

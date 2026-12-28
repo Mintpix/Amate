@@ -80,9 +80,33 @@ func densityKey(idx int) string {
 	}
 }
 
+// systemLanguage picks the first supported language from the user's
+// preferred tags; anything unmatched falls back to English.
+func systemLanguage(preferred func() []string) string {
+	if preferred == nil {
+		return LangEnglish
+	}
+	for _, tag := range preferred() {
+		low := strings.ToLower(strings.TrimSpace(tag))
+		if low == "" {
+			continue
+		}
+		if strings.HasPrefix(low, "zh") {
+			return LangChinese
+		}
+		if strings.HasPrefix(low, "en") {
+			return LangEnglish
+		}
+	}
+	return LangEnglish
+}
+
 // loadExtendedPrefs loads the preference fields added after v0.2.9.
 func (a *App) loadExtendedPrefs(s *config.Store) {
 	lang := s.Language()
+	if lang == "" {
+		lang = systemLanguage(a.preferredLanguages)
+	}
 	setUILanguage(lang)
 	a.languageSel.Set(languageIndex(lang))
 	a.codeFontSel.Set(s.CodeFontSize())

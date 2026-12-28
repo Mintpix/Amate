@@ -156,9 +156,6 @@ func (a *App) settingsExternalApps() {
 			})
 			ui.TextInput(a.fmOpenIn).Placeholder(T("File manager command (optional, {path})")).
 				Label(T("File manager")).Style(s.Width(s.Fill))
-			ui.Switch(a.openAtLogin, T("Open at login"))
-			ui.Switch(a.keepServerRun, T("Keep server running after quit"))
-			ui.Text(T("Keep server running starts an independent background daemon that survives quitting Amate; restart the local server when switching this option.")).Style(smallMuted)
 		})
 	})
 }
@@ -182,6 +179,9 @@ func (a *App) settingsServerAdmin() {
 				ui.Text(fmt.Sprintf("pi: %s · agy: %s", info.PiPath, info.AgyPath)).Style(smallMuted, s.Wrap(true))
 			})
 			ui.Show(func() bool { return a.localAvailable() }, func() {
+				ui.Switch(a.openAtLogin, T("Open at login"))
+				ui.Switch(a.keepServerRun, T("Keep server running after quit"))
+				ui.Text(T("Keep server running starts an independent background daemon that survives quitting Amate; restart the local server when switching this option.")).Style(smallMuted)
 				ui.Row().Style(s.Wrap(true), s.Gap(8)).Children(func() {
 					ghostPillButton("Restart local server").Label(T("Restart local server and reconnect")).
 						OnClick(func() {

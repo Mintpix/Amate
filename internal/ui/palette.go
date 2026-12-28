@@ -234,6 +234,8 @@ type settingsSearchEntry struct {
 
 var settingsSearchIndex = []settingsSearchEntry{
 	{"Connections & saved hosts", 0, "daemon url token host local remote switch test", "connections"},
+	{"Server administration", 0, "restart local server test daemon startup login background", "server-admin"},
+	{"External editors and file manager", 0, "editor command file manager {path} open at login keep server running", "external-apps"},
 	{"Appearance & themes", 1, "dark light color scheme tokens", "theme"},
 	{"Interface language", 1, "english chinese language locale 语言 中文", "language"},
 	{"Interface density", 1, "compact comfortable spacious spacing", "density"},

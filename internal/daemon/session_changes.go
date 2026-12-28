@@ -1,3 +1,5 @@
+//go:build !android && !ios
+
 package daemon
 
 import "sync"

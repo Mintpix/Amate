@@ -370,6 +370,8 @@ func renderServerAdminShot(t *testing.T, dir string) {
 	a, _, tt := fullShotSeed(t, 1280, 800, false, nil)
 	click(t, tt, "Settings")
 	waitUI(t, tt, func() bool { return a.settingsOpen.Peek() })
+	click(t, tt, "Advanced")
+	waitUI(t, tt, func() bool { return textsHave(tt, "Server administration") })
 	scrollSettingsToLabel(t, tt, "Server administration")
 	saveShot(t, tt, dir, "76-desktop-server-administration.png", 1280, 800)
 }

@@ -313,6 +313,11 @@ type App struct {
 	// view applies it as a zoom factor.
 	fontSizeSel *ui.Signal[float32]
 	languageSel *ui.Signal[int]
+	// preferredLanguages supplies the OS preferred language tags; first run
+	// follows them until the user explicitly picks a language.
+	preferredLanguages func() []string
+	// advancedOpen reveals rare settings sections inside Connections.
+	advancedOpen *ui.Signal[bool]
 	// Extended preference signals (v0.2.10): code/terminal font size,
 	// reduced motion, composer/chat defaults, sidebar badges, cwd policy
 	// and reset/feedback state.
@@ -503,6 +508,7 @@ func NewApp() *App {
 		onboardErr:         ui.NewSignal(""),
 		reconnecting:       ui.NewSignal(false),
 		reconnectGrace:     5,
+		advancedOpen:       ui.NewSignal(false),
 		connTick:           time.Second,
 		connActivePoll:     5 * time.Second,
 		connIdlePoll:       30 * time.Second,
@@ -524,6 +530,12 @@ func NewApp() *App {
 func Wide(width float32) bool { return width >= narrowBelow }
 
 func (a *App) SetBackend(b Backend) { a.backend = b }
+
+// SetPreferredLanguagesSource supplies system preferred language tags
+// (from the host app) for first-run language detection.
+func (a *App) SetPreferredLanguagesSource(fn func() []string) {
+	a.preferredLanguages = fn
+}
 
 // SetConfigStore attaches the persisted settings/hosts store. Headless
 // tests leave it nil: no saved hosts, nothing written to disk.

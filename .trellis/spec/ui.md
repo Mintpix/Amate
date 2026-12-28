@@ -157,8 +157,11 @@ Local 显式传入带平台引号的 agy hook 命令。
   `← Back` 与右上角 `×` 均可关闭并清理编辑态。Connections 顶置只读 **`Local (This Machine)`**（带
   `Built-in` 标记，不可删，非激活时提供 `Switch to Local`），其下
   为已保存局域网主机（唯一 Active 标记 / 非激活时 Connect / Edit /
-  Test / Delete）与新增/编辑表单（保存也走 intentSave）；完整
-  分区细节见下文“Settings 中心”一节。
+  Test / Delete）与新增/编辑表单（保存也走 intentSave）；新增
+  主机表单下方是默认折叠的 `Advanced` 区，收纳外部编辑器/文件
+  管理器、登录启动、退出后保持服务器运行与服务器管理；设置
+  搜索或命令面板跳到 `server-admin`/`external-apps` 时自动展开
+  该区。完整分区细节见下文“Settings 中心”一节。
 - 侧栏 Host 区：顶行仅显示状态点（绿/琥珀/灰）+ 主机名 + 连接/
   刷新图标。**Local 已连接时合并为唯一可点击的当前主机行**
   （标签 `Local host: Local (This Machine)`，点击已激活 Local 为
@@ -179,8 +182,10 @@ Local 显式传入带平台引号的 agy hook 命令。
 区归属左侧栏**（状态点+主机名+Connect+Refresh 图标，桌面端
 Local 已连接时合并为单行、远程时置顶切换行），标题栏不重复；`+` 新建会话为顶栏唯一入口
 （宽屏 Sessions 分区头不重复，仅手机抽屉保留）；空工作区（在线
-无会话）显示“Choose a session, or create a new one.” + New
-session，Offline/Setup 卡替换整个工作区容器。侧栏底部 36 DIP
+且未选中会话）显示“Choose a session, or create a new one.”，
+并在在线时直接列出最多 3 个 Recent conversations（点击选中会话）
+与 Workspaces 快捷入口（点击以该工作区目录打开 New session）；
+Offline/Setup 卡替换整个工作区容器。侧栏底部 36 DIP
 footer（顶边分隔线：设置/主题切换/连接状态词）。检查器
 首行统一 28 DIP `viewer_header`（图标+名称+分支/路径元信息+刷
 新+关闭）。连接与新建会话表单为 `ui.Dialog` 弹窗。
@@ -379,7 +384,9 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   主机支持添加/编辑/删除/连接（`Active` 仅由 `connectedURL` 判
   定）与 `Test` 健康检查；测试结果按主机名回显 `Connected · N ms`
   （附真实延迟）或失败详情，不暴露令牌；删除主机会清理该端点的
-  上次工作目录记忆。
+  上次工作目录记忆。`Advanced` 折叠区默认收起，包含外部编辑器/
+  文件管理器命令、`Open at login`、`Keep server running after quit`
+  与 `Server administration`（主机信息、重启/测试本地 daemon）。
 - **Appearance**：五套持久化主题 `github-dark`（默认）、
   `tokyo-night`、`catppuccin-mocha`、`gruvbox-dark`、
   `github-light`，每张主题卡带色块预览；点击即时调用
@@ -529,8 +536,10 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
 - **退出保护**：桌面 `OnBeforeQuit` 在存在运行中/待审批会话或未发送草稿时阻止普通退出并
   显示确认对话框（`Quit Amate?` / `Cancel` / `Quit anyway`）；确认后放行并调用 `App.Quit`。
   OS 会话结束（`SessionEnding`）不可阻止也不弹框；取消退出不触发回调。
-- **界面语言**：Appearance 的 Interface language 持久化 `en`/`zh-CN`，
-  切换后刷新界面；当前支持英语和简体中文，不宣称覆盖参考实现的四种语言。
+- **界面语言**：首次运行未保存语言偏好时通过 `mygo.App.PreferredLanguages()`
+  推导（任何 `zh*` → `zh-CN`，其余 → `en`），仅在用户于 Appearance
+  显式选择后持久化 `en`/`zh-CN` 并刷新界面；已有偏好始终优先。
+  当前支持英语和简体中文，不宣称覆盖参考实现的四种语言。
   `T`/`Tf` 与共享控件 helper（按钮、图标可访问名、`fieldLabel`、
   `directoryField`、对话框标题等）调用点由 `i18n_test.go` 的 AST 扫描纳入
   中文目录校验：所有被翻译的字符串字面量必须存在非空 `zh-CN` 条目；
@@ -708,15 +717,15 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   RPC 的 `images` 图片块；用户消息事件带图片元数据，聊天内用
   `ui.DecodeBitmap` 缓存渲染缩略图并可点击打开图片预览对话框。agy 会话
   不显示附加按钮，daemon 对非 pi runtime 返回 unsupported。
-- **界面语言**：Appearance 的中/英切换持久化 `Language`，所有界面字面量
-  通过 `T`/`Tf` 或共享控件 helper 翻译；AST 测试同时扫描 `T`/`Tf` 与 helper
-  调用点的字符串字面量并校验非空 `zh-CN` 条目，技术性路径/品牌/命令/OS 指标除外。
-- **外部编辑器与服务器**：Agents 页可添加/删除自定义编辑器（写入
-  `config.json` 的 `editors`，重名校验并出现在 Open in）、持久化自定义文件
-  管理器命令、`Open at login`（main.go 调用 `mygo.App.SetOpenAtLogin`）与
-  keep-server 偏好；Connections 页显示本地/远程服务器状态、host 信息并
-  可重启本地 daemon 后自动重连（main.go 重建 in-process daemon 并
-  `UpdateLocalEndpoint`）。keep-server 通过隐藏子进程 `--local-daemon` 启动独立
+- **界面语言**：首次运行默认语言来自系统首选语言，只有用户显式选择才写入
+  `Language`；所有界面字面量通过 `T`/`Tf` 或共享控件 helper 翻译；AST 测试
+  同时扫描 `T`/`Tf` 与 helper 调用点的字符串字面量并校验非空 `zh-CN` 条目，
+  技术性路径/品牌/命令/OS 指标除外。
+- **外部编辑器与服务器**：Connections → Advanced 可添加/删除自定义编辑器
+  （写入 `config.json` 的 `editors`，重名校验并出现在 Open in）、持久化自定义
+  文件管理器命令、`Open at login`（main.go 调用 `mygo.App.SetOpenAtLogin`）与
+  keep-server 偏好；同区显示本地/远程服务器状态、host 信息并可重启本地 daemon
+  后自动重连（main.go 重建 in-process daemon 并 `UpdateLocalEndpoint`）。keep-server 通过隐藏子进程 `--local-daemon` 启动独立
   后台 daemon 并写入 endpoint 状态文件，重启本地服务器即可在进程内/后台
   模式间切换。
 

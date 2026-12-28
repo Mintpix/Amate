@@ -419,7 +419,26 @@ func (a *App) settingsConnections() {
 			})
 		})
 	})
-	a.settingsServerAdmin()
+	ui.Column().Style(s.Width(s.Fill), s.MaxWidth(560), s.Gap(8)).Children(func() {
+		ui.ButtonBase().Label(T("Advanced")).Style(s.Of(surfaceCard(10, 12), s.Width(s.Fill),
+			s.Justify(s.Start), s.Hover(s.Background(hoverColor)))).
+			OnClick(func() { a.advancedOpen.Set(!a.advancedOpen.Peek()) }).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.Text(T("Advanced")).Style(s.FontWeight(s.Semibold))
+				ui.Spacer()
+				ui.Text(func() string {
+					if a.advancedOpen.Get() {
+						return T("Hide")
+					}
+					return T("Show")
+				}).Style(smallMuted)
+			})
+		})
+		ui.Show(a.advancedOpen.Get, func() {
+			a.settingsExternalApps()
+			a.settingsServerAdmin()
+		})
+	})
 }
 
 // reloadHosts bumps the list version so the saved-host section rebuilds.

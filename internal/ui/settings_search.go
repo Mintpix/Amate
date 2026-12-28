@@ -10,6 +10,9 @@ import (
 // openSettingsControl opens the owning tab and scrolls its matching
 // control into view, so search results land on the actual setting.
 func (a *App) openSettingsControl(tab int, anchor string) {
+	if anchor == "server-admin" || anchor == "external-apps" {
+		a.advancedOpen.Set(true)
+	}
 	a.openSettings(tab)
 	a.settingsSearch.Set("")
 	a.settingsFocusLabel.Set(anchor)
