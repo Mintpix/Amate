@@ -282,7 +282,7 @@ func (a *App) connectionTick(gen int, b Backend) {
 		a.persistActiveDraft()
 	}
 	a.debounceReadingPosition()
-	if a.hasSessionEventsCapability() {
+	if a.hasSessionEventsCapability() && a.eventsLive {
 		return
 	}
 	interval := a.connIdlePoll
@@ -332,6 +332,28 @@ func (a *App) debounceReadingPosition() {
 	a.readSavedID, a.readSavedY = id, y
 }
 
+// openSessionEvents marks the stream confirmed-live on the UI thread
+// and refreshes once; polling is skipped only while this flag is true.
+func (a *App) openSessionEvents(gen int, b Backend) {
+	a.post(func() {
+		if !a.live(gen) {
+			return
+		}
+		a.eventsLive = true
+		a.queueChangeRefresh(gen, b)
+	})
+}
+
+// closeSessionEvents clears the confirmed-live flag when the stream
+// returns, so adaptive polling covers the reconnect window.
+func (a *App) closeSessionEvents(gen int) {
+	a.post(func() {
+		if a.live(gen) {
+			a.eventsLive = false
+		}
+	})
+}
+
 func (a *App) queueChangeRefresh(gen int, b Backend) {
 	if !a.changeQueued.CompareAndSwap(false, true) {
 		return
@@ -374,15 +396,16 @@ func (a *App) startSessionEvents(gen int, b Backend) {
 			_ = eb.StreamSessionsChanged(ctx, func() {
 				failures = 0
 				backoff = time.Second
-				a.queueChangeRefresh(gen, b)
+				a.openSessionEvents(gen, b)
 			}, func() {
 				failures = 0
 				backoff = time.Second
-				a.queueChangeRefresh(gen, b)
+				a.openSessionEvents(gen, b)
 			})
 			if ctx.Err() != nil {
 				return
 			}
+			a.closeSessionEvents(gen)
 			failures++
 			if failures >= 3 {
 				a.post(func() {

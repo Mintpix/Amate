@@ -302,6 +302,7 @@ func (a *App) beginWith(b Backend, req connectReq) {
 	a.healthChecking.Store(false)
 	a.eventsForGen = 0
 	a.eventsDisabled = false
+	a.eventsLive = false
 	a.loopGen = 0
 	a.lastPoll = time.Time{}
 	a.lastDraftFlush = time.Time{}

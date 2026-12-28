@@ -4,6 +4,8 @@ package daemon
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -98,4 +100,58 @@ func TestGlobalSessionEventsStream(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("events stream did not stop on cancel")
 	}
+}
+
+// The global events route is protected by the same Bearer auth as the
+// rest of the API and does not accept ?token= (it is not a session
+// stream route).
+func TestGlobalEventsRequiresBearer(t *testing.T) {
+	dir := t.TempDir()
+	store, err := NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewManager(store, ManagerOptions{DaemonURL: "http://daemon.test"})
+	ts := httptest.NewServer(NewServer(mgr, "secret-token").Handler())
+	defer func() {
+		ts.Close()
+		mgr.Close(context.Background())
+	}()
+
+	resp, err := http.Get(ts.URL + "/api/v1/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("no bearer status = %d, want 401", resp.StatusCode)
+	}
+
+	resp, err = http.Get(ts.URL + "/api/v1/events?token=secret-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("query token status = %d, want 401", resp.StatusCode)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/api/v1/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer secret-token")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("bearer status = %d, want 200", resp.StatusCode)
+	}
+	if got := resp.Header.Get("Content-Type"); got != "text/event-stream" {
+		t.Fatalf("content-type = %q", got)
+	}
+	cancel()
 }

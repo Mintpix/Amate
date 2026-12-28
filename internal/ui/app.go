@@ -106,6 +106,7 @@ type App struct {
 	healthChecking atomic.Bool
 	eventsForGen   int
 	eventsDisabled bool
+	eventsLive     bool
 	loopGen        int
 	lastPoll       time.Time
 	lastDraftFlush time.Time
