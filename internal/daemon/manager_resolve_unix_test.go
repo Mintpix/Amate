@@ -13,16 +13,23 @@ import (
 	"amate/internal/protocol"
 )
 
-func waitFileText(t *testing.T, path string, timeout time.Duration) string {
+// waitFileLines waits until path has at least minLines complete
+// newline-terminated lines. Shell helpers write their lines in several
+// printf calls, so returning on the first non-empty read can observe a
+// half-written argument list on fast hosts.
+func waitFileLines(t *testing.T, path string, minLines int, timeout time.Duration) string {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		if data, err := os.ReadFile(path); err == nil && len(data) > 0 {
-			return string(data)
+		if data, err := os.ReadFile(path); err == nil && len(data) > 0 && data[len(data)-1] == '\n' {
+			text := string(data)
+			if len(strings.Split(strings.TrimSuffix(text, "\n"), "\n")) >= minLines {
+				return text
+			}
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatalf("file %s never appeared", path)
+	t.Fatalf("file %s never reached %d lines", path, minLines)
 	return ""
 }
 
@@ -48,7 +55,7 @@ func TestManagerPiPathOverrideReachesRealAdapter(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("create session with PiPath override: %v", err)
 	}
-	got := waitFileText(t, argsFile, 5*time.Second)
+	got := waitFileLines(t, argsFile, 2, 5*time.Second)
 	lines := strings.Split(strings.TrimSpace(got), "\n")
 	if len(lines) < 2 || lines[0] != "--mode" || lines[1] != "rpc" {
 		t.Fatalf("child args = %q, want --mode rpc", got)
@@ -107,7 +114,7 @@ func TestManagerMiseShimLaunchWithMinimalPATH(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("create session via mise shim: %v", err)
 	}
-	got := waitFileText(t, marker, 5*time.Second)
+	got := waitFileLines(t, marker, 3, 5*time.Second)
 	lines := strings.Split(strings.TrimSpace(got), "\n")
 	if len(lines) < 3 {
 		t.Fatalf("shim launch output = %q, want cwd plus --mode rpc", got)
