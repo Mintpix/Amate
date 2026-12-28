@@ -471,7 +471,20 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   Terminal。关闭只读历史只在本地取消流并移除线程，不发送
   `DELETE /api/v1/sessions/{id}`；此时会话关闭控件/命令面板使用
   `Close history` 文案，live 运行时使用 `Stop agent`（先确认），运行中回合的
-  `Stop` 只中断当前回合（`Abort`），不停止会话运行时。历史对话框正在加载或加载失败时
+  `Stop` 只中断当前回合（`Abort`），不停止会话运行时。
+  生命周期边界保持明确：`Stop agent`/`DELETE` 终止运行时但保留转录
+  与元数据并转为只读历史；`Abort` 只打断当前回合；`Close history`
+  只关闭本地视图与 SSE，不删除后端记录；`Archive conversation`/
+  `ArchiveSession` 是可逆地从默认侧栏隐藏，仍可在 `Past conversations`
+  搜索、打开并 `Restore to sidebar`；当前 API/UI 没有永久删除对话转录
+  的操作，停止、关闭视图和归档都不得删除 `sessions/<id>` 数据。
+  只读历史页脚提供 `New conversation with summary`：打开
+  新建会话对话框并预填从已保存 User/Assistant 转录生成的可编辑摘要
+  （最多最近 8 段，随当前界面语言生成），可修改摘要、名称、目录与
+  agent；创建新会话时摘要只进入新会话的未发送 composer 草稿，绝不
+  自动调用 prompt，原会话继续保留为只读历史。Pi 与 Agy 都可原地恢复
+  时优先 `Continue conversation`，摘要交接保留为无法恢复时的回退路径，
+  两者不会混淆。历史对话框正在加载或加载失败时
   不显示“没有历史”空态，只呈现错误与 Retry。`Ctrl/Cmd+K` 与
   `Ctrl/Cmd+Shift+P` 打开命令面板，过滤并执行动作、设置分区/setting
   跳转（打开对应设置页签）和会话跳转；从 Settings 执行非设置命令时
@@ -708,17 +721,30 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
 50 条分页截断侧栏；失败/不完整刷新不会驱逐现有会话行。
 `SearchSessions`（历史搜索）额外带 `include_archived=1`；另有
 `ResumeSession("id")` 与 `ArchiveSession(id, archived)`。
-- **对话生命周期与恢复（v0.2.14）**：侧栏默认列表来自
+- **对话生命周期与恢复**：侧栏默认列表来自
 `ListConversations`，重启后的已停止会话仍显示并可直接点击打开为
-只读历史（不依赖 Past conversations）；`interrupted` 的 pi 会话在
-只读页脚展示重启说明并提供 `Continue conversation` 调用
-`ResumeSession` 原地恢复（agy 仅提示新建会话，不显示继续）；
+只读历史（不依赖 Past conversations）；`interrupted` 的 pi 会话与
+已捕获 `native_conversation_id` 的 agy 会话在只读页脚展示重启/停止
+说明并提供 `Continue conversation` 调用 `ResumeSession` 原地恢复；
+pi 原生上下文缺失或 agy 没有 conversation ID 时恢复请求会得到明确的
+409 错误并提示改用摘要新建。所有只读历史（包括 pi 恢复失败回退）在
+历史事件回放完成后提供 `New conversation with summary`：从末尾向前
+只取最近 8 段有效 User/Assistant 转录（单段最多 1200 个 UTF-8 rune，
+不复制整段超长消息）生成当前界面语言的可编辑摘要，仅预填新会话草稿
+而不自动发送、不修改原会话。摘要弹窗由独立 handoff 模式控制（清空
+摘要文本不会隐藏编辑框），历史回放成功前不会显示摘要按钮，直接调用
+也会提示仍在加载；创建请求期间继续编辑的摘要文本在请求完成时捕获为
+新会话草稿。窄屏下历史页脚按钮自动换行，`Continue conversation` 与
+摘要交接都保持在视口内可点击；
 已归档会话只在 `Past conversations` 可见，打开后可
 `Restore to sidebar`。已停止行关闭按钮为 `Archive conversation`
 （隐藏而不 DELETE，失败可 Retry），live 行为 `Stop agent` 并先弹
 `Stop agent?` 确认框（Cancel 不发送请求）；运行中回合的 `Stop`
-仍只 `Abort` 当前回合。上次选中的会话按主机持久化并在每次连接
-刷新后恢复，未发送草稿按主机/会话持久化（切会话、发送失败回填、
+仍只 `Abort` 当前回合。Stop 成功后不删除侧栏行也不清空查看：活动会话
+原地转为只读历史（保留转录、待查看内容与草稿信号），后台会话更新为
+stopped 行；草稿继续持久化，Continue 恢复会话时回填同一草稿；关闭
+只读历史视图前也先持久化当前草稿。上次选中的会话按主机持久化并在每次
+连接刷新后恢复，未发送草稿按主机/会话持久化（切会话、发送失败回填、
 5 秒轮询与 `Close` 时写盘）并在重开客户端后自动回填。
 - **连接失败分类与重连宽限（v0.2.14）**：`connFailure` 将 HTTP 401/403
 显示为 `Token rejected by <host>`，其他 HTTP 错误显示状态码，网络

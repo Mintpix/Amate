@@ -3,6 +3,7 @@ package ui
 import (
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"amate/internal/config"
@@ -113,7 +114,9 @@ func TestStopAgentRequiresConfirmation(t *testing.T) {
 		deleted := append([]string(nil), m.deleted...)
 		m.mu.Unlock()
 		return len(deleted) == 1 && deleted[0] == "s-3" &&
-			!textsHave(tt, "Session: Repo two")
+			textsHave(tt, "Session: Repo two") &&
+			textsHave(tt, "Archive conversation: Repo two") &&
+			a.sessionReadOnly("s-3")
 	})
 }
 
@@ -173,6 +176,80 @@ func TestPhoneNewlineButtonInsertsWithoutSending(t *testing.T) {
 	})
 }
 
+// A stopped agy conversation has no reliable native resume path, so it
+// offers an editable summary handoff in a new conversation. Creating
+// the handoff must only prefill a draft, never send it or touch the
+// original stored conversation.
+func TestStoppedAgyOffersEditableSummaryHandoff(t *testing.T) {
+	a, m, _, _, tt := seedSettingsApp(t, func(_ *config.Store, mb *mockBackend) {
+		mb.history = []protocol.SessionInfo{{
+			ID: "h-agy", Name: "Old agy", Agent: protocol.AgentAgy,
+			Cwd: "/repo", Status: protocol.StatusStopped,
+		}}
+		mb.events["h-agy"] = []protocol.Event{
+			{Seq: 1, SessionID: "h-agy", Type: protocol.EventUserMessage, Text: "Plan the migration"},
+			{Seq: 2, SessionID: "h-agy", Type: protocol.EventTextDone, Text: "Migration plan ready"},
+		}
+	})
+	waitUI(t, tt, func() bool { return textsHave(tt, "Session: Old agy") })
+	click(t, tt, "Session: Old agy")
+	waitUI(t, tt, func() bool {
+		return a.activeID.Peek() == "h-agy" &&
+			textsHave(tt, "New conversation with summary") &&
+			textsHave(tt, "Migration plan ready")
+	})
+	click(t, tt, "New conversation with summary")
+	waitUI(t, tt, func() bool {
+		return a.newSessDlg.Peek() &&
+			strings.Contains(a.newSessSummary.Peek(), "Plan the migration") &&
+			strings.Contains(a.newSessSummary.Peek(), "Migration plan ready") &&
+			textsHave(tt, "Conversation summary (editable, not sent automatically)")
+	})
+	if got := a.newAgentSel.Peek(); got != 1 {
+		t.Fatalf("summary handoff agent selector = %d, want agy", got)
+	}
+	typeInto(t, tt, "Conversation summary", "Edited handoff summary")
+	waitUI(t, tt, func() bool { return a.newSessSummary.Peek() == "Edited handoff summary" })
+	click(t, tt, "Create session")
+	newID := ""
+	waitUI(t, tt, func() bool {
+		newID = a.activeID.Peek()
+		return newID != "" && newID != "h-agy" &&
+			a.composer.Peek() == "Edited handoff summary" && !a.activeReadOnly()
+	})
+	m.mu.Lock()
+	reqs := append([]protocol.CreateSessionRequest(nil), m.createReqs...)
+	prompts := append([]string(nil), m.prompts...)
+	deleted := append([]string(nil), m.deleted...)
+	archived := append([]string(nil), m.archived...)
+	history := append([]protocol.SessionInfo(nil), m.history...)
+	m.mu.Unlock()
+	if len(reqs) != 1 || reqs[0].Agent != protocol.AgentAgy || reqs[0].Cwd != "/repo" {
+		t.Fatalf("create requests = %+v, want agy in /repo", reqs)
+	}
+	if len(prompts) != 0 {
+		t.Fatalf("summary handoff auto-sent prompts: %v", prompts)
+	}
+	if len(deleted) != 0 || len(archived) != 0 {
+		t.Fatalf("summary handoff mutated original conversation: deleted=%v archived=%v", deleted, archived)
+	}
+	if a.threads["h-agy"] == nil {
+		t.Fatal("original conversation thread was removed")
+	}
+	foundOriginal := false
+	for _, h := range history {
+		if h.ID == "h-agy" {
+			foundOriginal = true
+		}
+	}
+	if !foundOriginal {
+		t.Fatalf("original conversation disappeared from history: %+v", history)
+	}
+	if a.drafts[newID] != "Edited handoff summary" {
+		t.Fatalf("handoff draft = %q, want edited summary", a.drafts[newID])
+	}
+}
+
 // The last selected conversation and its unsent draft survive closing
 // and reopening the client on the same host.
 func TestDraftAndLastSessionSurviveReopen(t *testing.T) {
@@ -218,5 +295,199 @@ func TestDraftAndLastSessionSurviveReopen(t *testing.T) {
 	click(t, tt2, "Session: Repo one")
 	waitUI(t, tt2, func() bool {
 		return a2.activeID.Peek() == "s-1" && a2.composer.Peek() == "unsent words"
+	})
+}
+
+// A stopped agy conversation with a hook-captured conversation ID can be
+// resumed in place, while the summary handoff remains available as a
+// fallback.
+func TestStoppedAgyWithConversationIDOffersContinue(t *testing.T) {
+	a, m, _, _, tt := seedSettingsApp(t, func(_ *config.Store, mb *mockBackend) {
+		mb.sessions = nil
+		mb.history = []protocol.SessionInfo{{
+			ID: "h-agy-native", Name: "Native agy", Agent: protocol.AgentAgy,
+			Cwd: "/repo", Status: protocol.StatusStopped,
+			NativeConversationID: "conv-agy-existing",
+		}}
+		mb.events["h-agy-native"] = []protocol.Event{
+			{Seq: 1, SessionID: "h-agy-native", Type: protocol.EventUserMessage, Text: "Old question"},
+		}
+	})
+	waitUI(t, tt, func() bool { return textsHave(tt, "Session: Native agy") })
+	click(t, tt, "Session: Native agy")
+	waitUI(t, tt, func() bool {
+		return a.activeID.Peek() == "h-agy-native" &&
+			textsHave(tt, "Continue conversation") &&
+			textsHave(tt, "New conversation with summary")
+	})
+	click(t, tt, "Continue conversation")
+	waitUI(t, tt, func() bool {
+		id := a.activeID.Peek()
+		return id == "h-agy-native" && !a.sessionReadOnly(id)
+	})
+	m.mu.Lock()
+	resumed := append([]string(nil), m.resumed...)
+	m.mu.Unlock()
+	if len(resumed) != 1 || resumed[0] != "h-agy-native" {
+		t.Fatalf("resumed sessions = %v, want h-agy-native", resumed)
+	}
+}
+
+// A handoff summary is only offered after historical replay succeeds and
+// edits typed while CreateSession is in flight are preserved as the new
+// conversation's draft.
+func TestHandoffSummaryWaitsForReplayAndKeepsCreateEdits(t *testing.T) {
+	a, m, _, _, tt := seedSettingsApp(t, func(_ *config.Store, mb *mockBackend) {
+		mb.history = []protocol.SessionInfo{{
+			ID: "h-agy-replay", Name: "Replay agy", Agent: protocol.AgentAgy,
+			Cwd: "/repo", Status: protocol.StatusStopped,
+		}}
+		mb.events["h-agy-replay"] = []protocol.Event{
+			{Seq: 1, SessionID: "h-agy-replay", Type: protocol.EventUserMessage, Text: "Plan the migration"},
+			{Seq: 2, SessionID: "h-agy-replay", Type: protocol.EventTextDone, Text: "Migration plan ready"},
+		}
+		mb.eventsErr = map[string]error{"h-agy-replay": errors.New("daemon offline")}
+	})
+	waitUI(t, tt, func() bool { return textsHave(tt, "Session: Replay agy") })
+	click(t, tt, "Session: Replay agy")
+	waitUI(t, tt, func() bool {
+		return a.activeID.Peek() == "h-agy-replay" &&
+			textsHave(tt, "Could not load conversation: daemon offline")
+	})
+	if textsHave(tt, "New conversation with summary") {
+		t.Fatal("summary action appeared before historical replay succeeded")
+	}
+	// Direct call also refuses to summarize an unreplayed thread.
+	a.openSummaryNewSession()
+	tt.Frame()
+	if a.newSessDlg.Peek() || !strings.Contains(a.actionErr.Peek(), "still loading") {
+		t.Fatalf("unreplayed summary opened dialog=%v err=%q", a.newSessDlg.Peek(), a.actionErr.Peek())
+	}
+	a.clearActionError()
+	m.mu.Lock()
+	m.eventsErr = nil
+	m.mu.Unlock()
+	// Re-selecting restarts replay in this mock app.
+	click(t, tt, "Session: Replay agy")
+	waitUI(t, tt, func() bool {
+		return textsHave(tt, "Migration plan ready") &&
+			textsHave(tt, "New conversation with summary")
+	})
+	a.SetAsync(true)
+	gate := make(chan struct{})
+	entered := make(chan struct{}, 1)
+	m.mu.Lock()
+	m.createGate = gate
+	m.createEntered = entered
+	m.mu.Unlock()
+	click(t, tt, "New conversation with summary")
+	waitUI(t, tt, func() bool {
+		return a.newSessDlg.Peek() && a.newSessHandoff.Peek()
+	})
+	click(t, tt, "Create session")
+	waitUI(t, tt, func() bool { return a.newSessBusy.Peek() })
+	<-entered
+	typeInto(t, tt, "Conversation summary", "Edited while creating")
+	waitUI(t, tt, func() bool { return a.newSessSummary.Peek() == "Edited while creating" })
+	close(gate)
+	newID := ""
+	waitUI(t, tt, func() bool {
+		newID = a.activeID.Peek()
+		return newID != "" && newID != "h-agy-replay" &&
+			!a.newSessDlg.Peek() && a.composer.Peek() == "Edited while creating"
+	})
+	if a.drafts[newID] != "Edited while creating" {
+		t.Fatalf("in-flight summary edit lost: %q", a.drafts[newID])
+	}
+}
+
+// Stopping a live session keeps its sidebar row, transcript, and unsent
+// draft; Continue restores the same draft into the composer.
+func TestStopPreservesHistoryTranscriptAndDraft(t *testing.T) {
+	a, m, _, _, tt := seedSettingsApp(t, func(_ *config.Store, mb *mockBackend) {
+		mb.events["s-1"] = []protocol.Event{
+			{Seq: 1, SessionID: "s-1", Type: protocol.EventUserMessage, Text: "keep this question"},
+			{Seq: 2, SessionID: "s-1", Type: protocol.EventTextDone, Text: "keep this answer"},
+		}
+	})
+	waitUI(t, tt, func() bool { return textsHave(tt, "Session: Repo one") })
+	click(t, tt, "Session: Repo one")
+	waitUI(t, tt, func() bool {
+		return a.activeID.Peek() == "s-1" && textsHave(tt, "keep this answer")
+	})
+	focus(t, tt, "Message")
+	tt.Type("draft survives stop")
+	waitUI(t, tt, func() bool { return a.composer.Peek() == "draft survives stop" })
+	click(t, tt, "Stop agent: Repo one")
+	waitUI(t, tt, func() bool { return a.stopConfirm.Peek() })
+	click(t, tt, "Stop agent")
+	waitUI(t, tt, func() bool {
+		return a.activeID.Peek() == "s-1" && a.sessionReadOnly("s-1") &&
+			textsHave(tt, "Session: Repo one") &&
+			textsHave(tt, "Archive conversation: Repo one") &&
+			textsHave(tt, "keep this answer") &&
+			textsHave(tt, "Read-only history")
+	})
+	if got := a.composer.Peek(); got != "draft survives stop" {
+		t.Fatalf("stop cleared active draft: %q", got)
+	}
+	if got := a.storedDraft("s-1"); got != "draft survives stop" {
+		t.Fatalf("stop did not persist draft: %q", got)
+	}
+	click(t, tt, "Continue conversation")
+	waitUI(t, tt, func() bool {
+		return !a.sessionReadOnly("s-1") && a.composer.Peek() == "draft survives stop"
+	})
+	m.mu.Lock()
+	deleted := append([]string(nil), m.deleted...)
+	resumed := append([]string(nil), m.resumed...)
+	m.mu.Unlock()
+	if len(deleted) != 1 || deleted[0] != "s-1" {
+		t.Fatalf("deleted = %v, want [s-1]", deleted)
+	}
+	if len(resumed) != 1 || resumed[0] != "s-1" {
+		t.Fatalf("resumed = %v, want [s-1]", resumed)
+	}
+}
+
+// At phone width a stopped Pi conversation still fits both the summary
+// handoff and Continue controls inside the viewport.
+func TestNarrowHistoryFooterOffersSummaryAndContinue(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	m := newMock()
+	m.sessions = []protocol.SessionInfo{{
+		ID: "h-pi-narrow", Name: "Narrow pi", Agent: protocol.AgentPi,
+		Cwd: "/repo", Status: protocol.StatusStopped, Interrupted: true,
+	}}
+	m.events["h-pi-narrow"] = []protocol.Event{
+		{Seq: 1, SessionID: "h-pi-narrow", Type: protocol.EventUserMessage, Text: "Earlier work"},
+		{Seq: 2, SessionID: "h-pi-narrow", Type: protocol.EventTextDone, Text: "Earlier answer"},
+	}
+	a := NewApp()
+	a.SetAsync(true)
+	a.SetConfigStore(config.OpenPath(path))
+	a.SetEndpoint("http://127.0.0.1:7777", "tok")
+	a.SetBackend(m)
+	a.newWorkCtx()
+	t.Cleanup(a.Close)
+	tt := newTester(t, a.View, 390, 844)
+	tt.Frame()
+	waitUI(t, tt, func() bool { return a.online.Peek() && len(a.sessions.Peek()) == 1 })
+	a.selectSession("h-pi-narrow")
+	waitUI(t, tt, func() bool {
+		return a.activeID.Peek() == "h-pi-narrow" &&
+			textsHave(tt, "Continue conversation") &&
+			textsHave(tt, "New conversation with summary")
+	})
+	for _, label := range []string{"Continue conversation", "New conversation with summary"} {
+		r := find(t, tt, label)
+		if r.X < 0 || r.W < 8 || r.X+r.W > 390.5 {
+			t.Fatalf("%q rect = %+v outside 390-wide viewport", label, r)
+		}
+	}
+	click(t, tt, "New conversation with summary")
+	waitUI(t, tt, func() bool {
+		return a.newSessDlg.Peek() &&
+			strings.Contains(a.newSessSummary.Peek(), "Earlier answer")
 	})
 }

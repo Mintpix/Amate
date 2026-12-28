@@ -127,12 +127,44 @@ Store 串行化 seq 分配 + 文件追加，因此 `events.jsonl` 顺序始终�
   `updated_at`（零值回退 `created_at`）降序，时间相同时按 ID 降序决胜，
   保证同时间戳跨页顺序稳定。
 - `SessionInfo` 持久字段：`interrupted`（上次进程退出/重启打断）、
-  `archived`（从默认会话列表隐藏、仍在历史搜索/详情中可见）。
-- `POST /api/v1/sessions/{id}/resume`——原地恢复已停止会话：仅 pi
-  支持，以保存的会话 ID 启动新的 pi 运行时（`--mode rpc --session-id
-  <id>`），保留会话 ID、转录与事件 seq，状态置 `idle` 并清
-  `interrupted`；live 会话幂等返回原 info；agy/缺失会话分别返回
-  409/404。
+  `archived`（从默认会话列表隐藏、仍在历史搜索/详情中可见）、
+  `native_conversation_id`（agy hook 捕获的原生 conversationId；pi 继续
+  使用稳定的 Amate 会话 ID）。
+- `POST /api/v1/sessions/{id}/resume`——原地恢复已停止会话，支持 pi 与
+  已有原生 conversation ID 的 agy。pi 以保存的会话 ID 启动新运行时
+  （`--mode rpc --session-id <id>`）；agy 以 hook 捕获并持久化的
+  conversationId 启动 `--conversation <id>`。恢复保留会话 ID、转录与
+  事件 seq，清除 `interrupted` 并取消 `archived`。有保存历史时，pi
+  恢复前必须确认原生上下文：在目标 cwd 对应的精确 `--<cwd>--` 目录
+  中找到 `_<id>.jsonl`，首行 session header 的 `type/version/id/cwd`
+  与目标一致，全部 JSONL 行均可解析，至少包含一条结构有效的
+  user/assistant `message`；启动 runtime 后还通过 RPC `get_state`
+  （`sessionId` 等于目标 ID 且 `messageCount>0`）与 `get_messages`
+  （至少一条 user 或 assistant）复核，任何失败都按缺失上下文处理。
+  agy 必须存在已记录的 conversation ID；缺失或复核失败时返回 409
+  （错误同时包装 `ErrResumeUnsupported` 与 `ErrNativeContextMissing`），
+  提示用摘要新建会话，避免静默启动空上下文。测试专用选项
+  `SkipNativeContextCheck` 可绕过该检查。恢复在 Start 必须成功且验证
+  通过前保持私有 `starting` 状态，不进入 `GetSession`/`ListSessions`、
+  不接受订阅或 prompt；期间 runtime 事件与 conversation ID 先缓冲且
+  不写存储。失败会取消并关闭临时 runtime、丢弃缓冲，保持原
+  stopped/interrupted/archived 元数据与事件 seq 不变；Start 成功后先
+  落盘 `idle` 过渡（取消归档）并应用启动期间捕获的 conversation ID，
+  再回放启动期间产生的真实状态/事件（seq 严格递增），最后才发布为
+  live，因此迟到 `idle` 不会覆盖真实状态。live 会话幂等返回原 info；
+  缺失会话返回 404。每个 runtime sink 绑定到创建它的实例，旧实例的
+  迟到事件不能写入已恢复的同 ID 新实例。
+- `Store.LoadSession(id)` 校验 `meta.json` 内的 ID 必须等于目录名，
+  不匹配视为损坏记录（读取失败并在列表检查中报告 incomplete）。
+- 恢复能力边界：pi 依赖稳定会话 ID 与原生 session 文件；agy 依赖 hook
+  payload（SessionStart/PreInvocation/PostInvocation/Stop 等）中的
+  `conversationId`/`rootConversationId` 经 `AgyConfig.OnConversation`
+  持久化，再按 ID 恢复。子对话 hook（`conversationId != rootConversationId`）
+  不属于该 Amate 会话，忽略且不能绑定转录；已绑定身份发生漂移时拒绝
+  hook（PreToolUse 显式 deny）。从恢复的 `--conversation` 绑定转录时从
+  当前文件尾开始，避免把旧转录行再次追加到事件日志。`--continue` 只选
+  最近会话，绝不作为按会话恢复。无法确认原生上下文的历史保留为只读记录，
+  并可由客户端生成可预览、可编辑、仅预填草稿且不自动发送的摘要新会话。
 - `POST /api/v1/sessions/{id}/archive`——body `{"archived":bool}`，
   隐藏/恢复已停止会话（不删除转录）；live 会话返回 409；默认列表与
   搜索隐藏 `archived`，`?include_archived=1` 显式包含。
@@ -141,7 +173,10 @@ Store 串行化 seq 分配 + 文件追加，因此 `events.jsonl` 顺序始终�
   `parent_session_id`）。
 - `GET /api/v1/sessions/{id}`——会话元数据。
 - `DELETE /api/v1/sessions/{id}`——停止运行时，保留历史
-  （`status: stopped`）。
+  （`status: stopped`）；不删除 session 目录或转录。
+- 生命周期语义：`DELETE` 是停止代理（非永久删除）；`/abort` 只中断
+  当前回合；关闭客户端视图只是本地行为；`/archive` 是可逆隐藏。
+  当前 API 不提供永久删除对话转录的端点。
 - `POST /api/v1/sessions/{id}/prompt`——用户消息（pi 上 `steer`
   用于运行中排队）。
 - `POST /api/v1/sessions/{id}/abort`——中断当前运行。
@@ -592,7 +627,7 @@ hook 结果 schema 把守护进程的 JSON 答案打印到 stdout。
 
 | agy hook（`hookEventName`） | 守护进程行为 |
 | --- | --- |
-| `SessionStart` | 绑定 `transcriptPath`，启动跟踪器，`status.changed` → `idle` |
+| `SessionStart` | 校验/绑定 conversation 身份与 `transcriptPath`，启动跟踪器，`status.changed` → `idle` |
 | `PreInvocation` | `status.changed` → `running` |
 | `PreToolUse` | `tool.start`；manual 阻塞等审批；始终显式决定（见下） |
 | `PostToolUse` | `tool.end`；`error` 置 `is_error`/`tool_result`；轮询 transcript |

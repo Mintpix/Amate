@@ -3,6 +3,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -233,6 +234,40 @@ func TestStoreCreateSessionRefusesExistingID(t *testing.T) {
 	}
 	if got.Name != "Original" {
 		t.Fatalf("existing session overwritten: %+v", got)
+	}
+}
+
+func TestStoreLoadSessionRejectsMismatchedMetadataID(t *testing.T) {
+	s, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveSession(protocol.SessionInfo{ID: "s-real", Name: "real", Agent: protocol.AgentPi}); err != nil {
+		t.Fatal(err)
+	}
+	badDir := filepath.Join(s.Dir(), "sessions", "s-other")
+	if err := os.MkdirAll(badDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(protocol.SessionInfo{ID: "s-real", Name: "spoofed", Agent: protocol.AgentPi})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(badDir, "meta.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.LoadSession("s-other"); err == nil || !strings.Contains(err.Error(), "does not match") {
+		t.Fatalf("LoadSession mismatch err = %v, want metadata-id rejection", err)
+	}
+	rows, incomplete, err := s.LoadSessionsChecked()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !incomplete {
+		t.Fatal("mismatched metadata was not reported as incomplete")
+	}
+	if len(rows) != 1 || rows[0].ID != "s-real" {
+		t.Fatalf("checked rows = %+v, want only the real session", rows)
 	}
 }
 

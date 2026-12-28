@@ -131,7 +131,11 @@ func TestWorkspaceNewSessionCwdAndCloseInactive(t *testing.T) {
 	click(t, tt, "Stop agent: Repo two")
 	waitUI(t, tt, func() bool { return a.stopConfirm.Peek() })
 	click(t, tt, "Stop agent")
-	waitUI(t, tt, func() bool { return !textsHave(tt, "Session: Repo two") && len(a.sessions.Peek()) == 3 })
+	waitUI(t, tt, func() bool {
+		return textsHave(tt, "Session: Repo two") &&
+			textsHave(tt, "Archive conversation: Repo two") &&
+			len(a.sessions.Peek()) == 4 && a.sessionReadOnly("s-3")
+	})
 	m.mu.Lock()
 	deleted := append([]string(nil), m.deleted...)
 	m.mu.Unlock()

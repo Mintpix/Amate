@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -42,6 +43,7 @@ type piAdapter struct {
 	sid  string
 
 	mu      sync.Mutex
+	writeMu sync.Mutex
 	stdin   io.WriteCloser
 	pending map[string]*pendingRPC
 	uiPend  map[string]*pendingUI
@@ -250,24 +252,35 @@ func (a *piAdapter) nextID(prefix string) string {
 	return fmt.Sprintf("%s-%d", prefix, a.idSeq)
 }
 
-// writeLine serializes one JSON record to stdin.
+// writeLine serializes one JSON record to stdin. The write is
+// serialized by writeMu, but a.stdin is snapshotted and a.mu released
+// before calling Write so a blocked pipe can never prevent Close from
+// closing stdin and terminating the process.
 func (a *piAdapter) writeLine(v any) error {
 	data, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
+	a.writeMu.Lock()
+	defer a.writeMu.Unlock()
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	if a.closed || a.stdin == nil {
+		a.mu.Unlock()
 		return errors.New("pi session closed")
 	}
-	_, err = a.stdin.Write(append(data, '\n'))
+	stdin := a.stdin
+	launch := a.launch
+	a.mu.Unlock()
+	_, err = stdin.Write(append(data, '\n'))
 	if err != nil {
 		msg := err.Error()
-		if a.launch != "" {
-			msg += " (" + a.launch + ")"
+		if launch != "" {
+			msg += " (" + launch + ")"
 		}
-		if stderr := strings.TrimSpace(a.stderr); stderr != "" {
+		a.mu.Lock()
+		stderr := strings.TrimSpace(a.stderr)
+		a.mu.Unlock()
+		if stderr != "" {
 			msg += ": " + stderr
 		}
 		return errors.New(msg)
@@ -313,6 +326,51 @@ func (a *piAdapter) commandWith(ctx context.Context, rec map[string]any, pp *pen
 	case <-ctx.Done():
 		return rpcResponse{}, ctx.Err()
 	}
+}
+
+// VerifyNativeContext asks Pi's own RPC layer to confirm the resumed
+// process loaded the requested session identity and real messages.
+// It is called by Manager.ResumeSession before activating the session.
+func (a *piAdapter) VerifyNativeContext(ctx context.Context, id string) error {
+	stateRes, err := a.command(ctx, map[string]any{"type": "get_state"})
+	if err != nil {
+		return fmt.Errorf("pi get_state: %w", err)
+	}
+	var state struct {
+		SessionID    string `json:"sessionId"`
+		MessageCount int    `json:"messageCount"`
+	}
+	if err := json.Unmarshal(stateRes.Data, &state); err != nil {
+		return fmt.Errorf("pi get_state: %w", err)
+	}
+	if state.SessionID != id {
+		return fmt.Errorf("pi loaded session %q instead of %q", state.SessionID, id)
+	}
+	if state.MessageCount <= 0 {
+		return fmt.Errorf("pi session %q has no messages", id)
+	}
+	msgRes, err := a.command(ctx, map[string]any{"type": "get_messages"})
+	if err != nil {
+		return fmt.Errorf("pi get_messages: %w", err)
+	}
+	var messages struct {
+		Messages []struct {
+			Role string `json:"role"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(msgRes.Data, &messages); err != nil {
+		return fmt.Errorf("pi get_messages: %w", err)
+	}
+	conversationMessages := 0
+	for _, m := range messages.Messages {
+		if m.Role == "user" || m.Role == "assistant" {
+			conversationMessages++
+		}
+	}
+	if conversationMessages == 0 {
+		return fmt.Errorf("pi session %q has no user or assistant messages", id)
+	}
+	return nil
 }
 
 // exitError waits briefly for Wait and the stderr drain to finish so an
@@ -1402,4 +1460,141 @@ func (a *piAdapter) Close(ctx context.Context) error {
 			return errors.New("pi process did not exit after SIGKILL within 2s")
 		}
 	}
+}
+
+// piNativeSessionPath finds the native Pi JSONL candidate for a
+// conversation ID in the exact project directory derived from cwd.
+// It never searches other projects: a same-ID file elsewhere must not
+// make resume report context for the wrong workspace.
+func piNativeSessionPath(cwd, id string) string {
+	base := piSessionBaseDir()
+	if base == "" || id == "" {
+		return ""
+	}
+	dir := piProjectSessionDir(base, cwd)
+	if dir == "" {
+		return ""
+	}
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return ""
+	}
+	for _, e := range ents {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), "_"+id+".jsonl") {
+			return filepath.Join(dir, e.Name())
+		}
+	}
+	return ""
+}
+
+func piSessionBaseDir() string {
+	if d := strings.TrimSpace(os.Getenv("PI_CODING_AGENT_SESSION_DIR")); d != "" {
+		return d
+	}
+	agentDir := strings.TrimSpace(os.Getenv("PI_CODING_AGENT_DIR"))
+	if agentDir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil || home == "" {
+			return ""
+		}
+		agentDir = filepath.Join(home, ".pi", "agent")
+	}
+	return filepath.Join(agentDir, "sessions")
+}
+
+// piProjectSessionDir mirrors Pi's `--<cwd>--` directory encoding.
+func piProjectSessionDir(base, cwd string) string {
+	cwd = strings.TrimSpace(cwd)
+	if cwd == "" {
+		return ""
+	}
+	clean := filepath.Clean(cwd)
+	clean = strings.TrimLeft(clean, string(filepath.Separator))
+	clean = strings.ReplaceAll(clean, string(filepath.Separator), "-")
+	clean = strings.ReplaceAll(clean, ":", "-")
+	if clean == "" {
+		return ""
+	}
+	return filepath.Join(base, "--"+clean+"--")
+}
+
+// piNativeSessionHasMessages validates the session header identity (id
+// and cwd), every JSONL row, and that at least one real user/assistant
+// message is present. Corrupt or empty files are rejected.
+func piNativeSessionHasMessages(path, cwd, id string) bool {
+	if path == "" || id == "" || cwd == "" {
+		return false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64*1024), 8*1024*1024)
+	first := true
+	messages := 0
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		var row struct {
+			Type    string          `json:"type"`
+			Version int             `json:"version"`
+			ID      string          `json:"id"`
+			Cwd     string          `json:"cwd"`
+			Message json.RawMessage `json:"message"`
+		}
+		if err := json.Unmarshal([]byte(line), &row); err != nil {
+			return false
+		}
+		if first {
+			if row.Type != "session" || row.Version <= 0 || row.ID != id {
+				return false
+			}
+			if row.Cwd == "" || filepath.Clean(row.Cwd) != filepath.Clean(cwd) {
+				return false
+			}
+			first = false
+			continue
+		}
+		if row.Type == "message" {
+			if len(row.Message) == 0 || string(row.Message) == "null" {
+				return false
+			}
+			var msg struct {
+				Role string `json:"role"`
+			}
+			if err := json.Unmarshal(row.Message, &msg); err != nil || msg.Role == "" {
+				return false
+			}
+			if msg.Role == "user" || msg.Role == "assistant" {
+				messages++
+			}
+		}
+	}
+	if sc.Err() != nil || first || messages == 0 {
+		return false
+	}
+	return true
+}
+
+// piNativeContextPresent reports whether a resumed Pi conversation can
+// find a validated native session file in its own project directory.
+func piNativeContextPresent(cwd, id string) bool {
+	path := piNativeSessionPath(cwd, id)
+	return piNativeSessionHasMessages(path, cwd, id)
+}
+
+func conversationHasContent(events []protocol.Event) bool {
+	for _, ev := range events {
+		switch ev.Type {
+		case protocol.EventUserMessage, protocol.EventTextDelta,
+			protocol.EventTextDone, protocol.EventThinkingDone,
+			protocol.EventToolStart, protocol.EventToolEnd:
+			return true
+		}
+	}
+	return false
 }

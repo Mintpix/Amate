@@ -40,6 +40,10 @@ type Manager struct {
 
 	mu       sync.Mutex
 	sessions map[string]*managedSession
+	// starting holds runtimes whose Start/verification is still in
+	// progress. Hooks route to them, but public queries and senders do
+	// not observe them as live until activation succeeds.
+	starting map[string]*managedSession
 	subs     map[string]map[*Subscription]struct{}
 	hub      *TerminalHub
 	closed   bool
@@ -91,6 +95,11 @@ type ManagerOptions struct {
 	// tests and secondary managers leave it false so they never rewrite
 	// another live instance's metadata.
 	ReconcileInterrupted bool
+	// SkipNativeContextCheck disables the resume-time check that a
+	// conversation with saved history still has its native agent
+	// context before starting a replacement runtime. Tests using fake
+	// runtimes set it; real daemon entry points keep it false.
+	SkipNativeContextCheck bool
 }
 
 type managedSession struct {
@@ -119,6 +128,7 @@ func NewManager(store *Store, opts ManagerOptions) *Manager {
 		store:    store,
 		opts:     opts,
 		sessions: map[string]*managedSession{},
+		starting: map[string]*managedSession{},
 		subs:     map[string]map[*Subscription]struct{}{},
 		hub:      NewTerminalHub(),
 	}
@@ -290,7 +300,15 @@ func (m *Manager) SaveBrief(b protocol.Brief) error {
 	return m.store.SaveBrief(b)
 }
 
-// broadcast persists ev, fans a wakeup to subscribers, then updates
+// broadcast is the compatibility entry point for synthetic manager
+// events and tests; runtime sinks are bound to their own managedSession
+// so late events from a stopped instance can never be applied to a
+// newer resumed instance with the same conversation ID.
+func (m *Manager) broadcast(sid string, ev protocol.Event) {
+	m.broadcastFor(m.session(sid), sid, ev)
+}
+
+// broadcastFor persists ev, fans a wakeup to subscribers, then updates
 // session bookkeeping — all serialized per session under ms.evMu so
 // seq numbers, file order, status transitions and meta snapshots can
 // never interleave. Persistence happens before delivery so a replay
@@ -298,19 +316,18 @@ func (m *Manager) SaveBrief(b protocol.Brief) error {
 // that would regress a settled session back to running is refused:
 // events are append-only truth, so a stale "running" must not be
 // persisted at all.
-func (m *Manager) broadcast(sid string, ev protocol.Event) {
+func (m *Manager) broadcastFor(ms *managedSession, sid string, ev protocol.Event) {
+	if ms == nil || sid == "" {
+		return
+	}
 	m.persistMu.RLock()
 	defer m.persistMu.RUnlock()
 	ev.SessionID = sid
-	ms := m.session(sid)
-	if ms == nil {
-		return
-	}
 	ms.evMu.Lock()
 	defer ms.evMu.Unlock()
 
 	m.mu.Lock()
-	if m.sessions[sid] != ms {
+	if !m.ownsSessionLocked(sid, ms) {
 		m.mu.Unlock()
 		return // session deleted between lookup and lock
 	}
@@ -532,9 +549,10 @@ func (m *Manager) CreateSession(ctx context.Context, req protocol.CreateSessionR
 		notifyCh: make(chan struct{}),
 		doneCh:   make(chan struct{}),
 	}
-	sink := func(ev protocol.Event) { m.broadcast(id, ev) }
+	sink := func(ev protocol.Event) { m.broadcastFor(ms, id, ev) }
+	onConversation := func(convID string) { m.recordNativeConversation(ms, id, convID) }
 
-	rt := m.newSessionRuntime(id, req, cwd, mode, sink)
+	rt := m.newSessionRuntime(id, req, cwd, mode, sink, "", onConversation)
 	ms.runtime = rt
 	if agy, ok := rt.(*agyAdapter); ok {
 		ms.hookAgent = agy
@@ -551,7 +569,7 @@ func (m *Manager) CreateSession(ctx context.Context, req protocol.CreateSessionR
 	m.checkoutMu.Unlock()
 	checkoutHeld = false
 
-	m.broadcast(id, protocol.Event{Type: protocol.EventSessionCreated})
+	m.broadcastFor(ms, id, protocol.Event{Type: protocol.EventSessionCreated})
 
 	if err := m.startManagedSession(ctx, id, ms); err != nil {
 		return protocol.SessionInfo{}, err
@@ -595,7 +613,7 @@ func (m *Manager) prepareSessionCheckout(ctx context.Context, cwd string, req pr
 	return cwd, "", branch, nil
 }
 
-func (m *Manager) newSessionRuntime(id string, req protocol.CreateSessionRequest, cwd string, mode protocol.ApprovalMode, sink func(protocol.Event)) SessionRuntime {
+func (m *Manager) newSessionRuntime(id string, req protocol.CreateSessionRequest, cwd string, mode protocol.ApprovalMode, sink func(protocol.Event), resumeConversationID string, onConversation func(string)) SessionRuntime {
 	piOverride, agyOverride := m.agentPathsSnapshot()
 	if req.Agent == protocol.AgentPi {
 		newRt := m.opts.NewPiRuntime
@@ -617,15 +635,22 @@ func (m *Manager) newSessionRuntime(id string, req protocol.CreateSessionRequest
 	if newRt == nil {
 		newRt = NewAgyAdapter
 	}
+	var args []string
+	if resumeConversationID != "" {
+		args = []string{"--conversation", resumeConversationID}
+	}
 	return newRt(id, AgyConfig{
-		Binary:        agyOverride,
-		Cwd:           cwd,
-		DaemonURL:     m.opts.DaemonURL,
-		Token:         m.opts.Token,
-		Env:           m.opts.AgyEnv,
-		ApprovalMode:  mode,
-		RegisterHooks: true,
-		HookCommand:   m.opts.AgyHookCommand,
+		Binary:               agyOverride,
+		Args:                 args,
+		Cwd:                  cwd,
+		DaemonURL:            m.opts.DaemonURL,
+		Token:                m.opts.Token,
+		Env:                  m.opts.AgyEnv,
+		ApprovalMode:         mode,
+		RegisterHooks:        true,
+		HookCommand:          m.opts.AgyHookCommand,
+		OnConversation:       onConversation,
+		ResumeConversationID: resumeConversationID,
 	}, sink)
 }
 
@@ -668,13 +693,58 @@ func (m *Manager) ArchiveSession(ctx context.Context, id string, archived bool) 
 }
 
 // ErrResumeUnsupported reports a conversation whose agent has no
-// built-in resume path from Amate.
+// built-in resume path from Amate, or whose native context is missing.
 var ErrResumeUnsupported = errors.New("conversation cannot be resumed")
+
+// ErrNativeContextMissing reports that a conversation has stored
+// history but its agent-native context cannot be found, so starting a
+// fresh runtime would silently create an empty agent conversation.
+var ErrNativeContextMissing = errors.New("native agent context is missing")
+
+// recordNativeConversation persists an agy conversation ID reported by
+// hook payloads. It is a guarded metadata-only write and never advances
+// the event sequence.
+func (m *Manager) recordNativeConversation(ms *managedSession, id, convID string) {
+	if ms == nil || convID == "" {
+		return
+	}
+	release, err := m.beginWrite()
+	if err != nil {
+		return
+	}
+	defer release()
+	m.persistMu.RLock()
+	defer m.persistMu.RUnlock()
+	ms.evMu.Lock()
+	defer ms.evMu.Unlock()
+	m.mu.Lock()
+	if !m.ownsSessionLocked(id, ms) || ms.info.NativeConversationID == convID {
+		m.mu.Unlock()
+		return
+	}
+	ms.info.NativeConversationID = convID
+	snapshot := ms.info
+	m.mu.Unlock()
+	if err := m.store.SaveSession(snapshot); err != nil {
+		log.Printf("amated: save native conversation %s: %v", id, err)
+	}
+}
+
+// nativeContextVerifier is implemented by agent runtimes that can ask
+// the spawned process to confirm the loaded session identity and real
+// conversation messages before Resuming activates it.
+type nativeContextVerifier interface {
+	VerifyNativeContext(ctx context.Context, id string) error
+}
 
 // ResumeSession reopens a stored conversation in place: it starts a
 // fresh agent runtime bound to the saved agent session identity and
 // keeps the conversation ID, transcript, and event sequence. Live
-// sessions are returned unchanged (idempotent).
+// sessions are returned unchanged (idempotent). While startup and
+// native-context verification run, the session is held in the private
+// starting map (hooks still route to it) and is not visible to public
+// query/send operations. A failed start or verification leaves the
+// stored stopped/archived/interrupted metadata and event log untouched.
 func (m *Manager) ResumeSession(ctx context.Context, id string) (protocol.SessionInfo, error) {
 	release, rerr := m.beginWrite()
 	if rerr != nil {
@@ -696,11 +766,24 @@ func (m *Manager) ResumeSession(ctx context.Context, id string) (protocol.Sessio
 	if err != nil {
 		return protocol.SessionInfo{}, err
 	}
-	if info.Agent != protocol.AgentPi {
+	if info.Agent != protocol.AgentPi && info.Agent != protocol.AgentAgy {
 		return protocol.SessionInfo{}, fmt.Errorf("%w: %s conversations stay read-only", ErrResumeUnsupported, info.Agent)
 	}
 	if info.Cwd == "" {
 		return protocol.SessionInfo{}, errors.New("conversation has no working directory")
+	}
+	events, err := m.store.ReadEventsSince(id, 0)
+	if err != nil {
+		return protocol.SessionInfo{}, fmt.Errorf("read conversation history: %w", err)
+	}
+	hasHistory := conversationHasContent(events)
+	if info.Agent == protocol.AgentAgy && strings.TrimSpace(info.NativeConversationID) == "" {
+		return protocol.SessionInfo{}, fmt.Errorf("%w: %w: agy conversation ID was not recorded for this conversation; start a new conversation with a summary instead", ErrResumeUnsupported, ErrNativeContextMissing)
+	}
+	if !m.opts.SkipNativeContextCheck && hasHistory && info.Agent == protocol.AgentPi {
+		if !piNativeContextPresent(info.Cwd, id) {
+			return protocol.SessionInfo{}, fmt.Errorf("%w: %w: pi native context for this conversation was not found; start a new conversation with a summary instead", ErrResumeUnsupported, ErrNativeContextMissing)
+		}
 	}
 	m.mu.Lock()
 	if m.closed {
@@ -714,21 +797,68 @@ func (m *Manager) ResumeSession(ctx context.Context, id string) (protocol.Sessio
 	}
 	m.mu.Unlock()
 
-	info.Status = protocol.StatusIdle
-	info.NeedsYouReason = ""
-	info.Interrupted = false
-	info.UpdatedAt = time.Now()
+	working := info
+	working.Status = protocol.StatusIdle
+	working.NeedsYouReason = ""
+	working.Interrupted = false
+	working.Archived = false
+	working.UpdatedAt = time.Now()
 	ms := &managedSession{
-		info:     info,
+		info:     working,
 		pending:  map[string]*protocol.ApprovalRequest{},
 		waitCh:   make(chan struct{}),
 		notifyCh: make(chan struct{}),
 		doneCh:   make(chan struct{}),
 	}
-	sink := func(ev protocol.Event) { m.broadcast(id, ev) }
+	// Buffer runtime events until Start + verification succeed: a
+	// failed resume must not write an event or idle metadata over the
+	// saved record.
+	var bootMu sync.Mutex
+	activated := false
+	aborted := false
+	var buffered []protocol.Event
+	var pendingConv string
+	sink := func(ev protocol.Event) {
+		bootMu.Lock()
+		if aborted {
+			bootMu.Unlock()
+			return
+		}
+		if !activated {
+			buffered = append(buffered, ev)
+			bootMu.Unlock()
+			return
+		}
+		bootMu.Unlock()
+		m.broadcastFor(ms, id, ev)
+	}
+	onConversation := func(convID string) {
+		if convID == "" {
+			return
+		}
+		bootMu.Lock()
+		if aborted {
+			bootMu.Unlock()
+			return
+		}
+		if !activated {
+			pendingConv = convID
+			bootMu.Unlock()
+			return
+		}
+		bootMu.Unlock()
+		m.recordNativeConversation(ms, id, convID)
+	}
 	req := protocol.CreateSessionRequest{Agent: info.Agent, Cwd: info.Cwd, ApprovalMode: info.ApprovalMode}
-	rt := m.newSessionRuntime(id, req, info.Cwd, info.ApprovalMode, sink)
+	resumeConvID := ""
+	if info.Agent == protocol.AgentAgy {
+		resumeConvID = info.NativeConversationID
+	}
+	rt := m.newSessionRuntime(id, req, info.Cwd, info.ApprovalMode, sink, resumeConvID, onConversation)
 	ms.runtime = rt
+	if agy, ok := rt.(*agyAdapter); ok {
+		ms.hookAgent = agy
+	}
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
@@ -741,18 +871,68 @@ func (m *Manager) ResumeSession(ctx context.Context, id string) (protocol.Sessio
 		_ = rt.Close(ctx)
 		return liveInfo, nil
 	}
-	m.sessions[id] = ms
+	m.starting[id] = ms
 	m.mu.Unlock()
-	if err := m.startManagedSession(ctx, id, ms); err != nil {
-		return protocol.SessionInfo{}, err
+	cleanupStart := func() {
+		bootMu.Lock()
+		aborted = true
+		bootMu.Unlock()
+		_ = rt.Close(ctx)
+		m.mu.Lock()
+		if m.starting[id] == ms {
+			delete(m.starting, id)
+		}
+		if m.sessions[id] == ms {
+			delete(m.sessions, id)
+			delete(m.subs, id)
+		}
+		m.notifyWaitersLocked(ms)
+		ms.closeDone()
+		m.mu.Unlock()
 	}
-	m.broadcast(id, protocol.Event{Type: protocol.EventStatusChanged, Status: protocol.StatusIdle})
+	if err := rt.Start(ctx); err != nil {
+		cleanupStart()
+		return protocol.SessionInfo{}, fmt.Errorf("start session: %w", err)
+	}
+	if !m.opts.SkipNativeContextCheck {
+		if verifier, ok := rt.(nativeContextVerifier); ok {
+			if verr := verifier.VerifyNativeContext(ctx, id); verr != nil {
+				cleanupStart()
+				return protocol.SessionInfo{}, fmt.Errorf("%w: %w: pi native context verification failed: %v", ErrResumeUnsupported, ErrNativeContextMissing, verr)
+			}
+		}
+	}
 	m.mu.Lock()
-	out := ms.info
-	if live := m.sessions[id]; live != nil {
-		out = live.info
+	if m.closed {
+		m.mu.Unlock()
+		cleanupStart()
+		return protocol.SessionInfo{}, errors.New("manager closed")
 	}
 	m.mu.Unlock()
+	// Persist the idle transition before replaying Start-time events so
+	// a status emitted by Start (for example running) is never overwritten
+	// by a stale idle broadcast afterwards. The session is still private
+	// in starting while these writes happen; broadcastFor accepts it as
+	// owned, then activation publishes it atomically.
+	bootMu.Lock()
+	if pendingConv != "" {
+		m.mu.Lock()
+		ms.info.NativeConversationID = pendingConv
+		m.mu.Unlock()
+		pendingConv = ""
+	}
+	m.broadcastFor(ms, id, protocol.Event{Type: protocol.EventStatusChanged, Status: protocol.StatusIdle})
+	for _, ev := range buffered {
+		m.broadcastFor(ms, id, ev)
+	}
+	buffered = nil
+	m.mu.Lock()
+	delete(m.starting, id)
+	m.sessions[id] = ms
+	out := ms.info
+	m.mu.Unlock()
+	activated = true
+	bootMu.Unlock()
 	return out, nil
 }
 
@@ -760,7 +940,7 @@ func (m *Manager) startManagedSession(ctx context.Context, id string, ms *manage
 	if err := ms.runtime.Start(ctx); err != nil {
 		// Keep the error history, close the runtime (stops tailers),
 		// drop the live record and subscriber map so nothing dangles.
-		m.broadcast(id, protocol.Event{Type: protocol.EventStatusChanged,
+		m.broadcastFor(ms, id, protocol.Event{Type: protocol.EventStatusChanged,
 			Status: protocol.StatusError, Detail: "start: " + err.Error()})
 		_ = ms.runtime.Close(ctx) // start already failed; close error is secondary
 		m.mu.Lock()
@@ -776,11 +956,29 @@ func (m *Manager) startManagedSession(ctx context.Context, id string, ms *manage
 	return nil
 }
 
-// session returns the managed session or nil.
+// session returns the managed live session or nil.
 func (m *Manager) session(id string) *managedSession {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.sessions[id]
+}
+
+// ownsSessionLocked reports whether ms is the current live or
+// still-starting owner of id.
+func (m *Manager) ownsSessionLocked(id string, ms *managedSession) bool {
+	return m.sessions[id] == ms || m.starting[id] == ms
+}
+
+// sessionForHook resolves an agy hook target, including a runtime still
+// in its ResumeSession start/verification window so early hooks are not
+// dropped.
+func (m *Manager) sessionForHook(id string) *managedSession {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if ms := m.sessions[id]; ms != nil {
+		return ms
+	}
+	return m.starting[id]
 }
 
 // ListSessions returns live session info.
@@ -1291,7 +1489,7 @@ func (m *Manager) HandleAgyHook(ctx context.Context, sessionID, event string, pa
 	}
 	ctx, cancelOp := m.operationContext(ctx)
 	defer cancelOp()
-	ms := m.session(sessionID)
+	ms := m.sessionForHook(sessionID)
 	if ms == nil || ms.hookAgent == nil {
 		release()
 		return nil, os.ErrNotExist
@@ -1332,7 +1530,13 @@ func (m *Manager) Close(ctx context.Context) {
 	m.persistMu.Lock()
 	m.mu.Lock()
 	sessions := m.sessions
+	for id, ms := range m.starting {
+		if _, exists := sessions[id]; !exists {
+			sessions[id] = ms
+		}
+	}
 	m.sessions = map[string]*managedSession{}
+	m.starting = map[string]*managedSession{}
 	m.subs = map[string]map[*Subscription]struct{}{}
 	m.mu.Unlock()
 	m.persistMu.Unlock()

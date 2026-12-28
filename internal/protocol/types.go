@@ -120,10 +120,14 @@ type SessionInfo struct {
 	Interrupted bool `json:"interrupted,omitempty"`
 	// Archived hides a finished conversation from the default list until
 	// the user explicitly opens history for it again.
-	Archived  bool      `json:"archived,omitempty"`
-	LastSeq   int64     `json:"last_seq"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	Archived bool `json:"archived,omitempty"`
+	// NativeConversationID stores an agent-native conversation ID when
+	// the runtime can bind a reliable resume identity (agy hook
+	// SessionStart). Pi uses the stable Amate session ID directly.
+	NativeConversationID string    `json:"native_conversation_id,omitempty"`
+	LastSeq              int64     `json:"last_seq"`
+	CreatedAt            time.Time `json:"created_at"`
+	UpdatedAt            time.Time `json:"updated_at"`
 }
 
 // ApprovalRequestKind names the interaction shape an agent asked for.

@@ -59,6 +59,8 @@ func TestSendPromptFailurePersistsAndRetry(t *testing.T) {
 	}
 }
 
+// Stopping an agent never deletes its conversation: the row remains as
+// read-only history and the transcript stays available.
 func TestDeleteSessionFailurePersistsAndRetry(t *testing.T) {
 	a, m, _, tt := seedWorkspaceApp(t)
 	m.mu.Lock()
@@ -81,8 +83,9 @@ func TestDeleteSessionFailurePersistsAndRetry(t *testing.T) {
 	click(t, tt, "Retry")
 	waitUI(t, tt, func() bool {
 		return a.actionErr.Peek() == "" &&
-			!textsHave(tt, "Session: Repo two") &&
-			len(a.sessions.Peek()) == 2
+			textsHave(tt, "Session: Repo two") &&
+			textsHave(tt, "Archive conversation: Repo two") &&
+			len(a.sessions.Peek()) == 3
 	})
 	m.mu.Lock()
 	deleted := append([]string(nil), m.deleted...)

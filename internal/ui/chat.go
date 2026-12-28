@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"amate/internal/protocol"
 
@@ -695,13 +696,111 @@ func (a *App) composerBar() {
 	})
 }
 
+// truncateUTF8Runes bounds text to max runes without allocating a
+// []rune copy of the whole message.
+func truncateUTF8Runes(s string, max int) string {
+	if max <= 0 || s == "" {
+		return ""
+	}
+	if utf8.RuneCountInString(s) <= max {
+		return s
+	}
+	count := 0
+	for i := range s {
+		if count == max {
+			return s[:i] + "…"
+		}
+		count++
+	}
+	return s
+}
+
+// conversationHandoffSummary builds an editable summary prompt for a
+// conversation whose agent cannot be resumed in place. It scans from
+// the end for the latest eight valid messages and only bounds those
+// entries. The original stored conversation is untouched.
+func conversationHandoffSummary(th *SessionThread) string {
+	if th == nil {
+		return ""
+	}
+	type line struct {
+		role string
+		text string
+	}
+	lines := make([]line, 0, 8)
+	for i := len(th.Items) - 1; i >= 0 && len(lines) < 8; i-- {
+		it := th.Items[i]
+		if it == nil || (it.Kind != KindUser && it.Kind != KindAssistant) {
+			continue
+		}
+		text := strings.TrimSpace(it.Text)
+		if text == "" {
+			continue
+		}
+		role := T("User")
+		if it.Kind == KindAssistant {
+			role = T("Assistant")
+		}
+		lines = append(lines, line{role: role, text: truncateUTF8Runes(text, 1200)})
+	}
+	for i, j := 0, len(lines)-1; i < j; i, j = i+1, j-1 {
+		lines[i], lines[j] = lines[j], lines[i]
+	}
+	var b strings.Builder
+	b.WriteString(Tf("Continue from the earlier conversation \"%s\".", sessionTitle(th.Info)) + "\n")
+	b.WriteString(T("The original conversation remains saved as read-only history.") + "\n\n")
+	b.WriteString(T("Summary of previous conversation:") + "\n")
+	if len(lines) == 0 {
+		b.WriteString(T("(No message text was found in the saved transcript.)") + "\n")
+	}
+	for _, l := range lines {
+		b.WriteString(l.role + ": " + l.text + "\n")
+	}
+	return b.String()
+}
+
+// historySummaryReady reports whether this visit's historical replay
+// completed successfully. Partial old messages never bypass the replay
+// requirement, so a handoff summary is only generated from a complete
+// snapshot.
+func (a *App) historySummaryReady(id string) bool {
+	return id != "" && a.historyReplayReady[id]
+}
+
+// openSummaryNewSession opens the New session dialog prefilled with an
+// editable handoff summary as an unsent draft target. It is used for
+// stopped conversations without a reliable native resume path.
+func (a *App) openSummaryNewSession() {
+	th := a.activeThread()
+	if th == nil {
+		return
+	}
+	if !a.historySummaryReady(th.Info.ID) {
+		a.showActionError("Conversation history is still loading. Wait for the messages, then try the summary again.", "summary:"+th.Info.ID, nil)
+		return
+	}
+	a.clearActionErrorScope("summary:" + th.Info.ID)
+	summary := conversationHandoffSummary(th)
+	title := sessionTitle(th.Info)
+	cwd := th.Info.Cwd
+	agent := 0
+	if th.Info.Agent == protocol.AgentAgy {
+		agent = 1
+	}
+	a.openNewSessionDialogAt(cwd)
+	a.newAgentSel.Set(agent)
+	a.newSessName.Set(title + " (continued)")
+	a.newSessSummary.Set(summary)
+	a.newSessHandoff.Set(true)
+}
+
 // historyComposerFooter replaces the composer for stored/stopped
 // conversations so they never look sendable.
 func (a *App) historyComposerFooter() {
 	ui.Column().Style(s.Align(s.Center), s.Width(s.Fill),
 		s.Padding(8, 10, 10, 10)).Children(func() {
 		ui.Row().Style(s.MaxWidth(820), s.Width(s.Fill),
-			s.Padding(10, 12), s.Gap(8), s.Align(s.Center), s.Radius(12),
+			s.Padding(10, 12), s.Gap(8), s.Align(s.Center), s.Wrap(true), s.Radius(12),
 			s.Background(raisedColor), s.BorderWidth(1), s.BorderColor(borderColor),
 			s.Shadow(shadowSoft)).Label(T("Read-only history")).Children(func() {
 			ui.Icon(iconHistory).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
@@ -709,18 +808,30 @@ func (a *App) historyComposerFooter() {
 				ui.Text(T("Read-only history")).Style(s.FontSize(12), s.FontWeight(s.Semibold))
 				ui.Text(func() string {
 					th := a.activeThread()
-					if th != nil && th.Info.Interrupted && th.Info.Agent == protocol.AgentPi {
-						return T("The daemon restarted and this conversation was interrupted. Continue picks it up again in the same context on pi.")
+					if th != nil && canResumeConversation(th.Info) {
+						if th.Info.Interrupted {
+							if th.Info.Agent == protocol.AgentAgy {
+								return T("The daemon restarted and this conversation was interrupted. Continue reopens the same agy conversation.")
+							}
+							return T("The daemon restarted and this conversation was interrupted. Continue picks it up again in the same context on pi.")
+						}
+						if th.Info.Agent == protocol.AgentAgy {
+							return T("This session is stopped. Continue reopens the same agy conversation.")
+						}
+						return T("This session is stopped. Continue reopens the pi agent in the same conversation.")
+					}
+					if th != nil && th.Info.Agent == protocol.AgentAgy {
+						return T("This session is stopped. Its agy conversation ID was not recorded, so start a new session with a summary to continue.")
 					}
 					if th != nil && th.Info.Agent == protocol.AgentPi {
-						return T("This session is stopped. Continue reopens the pi agent in the same conversation.")
+						return T("This session is stopped. If its pi context is missing, start a new session with a summary to continue.")
 					}
 					return T("This session is stopped. Start a new session to continue working in this folder.")
 				}).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Wrap(true))
 			})
 			ui.Show(func() bool {
 				th := a.activeThread()
-				return th != nil && th.Info.Agent == protocol.AgentPi && a.connState.Get() == "online"
+				return th != nil && canResumeConversation(th.Info) && a.connState.Get() == "online"
 			}, func() {
 				primaryButton("Continue conversation").OnClick(a.resumeActive)
 			})
@@ -729,6 +840,12 @@ func (a *App) historyComposerFooter() {
 				return th != nil && th.Info.Archived
 			}, func() {
 				ghostPillButton("Restore to sidebar").OnClick(a.restoreActive)
+			})
+			ui.Show(func() bool {
+				th := a.activeThread()
+				return th != nil && a.historySummaryReady(th.Info.ID)
+			}, func() {
+				ghostPillButton("New conversation with summary").OnClick(a.openSummaryNewSession)
 			})
 			ghostPillButton("New session here").OnClick(func() {
 				cwd := ""

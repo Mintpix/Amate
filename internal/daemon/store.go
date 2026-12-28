@@ -291,7 +291,13 @@ func (s *Store) LoadSession(id string) (protocol.SessionInfo, error) {
 	if err != nil {
 		return info, err
 	}
-	return info, json.Unmarshal(data, &info)
+	if err := json.Unmarshal(data, &info); err != nil {
+		return info, err
+	}
+	if info.ID != id {
+		return protocol.SessionInfo{}, fmt.Errorf("session %q metadata id %q does not match its directory", id, info.ID)
+	}
+	return info, nil
 }
 
 // LoadSessions lists every stored session, ordered by ID.

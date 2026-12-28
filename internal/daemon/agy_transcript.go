@@ -95,14 +95,26 @@ func resolveTranscriptPath(transcriptPath string) string {
 // loop. Called on SessionStart and whenever a hook carries a
 // transcriptPath.
 func (t *transcriptTailer) bind(transcriptPath string) {
+	t.bindMode(transcriptPath, false)
+}
+
+// bindMode binds only the first transcript path for this runtime. A
+// resumed conversation uses fromEnd=true so existing rows are skipped
+// instead of being appended again to the Amate event log; later paths
+// from child hooks are ignored to keep transcript association stable.
+func (t *transcriptTailer) bindMode(transcriptPath string, fromEnd bool) {
 	p := resolveTranscriptPath(transcriptPath)
 	if p == "" {
 		return
 	}
 	t.mu.Lock()
-	if t.path != p {
+	if t.path == "" {
 		t.path = p
-		// Do not reset offset/seen: hook may re-report the same path.
+		if fromEnd {
+			if fi, err := os.Stat(p); err == nil {
+				t.offset = fi.Size()
+			}
+		}
 	}
 	t.mu.Unlock()
 	t.wake()

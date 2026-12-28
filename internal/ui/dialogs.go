@@ -30,6 +30,8 @@ func (a *App) openNewSessionDialogAt(path string) {
 	a.newSessErr.Set("")
 	a.cwdIn.Set(path)
 	a.newSessName.Set("")
+	a.newSessSummary.Set("")
+	a.newSessHandoff.Set(false)
 	a.newSessWT.Set(false)
 	a.newSessBranch.Set("")
 	a.newSessBaseRef.Set("")
@@ -140,6 +142,13 @@ func (a *App) newSessionFields() {
 			})
 		fieldLabel("Session name (optional)")
 		ui.TextInput(a.newSessName).Placeholder(T("e.g. Fix login bug")).Label(T("Session name"))
+		ui.Show(func() bool { return a.newSessHandoff.Get() }, func() {
+			fieldLabel("Conversation summary (editable, not sent automatically)")
+			ui.TextArea(a.newSessSummary).Lines(4, 10).Style(s.Width(s.Fill)).
+				Label(T("Conversation summary"))
+			ui.Text(T("Creates a new conversation with this summary in the composer. Nothing is sent until you press Send; the original conversation stays saved.")).
+				Style(smallMuted)
+		})
 		ui.Switch(a.newSessWT, T("Create in new git worktree"))
 		ui.Show(a.newSessWT.Get, func() {
 			fieldLabel("Branch name")

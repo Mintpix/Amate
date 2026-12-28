@@ -61,19 +61,22 @@ type agyAdapter struct {
 	ring       *ptyRing
 	transcript *transcriptTailer
 	stream     *ptyStream
+
+	conversationID string
 }
 
 // NewAgyAdapter prepares (but does not start) an agy PTY session.
 func NewAgyAdapter(sessionID string, cfg AgyConfig, sink EventSink) SessionRuntime {
 	a := &agyAdapter{
-		cfg:       cfg,
-		sink:      sink,
-		sid:       sessionID,
-		done:      make(chan struct{}),
-		drainDone: make(chan struct{}),
-		pending:   map[string]chan protocol.ApprovalDecision{},
-		ring:      newPtyRing(64 << 10),
-		stream:    newPTYStream(ptyReplayBytes),
+		cfg:            cfg,
+		sink:           sink,
+		sid:            sessionID,
+		conversationID: cfg.ResumeConversationID,
+		done:           make(chan struct{}),
+		drainDone:      make(chan struct{}),
+		pending:        map[string]chan protocol.ApprovalDecision{},
+		ring:           newPtyRing(64 << 10),
+		stream:         newPTYStream(ptyReplayBytes),
 	}
 	a.transcript = newTranscriptTailer(a.emit)
 	a.transcript.start() // idle until bind() sets a path
@@ -420,6 +423,41 @@ func (a *agyAdapter) Close(ctx context.Context) error {
 	return nil
 }
 
+// noteConversation binds the root agy conversation identity from hook
+// payloads and notifies the manager once. Child/sub-agent hooks
+// (conversationId differs from rootConversationId) are not owned by
+// this Amate session and return owned=false. A bound identity is never
+// overwritten: drift is rejected so resume cannot silently attach to a
+// different conversation.
+func (a *agyAdapter) noteConversation(convID, rootID string) (owned bool, err error) {
+	if convID == "" && rootID == "" {
+		return true, nil
+	}
+	if convID != "" && rootID != "" && convID != rootID {
+		return false, nil
+	}
+	id := rootID
+	if id == "" {
+		id = convID
+	}
+	a.mu.Lock()
+	existing := a.conversationID
+	if existing != "" && existing != id {
+		a.mu.Unlock()
+		return false, fmt.Errorf("agy conversation identity changed from %q to %q", existing, id)
+	}
+	changed := existing == ""
+	if changed {
+		a.conversationID = id
+	}
+	cb := a.cfg.OnConversation
+	a.mu.Unlock()
+	if changed && cb != nil {
+		cb(id)
+	}
+	return true, nil
+}
+
 // HandleHook serves one agy hook event and returns the JSON result the
 // hook forwarder must print to stdout. It never returns an empty result
 // for PreToolUse.
@@ -437,9 +475,21 @@ func (a *agyAdapter) HandleHook(ctx context.Context, event string, raw json.RawM
 			return nil, fmt.Errorf("bad hook payload: %w", err)
 		}
 	}
+	owned, idErr := a.noteConversation(p.ConversationID, p.RootConversationID)
+	if idErr != nil {
+		if event == "PreToolUse" {
+			return map[string]any{"decision": "deny", "reason": idErr.Error()}, nil
+		}
+		return nil, idErr
+	}
+	if owned && p.TranscriptPath != "" {
+		a.transcript.bindMode(p.TranscriptPath, a.cfg.ResumeConversationID != "")
+	}
+	if !owned && event != "PreToolUse" {
+		return map[string]any{}, nil
+	}
 	switch event {
 	case "SessionStart":
-		a.transcript.bind(p.TranscriptPath)
 		a.emit(protocol.Event{Type: protocol.EventStatusChanged,
 			Status: protocol.StatusIdle, Detail: "agy session started"})
 		return map[string]any{}, nil

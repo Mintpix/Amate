@@ -253,6 +253,8 @@ func (a *App) selectSession(id string) {
 		a.loadPane(a.sheetPane.Peek())
 	}
 	if a.backend != nil {
+		delete(a.historyReplayReady, id)
+		a.threadsVer.Set(a.threadsVer.Peek() + 1)
 		a.startStream(a.connGen, a.backend, th)
 	}
 }
@@ -286,6 +288,7 @@ func (a *App) replayAndStream(gen int, b Backend, th *SessionThread, sctx contex
 				return
 			}
 			if err == nil {
+				a.historyReplayReady[sid] = true
 				th.ApplyEvents(res.Events)
 				if !follow {
 					// Historical replay may contain old running or
@@ -300,8 +303,11 @@ func (a *App) replayAndStream(gen int, b Backend, th *SessionThread, sctx contex
 				a.reconnecting.Set(false)
 				a.clearActionErrorScope("stream:" + sid)
 				a.syncThreadByID(sid)
+				a.threadsVer.Set(a.threadsVer.Peek() + 1)
 				return
 			}
+			delete(a.historyReplayReady, sid)
+			a.threadsVer.Set(a.threadsVer.Peek() + 1)
 			sidCopy, genCopy, bCopy := sid, gen, b
 			a.showActionError("Could not load conversation: "+err.Error(), "stream:"+sid,
 				func() { a.retryStreamReplay(genCopy, bCopy, sidCopy, sseq, follow) })
@@ -408,6 +414,7 @@ func (a *App) forgetSession(id string) {
 	delete(a.drafts, id)
 	delete(a.sidebarMeta, id)
 	a.closeSessionTerminals(id)
+	delete(a.historyReplayReady, id)
 	if a.activeID.Peek() != id {
 		return
 	}
@@ -475,8 +482,12 @@ func (a *App) createSession() {
 			a.newSessErr.Set("Could not create session: " + cerr.Error() + ". Check agent settings and try again.")
 			return
 		}
+		// Capture edits made while CreateSession was in flight; every
+		// edit up to completion becomes the new draft.
+		summary := strings.TrimSpace(a.newSessSummary.Peek())
 		a.newSessErr.Set("")
 		a.newSessDlg.Set(false)
+		a.newSessHandoff.Set(false)
 		list := append([]protocol.SessionInfo(nil), a.sessions.Peek()...)
 		found := false
 		for _, si := range list {
@@ -497,6 +508,12 @@ func (a *App) createSession() {
 		}
 		a.noteSessionMeta(info)
 		a.rememberCreatedCwd(hostKey, req, info)
+		if summary != "" {
+			// Handoff summaries are prefilled drafts only: never send them
+			// automatically, and leave the original conversation intact.
+			a.drafts[info.ID] = summary
+			a.persistDraft(info.ID, summary)
+		}
 		a.threadsVer.Set(a.threadsVer.Peek() + 1)
 		a.sessionsVer.Set(a.sessionsVer.Peek() + 1)
 		a.selectSession(info.ID)
@@ -560,6 +577,10 @@ func (a *App) requestStopAgent(id string) {
 // closeReadOnly dismisses a read-only conversation view without
 // archiving or deleting anything on the daemon.
 func (a *App) closeReadOnly(id string) {
+	if a.activeID.Peek() == id {
+		a.drafts[id] = a.composer.Peek()
+		a.persistDraft(id, a.composer.Peek())
+	}
 	if a.stream.sid == id && a.stream.cancel != nil {
 		a.stream.cancel()
 		a.stream = streamCtl{}
@@ -651,6 +672,16 @@ func (a *App) restoreActive() {
 
 // resumeActive reopens the active stopped pi conversation in place so
 // the agent continues with its own saved context.
+// canResumeConversation reports whether the agent recorded enough
+// native identity for in-place resume: Pi always uses the stable
+// Amate session ID, while agy needs a hook-captured conversation ID.
+func canResumeConversation(info protocol.SessionInfo) bool {
+	if info.Agent == protocol.AgentPi {
+		return true
+	}
+	return info.Agent == protocol.AgentAgy && strings.TrimSpace(info.NativeConversationID) != ""
+}
+
 func (a *App) resumeActive() {
 	id := a.activeID.Peek()
 	b := a.backend
@@ -658,7 +689,7 @@ func (a *App) resumeActive() {
 		return
 	}
 	th := a.threads[id]
-	if th == nil || th.Info.Agent != protocol.AgentPi {
+	if th == nil || !canResumeConversation(th.Info) {
 		return
 	}
 	gen := a.connGen
@@ -690,6 +721,12 @@ func (a *App) resumeActive() {
 		a.sessions.Set(list)
 		a.threadsVer.Set(a.threadsVer.Peek() + 1)
 		a.sessionsVer.Set(a.sessionsVer.Peek() + 1)
+		if _, ok := a.drafts[id]; !ok {
+			a.drafts[id] = a.storedDraft(id)
+		}
+		if a.activeID.Peek() == id {
+			a.composer.Set(a.drafts[id])
+		}
 		if th := a.threads[id]; th != nil {
 			a.startStream(a.connGen, b, th)
 		}
@@ -742,6 +779,12 @@ func (a *App) deleteSession(id string) {
 		a.sessionsVer.Set(a.sessionsVer.Peek() + 1)
 		return
 	}
+	// Stop ends the runtime but preserves the conversation as read-only
+	// history: keep the sidebar row, transcript, and unsent draft.
+	if a.activeID.Peek() == id {
+		a.drafts[id] = a.composer.Peek()
+	}
+	a.persistDraft(id, a.drafts[id])
 	gen := a.connGen
 	scope := "delete:" + id
 	retry := func() {
@@ -752,16 +795,42 @@ func (a *App) deleteSession(id string) {
 	}
 	onSuccess := func() {
 		delete(a.retainedHistory, id)
-		a.forgetSession(id)
-		list := a.sessions.Peek()
-		out := make([]protocol.SessionInfo, 0, len(list))
-		for _, si := range list {
-			if si.ID != id {
-				out = append(out, si)
+		if a.stream.sid == id && a.stream.cancel != nil {
+			a.stream.cancel()
+			a.stream = streamCtl{}
+		}
+		list := append([]protocol.SessionInfo(nil), a.sessions.Peek()...)
+		var stopped protocol.SessionInfo
+		found := false
+		for i := range list {
+			if list[i].ID == id {
+				list[i].Status = protocol.StatusStopped
+				list[i].NeedsYouReason = ""
+				stopped = list[i]
+				found = true
+				break
 			}
 		}
+		if !found {
+			if th := a.threads[id]; th != nil {
+				stopped = th.Info
+			}
+			stopped.ID = id
+			stopped.Status = protocol.StatusStopped
+			stopped.NeedsYouReason = ""
+			list = append(list, stopped)
+		}
+		if th := a.threads[id]; th != nil {
+			th.Info = stopped
+			th.Progress = ""
+			th.Pending = nil
+			th.finalizeStreaming()
+		} else {
+			a.threads[id] = NewSessionThread(stopped)
+		}
+		a.historyReplayReady[id] = true
 		a.sessionsSeq++
-		a.sessions.Set(out)
+		a.sessions.Set(list)
 		a.threadsVer.Set(a.threadsVer.Peek() + 1)
 		a.sessionsVer.Set(a.sessionsVer.Peek() + 1)
 	}

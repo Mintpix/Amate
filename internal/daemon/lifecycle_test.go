@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,8 +30,9 @@ func lifecycleManager(t *testing.T, dir string, reconcile bool, onPiArgs func([]
 		t.Fatal(err)
 	}
 	mgr := NewManager(store, ManagerOptions{
-		DaemonURL:            "http://daemon.test",
-		ReconcileInterrupted: reconcile,
+		DaemonURL:              "http://daemon.test",
+		ReconcileInterrupted:   reconcile,
+		SkipNativeContextCheck: true,
 		NewPiRuntime: func(sid string, cfg PiConfig, sink EventSink) SessionRuntime {
 			if onPiArgs != nil {
 				onPiArgs(append([]string(nil), cfg.Args...))
@@ -809,6 +811,403 @@ func TestResumeKeepsRuntimeEventsAndIsIdempotentConcurrently(t *testing.T) {
 	}
 }
 
+type startRunningStub struct {
+	*stubRuntime
+}
+
+func (s *startRunningStub) Start(ctx context.Context) error {
+	s.started = true
+	s.sink(protocol.Event{Type: protocol.EventStatusChanged, Status: protocol.StatusRunning})
+	return nil
+}
+
+// Resume must not overwrite a status emitted while the runtime starts
+// with a trailing idle broadcast.
+func TestResumeKeepsRuntimeStartStatus(t *testing.T) {
+	dir := t.TempDir()
+	cwd := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	store, err := NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	info := protocol.SessionInfo{ID: "s-resume-start-status", Name: "Stored",
+		Agent: protocol.AgentPi, Cwd: cwd, ApprovalMode: protocol.ApprovalAuto,
+		Status: protocol.StatusStopped, Interrupted: true, CreatedAt: now, UpdatedAt: now}
+	if err := store.SaveSession(info); err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewManager(store, ManagerOptions{
+		NewPiRuntime: func(sid string, cfg PiConfig, sink EventSink) SessionRuntime {
+			return &startRunningStub{stubRuntime: &stubRuntime{sink: sink}}
+		},
+	})
+	defer mgr.Close(context.Background())
+	got, err := mgr.ResumeSession(ctx, info.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != protocol.StatusRunning {
+		t.Fatalf("resume returned status %q, want runtime's running status", got.Status)
+	}
+	stored, err := store.LoadSession(info.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Status != protocol.StatusRunning {
+		t.Fatalf("stored status = %q, want running", stored.Status)
+	}
+	evs, err := store.ReadEventsSince(info.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lastStatus := protocol.SessionStatus("")
+	for _, ev := range evs {
+		if ev.Type == protocol.EventStatusChanged {
+			lastStatus = ev.Status
+		}
+	}
+	if lastStatus != protocol.StatusRunning {
+		t.Fatalf("last status event = %q, want running (events %+v)", lastStatus, evs)
+	}
+}
+
+// A runtime instance that has been stopped must never deliver a late
+// event into a newer runtime instance resumed for the same session ID.
+func TestLateRuntimeEventsCannotMutateResumedSession(t *testing.T) {
+	dir := t.TempDir()
+	cwd := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	store, err := NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var sinks []EventSink
+	mgr := NewManager(store, ManagerOptions{
+		NewPiRuntime: func(sid string, cfg PiConfig, sink EventSink) SessionRuntime {
+			mu.Lock()
+			sinks = append(sinks, sink)
+			mu.Unlock()
+			return &stubRuntime{sink: sink}
+		},
+	})
+	defer mgr.Close(context.Background())
+	info, err := mgr.CreateSession(ctx, protocol.CreateSessionRequest{
+		Agent: protocol.AgentPi, Cwd: cwd, Name: "Old runtime",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.DeleteSession(ctx, info.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.ResumeSession(ctx, info.ID); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	if len(sinks) != 2 {
+		mu.Unlock()
+		t.Fatalf("captured %d runtime sinks, want 2", len(sinks))
+	}
+	oldSink, newSink := sinks[0], sinks[1]
+	mu.Unlock()
+	oldSink(protocol.Event{Type: protocol.EventTextDelta, Delta: "late-old"})
+	newSink(protocol.Event{Type: protocol.EventTextDelta, Delta: "current-ok"})
+	evs, err := store.ReadEventsSince(info.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundNew := false
+	for _, ev := range evs {
+		if ev.Delta == "late-old" {
+			t.Fatalf("late old-runtime event was persisted: %+v", ev)
+		}
+		if ev.Delta == "current-ok" {
+			foundNew = true
+		}
+	}
+	if !foundNew {
+		t.Fatalf("current runtime event missing from store: %+v", evs)
+	}
+}
+
+type blockingStartStub struct {
+	*stubRuntime
+	entered chan struct{}
+	release chan struct{}
+	onStart func()
+}
+
+func (s *blockingStartStub) Start(ctx context.Context) error {
+	if s.entered != nil {
+		close(s.entered)
+	}
+	select {
+	case <-s.release:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	if s.onStart != nil {
+		s.onStart()
+	}
+	return nil
+}
+
+type onStartStub struct {
+	*stubRuntime
+	onStart func()
+}
+
+func (s *onStartStub) Start(ctx context.Context) error {
+	if s.onStart != nil {
+		s.onStart()
+	}
+	return nil
+}
+
+type startFailStub struct {
+	*stubRuntime
+	err error
+}
+
+func (s *startFailStub) Start(ctx context.Context) error {
+	s.sink(protocol.Event{Type: protocol.EventTextDelta, Delta: "discarded-on-fail"})
+	s.sink(protocol.Event{Type: protocol.EventStatusChanged, Status: protocol.StatusRunning})
+	return s.err
+}
+
+// A failed resume start must preserve the original stopped/interrupted/
+// archived metadata and event sequence instead of leaving an idle or
+// error record behind.
+func TestResumeStartFailurePreservesStoredMetadata(t *testing.T) {
+	dir := t.TempDir()
+	cwd := t.TempDir()
+	ctx := context.Background()
+	store, err := NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := protocol.SessionInfo{ID: "s-resume-fail", Name: "Keep me",
+		Agent: protocol.AgentPi, Cwd: cwd, ApprovalMode: protocol.ApprovalAuto,
+		Status: protocol.StatusStopped, Interrupted: true, Archived: true,
+		NativeConversationID: "keep-conv", LastSeq: 2,
+		CreatedAt: time.Now().Add(-time.Hour), UpdatedAt: time.Now().Add(-time.Hour)}
+	if err := store.SaveSession(info); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AppendEvent(protocol.Event{SessionID: info.ID, Type: protocol.EventUserMessage, Text: "old"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AppendEvent(protocol.Event{SessionID: info.ID, Type: protocol.EventTextDone, Text: "old reply"}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := store.LoadSession(info.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeEvents, err := store.ReadEventsSince(info.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewManager(store, ManagerOptions{
+		SkipNativeContextCheck: true,
+		NewPiRuntime: func(sid string, cfg PiConfig, sink EventSink) SessionRuntime {
+			return &startFailStub{stubRuntime: &stubRuntime{sink: sink}, err: errors.New("model unavailable")}
+		},
+	})
+	defer mgr.Close(context.Background())
+	if _, err := mgr.ResumeSession(ctx, info.ID); err == nil || !strings.Contains(err.Error(), "model unavailable") {
+		t.Fatalf("ResumeSession error = %v, want start failure", err)
+	}
+	after, err := store.LoadSession(info.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Status != before.Status || after.Interrupted != before.Interrupted ||
+		after.Archived != before.Archived || after.NativeConversationID != before.NativeConversationID ||
+		after.LastSeq != before.LastSeq || !after.UpdatedAt.Equal(before.UpdatedAt) {
+		t.Fatalf("failed resume changed metadata: before=%+v after=%+v", before, after)
+	}
+	afterEvents, err := store.ReadEventsSince(info.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(afterEvents) != len(beforeEvents) {
+		t.Fatalf("failed resume appended events: before=%d after=%d (%+v)", len(beforeEvents), len(afterEvents), afterEvents)
+	}
+	for i := range afterEvents {
+		if afterEvents[i].Seq != beforeEvents[i].Seq || afterEvents[i].Type != beforeEvents[i].Type {
+			t.Fatalf("failed resume changed event %d: before=%+v after=%+v", i, beforeEvents[i], afterEvents[i])
+		}
+	}
+	if got, ok := mgr.GetSession(info.ID); ok {
+		t.Fatalf("failed resume left a live session registered: %+v", got)
+	}
+}
+
+// Saved history without the corresponding Pi native session file must
+// fail with an explicit native-context warning instead of starting an
+// empty Pi conversation.
+func TestResumeRejectsMissingPiNativeContext(t *testing.T) {
+	dir := t.TempDir()
+	cwd := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", t.TempDir())
+	store, err := NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := protocol.SessionInfo{ID: "s-missing-context", Name: "Missing",
+		Agent: protocol.AgentPi, Cwd: cwd, ApprovalMode: protocol.ApprovalAuto,
+		Status: protocol.StatusStopped, Interrupted: true}
+	if err := store.SaveSession(info); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AppendEvent(protocol.Event{SessionID: info.ID, Type: protocol.EventUserMessage, Text: "saved question"}); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := store.LoadSession(info.ID)
+	var started atomic.Int32
+	mgr := NewManager(store, ManagerOptions{
+		NewPiRuntime: func(sid string, cfg PiConfig, sink EventSink) SessionRuntime {
+			started.Add(1)
+			return &stubRuntime{sink: sink}
+		},
+	})
+	defer mgr.Close(context.Background())
+	_, err = mgr.ResumeSession(context.Background(), info.ID)
+	if !errors.Is(err, ErrNativeContextMissing) || !errors.Is(err, ErrResumeUnsupported) {
+		t.Fatalf("ResumeSession error = %v, want missing native context", err)
+	}
+	if !strings.Contains(err.Error(), "summary") {
+		t.Fatalf("error lacks summary handoff guidance: %v", err)
+	}
+	if started.Load() != 0 {
+		t.Fatal("missing native context started a replacement runtime")
+	}
+	after, _ := store.LoadSession(info.ID)
+	if after.Status != before.Status || !after.Interrupted || after.UpdatedAt != before.UpdatedAt {
+		t.Fatalf("missing-context check mutated metadata: before=%+v after=%+v", before, after)
+	}
+}
+
+// Existing Pi native session messages allow resume to proceed.
+func TestResumeAcceptsPresentPiNativeContext(t *testing.T) {
+	dir := t.TempDir()
+	cwd := t.TempDir()
+	sessionsDir := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", sessionsDir)
+	store, err := NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := protocol.SessionInfo{ID: "s-present-context", Name: "Present",
+		Agent: protocol.AgentPi, Cwd: cwd, ApprovalMode: protocol.ApprovalAuto,
+		Status: protocol.StatusStopped, Interrupted: true}
+	if err := store.SaveSession(info); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AppendEvent(protocol.Event{SessionID: info.ID, Type: protocol.EventUserMessage, Text: "saved question"}); err != nil {
+		t.Fatal(err)
+	}
+	dirPath := piProjectSessionDir(sessionsDir, cwd)
+	if err := os.MkdirAll(dirPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	native := filepath.Join(dirPath, "2026-01-01T00-00-00-000Z_"+info.ID+".jsonl")
+	body := "{\"type\":\"session\",\"version\":3,\"id\":\"" + info.ID + "\",\"cwd\":" + strconv.Quote(cwd) + "}\n" +
+		"{\"type\":\"message\",\"id\":\"m1\",\"message\":{\"role\":\"user\",\"content\":\"hello\"}}\n"
+	if err := os.WriteFile(native, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewManager(store, ManagerOptions{
+		NewPiRuntime: func(sid string, cfg PiConfig, sink EventSink) SessionRuntime {
+			return &stubRuntime{sink: sink}
+		},
+	})
+	defer mgr.Close(context.Background())
+	got, err := mgr.ResumeSession(context.Background(), info.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != protocol.StatusIdle || got.Interrupted {
+		t.Fatalf("resumed session = %+v", got)
+	}
+}
+
+// Agy resumes its native conversation via --conversation when the
+// SessionStart hook bound a conversation ID.
+func TestResumeAgyUsesRecordedConversationID(t *testing.T) {
+	dir := t.TempDir()
+	cwd := t.TempDir()
+	ctx := context.Background()
+	store, err := NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := protocol.SessionInfo{ID: "s-agy-resume", Name: "Agy stored",
+		Agent: protocol.AgentAgy, Cwd: cwd, ApprovalMode: protocol.ApprovalAuto,
+		Status: protocol.StatusStopped, Interrupted: true,
+		NativeConversationID: "conv-agy-123"}
+	if err := store.SaveSession(info); err != nil {
+		t.Fatal(err)
+	}
+	var gotArgs []string
+	mgr := NewManager(store, ManagerOptions{
+		NewAgyRuntime: func(sid string, cfg AgyConfig, sink EventSink) SessionRuntime {
+			gotArgs = append([]string(nil), cfg.Args...)
+			return &stubRuntime{sink: sink}
+		},
+	})
+	defer mgr.Close(context.Background())
+	got, err := mgr.ResumeSession(ctx, info.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gotArgs) != 2 || gotArgs[0] != "--conversation" || gotArgs[1] != info.NativeConversationID {
+		t.Fatalf("agy resume args = %v, want --conversation %s", gotArgs, info.NativeConversationID)
+	}
+	if got.Status != protocol.StatusIdle || got.NativeConversationID != info.NativeConversationID {
+		t.Fatalf("resumed agy info = %+v", got)
+	}
+}
+
+func TestAgyConversationIDPersistsFromStartCallback(t *testing.T) {
+	dir := t.TempDir()
+	cwd := t.TempDir()
+	ctx := context.Background()
+	store, err := NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewManager(store, ManagerOptions{
+		NewAgyRuntime: func(sid string, cfg AgyConfig, sink EventSink) SessionRuntime {
+			return &onStartStub{stubRuntime: &stubRuntime{sink: sink}, onStart: func() {
+				if cfg.OnConversation != nil {
+					cfg.OnConversation("conv-created")
+				}
+			}}
+		},
+	})
+	defer mgr.Close(context.Background())
+	info, err := mgr.CreateSession(ctx, protocol.CreateSessionRequest{
+		Agent: protocol.AgentAgy, Cwd: cwd, Name: "Agy created",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := store.LoadSession(info.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.NativeConversationID != "conv-created" {
+		t.Fatalf("stored native conversation ID = %q, want conv-created", stored.NativeConversationID)
+	}
+}
+
 func TestResumeAndArchiveSerialize(t *testing.T) {
 	dir := t.TempDir()
 	cwd := t.TempDir()
@@ -851,11 +1250,115 @@ func TestResumeAndArchiveSerialize(t *testing.T) {
 		t.Fatal(err)
 	}
 	if archiveErr == nil {
-		if !stored.Archived {
-			t.Fatal("archive succeeded before resume but archived flag was overwritten")
+		// ResumeSuccess explicitly restores sidebar visibility, so a
+		// prior archive is cleared by a successful resume.
+		if stored.Archived {
+			t.Fatal("successful resume left a previously archived conversation hidden")
 		}
 	} else if !errors.Is(archiveErr, ErrSessionLive) {
 		t.Fatalf("archive result = %v, want nil or ErrSessionLive", archiveErr)
+	}
+}
+
+// While a resumed runtime is starting and verifying, public queries and
+// senders must not observe it as live; successful activation publishes
+// it, restores sidebar visibility for archived history, and strictly
+// advances the event sequence.
+func TestResumeIsPrivateUntilStartupCompletes(t *testing.T) {
+	dir := t.TempDir()
+	cwd := t.TempDir()
+	store, err := NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	info := protocol.SessionInfo{ID: "s-resume-private", Name: "Private",
+		Agent: protocol.AgentPi, Cwd: cwd, ApprovalMode: protocol.ApprovalAuto,
+		Status: protocol.StatusStopped, Interrupted: true, Archived: true,
+		CreatedAt: now, UpdatedAt: now}
+	if err := store.SaveSession(info); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AppendEvent(protocol.Event{SessionID: info.ID, Type: protocol.EventUserMessage, Text: "before"}); err != nil {
+		t.Fatal(err)
+	}
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	mgr := NewManager(store, ManagerOptions{
+		SkipNativeContextCheck: true,
+		NewPiRuntime: func(sid string, cfg PiConfig, sink EventSink) SessionRuntime {
+			return &blockingStartStub{stubRuntime: &stubRuntime{sink: sink},
+				entered: entered, release: release, onStart: func() {
+					sink(protocol.Event{Type: protocol.EventTextDelta, SessionID: sid, Delta: "resumed-stream"})
+				}}
+		},
+	})
+	defer mgr.Close(context.Background())
+	type res struct {
+		info protocol.SessionInfo
+		err  error
+	}
+	done := make(chan res, 1)
+	go func() {
+		got, err := mgr.ResumeSession(context.Background(), info.ID)
+		done <- res{got, err}
+	}()
+	<-entered
+	if _, ok := mgr.GetSession(info.ID); ok {
+		t.Fatal("starting resume was visible via GetSession")
+	}
+	if rows := mgr.ListSessions(); len(rows) != 0 {
+		t.Fatalf("starting resume visible in ListSessions: %+v", rows)
+	}
+	if mgr.Subscribe(info.ID) != nil {
+		t.Fatal("starting resume accepted a subscription")
+	}
+	if err := mgr.SendPrompt(context.Background(), info.ID, "too early", false); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("SendPrompt during starting = %v, want ErrNotExist", err)
+	}
+	close(release)
+	got := <-done
+	if got.err != nil {
+		t.Fatal(got.err)
+	}
+	if got.info.Status != protocol.StatusIdle || got.info.Archived || got.info.Interrupted {
+		t.Fatalf("resumed info = %+v, want idle/visible/not interrupted", got.info)
+	}
+	stored, err := store.LoadSession(info.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Archived || stored.Interrupted || stored.Status != protocol.StatusIdle {
+		t.Fatalf("stored resumed metadata = %+v", stored)
+	}
+	events, err := store.ReadEventsSince(info.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) < 3 {
+		t.Fatalf("resumed events = %+v, want prior + idle + streamed event", events)
+	}
+	for i := 1; i < len(events); i++ {
+		if events[i].Seq <= events[i-1].Seq {
+			t.Fatalf("event seq not strictly increasing: %+v", events)
+		}
+	}
+	if events[len(events)-1].Delta != "resumed-stream" {
+		t.Fatalf("start event missing or reordered: %+v", events)
+	}
+	if live, ok := mgr.GetSession(info.ID); !ok || live.Status != protocol.StatusIdle {
+		t.Fatalf("activated session not live: %+v ok=%v", live, ok)
+	}
+	sub := mgr.Subscribe(info.ID)
+	if sub == nil {
+		t.Fatal("activated session did not accept subscription")
+	}
+	sub.Cancel()
+	mgr.mu.Lock()
+	starting := len(mgr.starting)
+	mgr.mu.Unlock()
+	if starting != 0 {
+		t.Fatalf("starting map leaked %d entries", starting)
 	}
 }
 

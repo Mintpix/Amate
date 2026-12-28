@@ -30,6 +30,15 @@ type AgyConfig struct {
 	// hooks.json before spawn (and removes it on Close). Required for
 	// an unmodified agy binary to reach the daemon's hook endpoint.
 	RegisterHooks bool
+	// OnConversation receives the agy conversation ID from hook
+	// payloads (SessionStart and later events) so the daemon can bind
+	// it to the stored session for reliable native resume.
+	OnConversation func(conversationID string)
+	// ResumeConversationID pins a resumed adapter to the recorded
+	// conversation identity: mismatched hook identities are rejected
+	// and the first transcript bind starts at the current file tail so
+	// old rows are not appended again to the Amate event log.
+	ResumeConversationID string
 	// HookCommand overrides how hooks invoke the forwarder (default:
 	// absolute `amate` from PATH, else "amate hook"). Tests inject a
 	// script path here.
@@ -47,12 +56,13 @@ type AgyHookRequest struct {
 // agyHookPayload is the union of fields agy sends to hook commands on
 // stdin (see .trellis/spec/protocol.md).
 type agyHookPayload struct {
-	HookEventName  string           `json:"hookEventName"`
-	ConversationID string           `json:"conversationId"`
-	TranscriptPath string           `json:"transcriptPath"`
-	Cwd            string           `json:"cwd"`
-	Error          string           `json:"error"`
-	ToolCall       *agyHookToolCall `json:"toolCall"`
+	HookEventName      string           `json:"hookEventName"`
+	ConversationID     string           `json:"conversationId"`
+	RootConversationID string           `json:"rootConversationId"`
+	TranscriptPath     string           `json:"transcriptPath"`
+	Cwd                string           `json:"cwd"`
+	Error              string           `json:"error"`
+	ToolCall           *agyHookToolCall `json:"toolCall"`
 }
 
 type agyHookToolCall struct {

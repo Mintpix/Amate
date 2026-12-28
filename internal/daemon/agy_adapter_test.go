@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -125,6 +126,122 @@ func TestTranscriptTailerError(t *testing.T) {
 	cs.waitFor(t, func(e protocol.Event) bool {
 		return e.Type == protocol.EventTurnError && e.IsError && e.Detail == "boom"
 	}, "turn.error", 5*time.Second)
+}
+
+func TestAgyHookReportsConversationIDOncePerChange(t *testing.T) {
+	cs := &collectSink{}
+	var mu sync.Mutex
+	var got []string
+	cfg := fakeAgyConfig(t, protocol.ApprovalAuto)
+	cfg.OnConversation = func(id string) {
+		mu.Lock()
+		got = append(got, id)
+		mu.Unlock()
+	}
+	a := NewAgyAdapter("agy-conv", cfg, cs.sink)
+	agy := a.(*agyAdapter)
+	ctx := context.Background()
+	if _, err := agy.HandleHook(ctx, "SessionStart", json.RawMessage(`{"hookEventName":"SessionStart","conversationId":"conv-1"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := agy.HandleHook(ctx, "PreInvocation", json.RawMessage(`{"hookEventName":"PreInvocation","conversationId":"conv-1"}`)); err != nil {
+		t.Fatal(err)
+	}
+	// Child/sub-agent hook: conversationId differs from rootConversationId,
+	// so it must not overwrite the bound root conversation.
+	if _, err := agy.HandleHook(ctx, "PreInvocation", json.RawMessage(`{"hookEventName":"PreInvocation","conversationId":"child-1","rootConversationId":"conv-1"}`)); err != nil {
+		t.Fatal(err)
+	}
+	// Identity drift for the root conversation must be rejected.
+	if _, err := agy.HandleHook(ctx, "PreInvocation", json.RawMessage(`{"hookEventName":"PreInvocation","conversationId":"conv-2","rootConversationId":"conv-2"}`)); err == nil {
+		t.Fatal("conversation identity drift was accepted")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 1 || got[0] != "conv-1" {
+		t.Fatalf("reported conversation IDs = %v, want [conv-1]", got)
+	}
+	if agy.conversationID != "conv-1" {
+		t.Fatalf("adapter conversationID = %q, want conv-1", agy.conversationID)
+	}
+}
+
+// Resumed agy hooks without SessionStart must still bind the transcript,
+// but existing rows are skipped so old history is not appended again.
+func TestAgyResumeBindsTranscriptFromTailWithoutOldRows(t *testing.T) {
+	cs := &collectSink{}
+	dir := t.TempDir()
+	tp := filepath.Join(dir, "transcript.jsonl")
+	oldRow := `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","content":"OLD_ROW_MARKER"}` + "\n"
+	if err := os.WriteFile(tp, []byte(oldRow), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := fakeAgyConfig(t, protocol.ApprovalAuto)
+	cfg.ResumeConversationID = "conv-resume"
+	a := NewAgyAdapter("agy-resume-hook", cfg, cs.sink)
+	agy := a.(*agyAdapter)
+	ctx := context.Background()
+	payload := func(event string) json.RawMessage {
+		return json.RawMessage(fmt.Sprintf(`{"hookEventName":%q,"conversationId":"conv-resume","rootConversationId":"conv-resume","transcriptPath":%q}`, event, tp))
+	}
+	if _, err := agy.HandleHook(ctx, "PreInvocation", payload("PreInvocation")); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(tp, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","content":"NEW_ROW_MARKER"}` + "\n")
+	_ = f.Close()
+	if _, err := agy.HandleHook(ctx, "Stop", payload("Stop")); err != nil {
+		t.Fatal(err)
+	}
+	cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventTextDone && e.Text == "NEW_ROW_MARKER"
+	}, "new transcript row", 5*time.Second)
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	for _, ev := range cs.evs {
+		if strings.Contains(ev.Text, "OLD_ROW_MARKER") {
+			t.Fatalf("old transcript row was replayed on resume: %+v", ev)
+		}
+	}
+}
+
+func TestAgyChildHookCannotRebindRootTranscript(t *testing.T) {
+	cs := &collectSink{}
+	dir := t.TempDir()
+	childPath := filepath.Join(dir, "child.jsonl")
+	if err := os.WriteFile(childPath, []byte(
+		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","content":"CHILD_ROW_MARKER"}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := fakeAgyConfig(t, protocol.ApprovalAuto)
+	a := NewAgyAdapter("agy-child-hook", cfg, cs.sink)
+	agy := a.(*agyAdapter)
+	ctx := context.Background()
+	if _, err := agy.HandleHook(ctx, "SessionStart", json.RawMessage(`{"hookEventName":"SessionStart","conversationId":"root-1","rootConversationId":"root-1"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := agy.HandleHook(ctx, "SessionStart", json.RawMessage(fmt.Sprintf(
+		`{"hookEventName":"SessionStart","conversationId":"child-1","rootConversationId":"root-1","transcriptPath":%q}`, childPath))); err != nil {
+		t.Fatal(err)
+	}
+	if agy.conversationID != "root-1" {
+		t.Fatalf("conversationID = %q, want root-1", agy.conversationID)
+	}
+	if agy.transcript.path != "" {
+		t.Fatalf("child transcript bound: %q", agy.transcript.path)
+	}
+	agy.transcript.poll()
+	time.Sleep(40 * time.Millisecond)
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	for _, ev := range cs.evs {
+		if strings.Contains(ev.Text, "CHILD_ROW_MARKER") {
+			t.Fatalf("child transcript event leaked: %+v", ev)
+		}
+	}
 }
 
 func TestResolveTranscriptPathPrefersFull(t *testing.T) {

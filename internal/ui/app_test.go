@@ -474,9 +474,13 @@ func (m *mockBackend) DeleteSession(ctx context.Context, id string) error {
 	}
 	out := m.sessions[:0]
 	for _, si := range m.sessions {
-		if si.ID != id {
-			out = append(out, si)
+		if si.ID == id {
+			si.Status = protocol.StatusStopped
+			si.NeedsYouReason = ""
+			m.history = append(m.history, si)
+			continue
 		}
+		out = append(out, si)
 	}
 	m.sessions = out
 	return nil
@@ -494,12 +498,21 @@ func (m *mockBackend) ResumeSession(ctx context.Context, id string) (protocol.Se
 		}
 		si.Status = protocol.StatusIdle
 		si.Interrupted = false
+		si.Archived = false
+		si.NeedsYouReason = ""
 		m.history = append(m.history[:i:i], m.history[i+1:]...)
 		m.sessions = append(m.sessions, si)
 		return si, nil
 	}
-	for _, si := range m.sessions {
+	for i, si := range m.sessions {
 		if si.ID == id {
+			if si.Status == protocol.StatusStopped {
+				si.Status = protocol.StatusIdle
+				si.Interrupted = false
+				si.Archived = false
+				si.NeedsYouReason = ""
+				m.sessions[i] = si
+			}
 			return si, nil
 		}
 	}
@@ -1393,8 +1406,9 @@ func TestDeleteSessionInvalidatesOnlyActivePaneLoads(t *testing.T) {
 	gitSeq, filesSeq = a.gitSeq, a.filesSeq
 	a.deleteSession("s-1")
 	tt.Frame()
-	if a.activeID.Peek() != "" || a.gitSeq == gitSeq || a.filesSeq == filesSeq {
-		t.Fatalf("active delete did not invalidate panes: active=%q gitSeq=%d filesSeq=%d", a.activeID.Peek(), a.gitSeq, a.filesSeq)
+	if a.activeID.Peek() != "s-1" || !a.activeReadOnly() || a.gitSeq != gitSeq || a.filesSeq != filesSeq {
+		t.Fatalf("active stop changed focus or panes: active=%q readOnly=%v gitSeq=%d filesSeq=%d",
+			a.activeID.Peek(), a.activeReadOnly(), a.gitSeq, a.filesSeq)
 	}
 }
 

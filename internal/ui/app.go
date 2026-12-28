@@ -72,6 +72,8 @@ type App struct {
 	newAgentSel    *ui.Signal[int]
 	newManualAppr  *ui.Signal[bool]
 	newSessName    *ui.Signal[string]
+	newSessSummary *ui.Signal[string]
+	newSessHandoff *ui.Signal[bool]
 	newSessWT      *ui.Signal[bool]
 	newSessBranch  *ui.Signal[string]
 	newSessBaseRef *ui.Signal[string]
@@ -105,39 +107,40 @@ type App struct {
 	sessionsSeq int
 	needsSeq    int
 
-	historyOpen      *ui.Signal[bool]
-	historyQuery     *ui.Signal[string]
-	historyList      *ui.Signal[[]protocol.SessionInfo]
-	historyBusy      *ui.Signal[bool]
-	historyErr       *ui.Signal[string]
-	historyMore      *ui.Signal[bool]
-	historyLoading   *ui.Signal[bool]
-	completionItems  *ui.Signal[[]string]
-	completionWatch  bool
-	completionFiles  []string
-	shortcutSigs     map[string]*ui.Signal[ui.KeyShortcut]
-	shortcutRev      *ui.Signal[int]
-	pendingImages    *ui.Signal[[]protocol.ImageAttachment]
-	imageRev         *ui.Signal[int]
-	imagePreview     *ui.Signal[imagePreviewState]
-	imagePreviewOpen *ui.Signal[bool]
-	imageCache       map[string]*ui.Bitmap
-	imageLoading     map[string]bool
-	imageErr         map[string]bool
-	onPickImages     func() ([]PickedImage, error)
-	editorNameIn     *ui.Signal[string]
-	editorCmdIn      *ui.Signal[string]
-	fmOpenIn         *ui.Signal[string]
-	fmRevealIn       *ui.Signal[string]
-	openAtLogin      *ui.Signal[bool]
-	keepServerRun    *ui.Signal[bool]
-	adminNotice      *ui.Signal[string]
-	editorsVer       *ui.Signal[int]
-	onOpenAtLogin    func(bool)
-	onRestartServer  func()
-	onKeepServer     func(bool)
-	historySeq       int
-	retainedHistory  map[string]bool
+	historyOpen        *ui.Signal[bool]
+	historyQuery       *ui.Signal[string]
+	historyList        *ui.Signal[[]protocol.SessionInfo]
+	historyBusy        *ui.Signal[bool]
+	historyErr         *ui.Signal[string]
+	historyMore        *ui.Signal[bool]
+	historyLoading     *ui.Signal[bool]
+	completionItems    *ui.Signal[[]string]
+	completionWatch    bool
+	completionFiles    []string
+	shortcutSigs       map[string]*ui.Signal[ui.KeyShortcut]
+	shortcutRev        *ui.Signal[int]
+	pendingImages      *ui.Signal[[]protocol.ImageAttachment]
+	imageRev           *ui.Signal[int]
+	imagePreview       *ui.Signal[imagePreviewState]
+	imagePreviewOpen   *ui.Signal[bool]
+	imageCache         map[string]*ui.Bitmap
+	imageLoading       map[string]bool
+	imageErr           map[string]bool
+	onPickImages       func() ([]PickedImage, error)
+	editorNameIn       *ui.Signal[string]
+	editorCmdIn        *ui.Signal[string]
+	fmOpenIn           *ui.Signal[string]
+	fmRevealIn         *ui.Signal[string]
+	openAtLogin        *ui.Signal[bool]
+	keepServerRun      *ui.Signal[bool]
+	adminNotice        *ui.Signal[string]
+	editorsVer         *ui.Signal[int]
+	onOpenAtLogin      func(bool)
+	onRestartServer    func()
+	onKeepServer       func(bool)
+	historySeq         int
+	retainedHistory    map[string]bool
+	historyReplayReady map[string]bool
 
 	paletteOpen  *ui.Signal[bool]
 	paletteQuery *ui.Signal[string]
@@ -363,6 +366,8 @@ func NewApp() *App {
 		newAgentSel:        ui.NewSignal(0),
 		newManualAppr:      ui.NewSignal(false),
 		newSessName:        ui.NewSignal(""),
+		newSessSummary:     ui.NewSignal(""),
+		newSessHandoff:     ui.NewSignal(false),
 		newSessWT:          ui.NewSignal(false),
 		newSessBranch:      ui.NewSignal(""),
 		newSessBaseRef:     ui.NewSignal(""),
@@ -391,6 +396,7 @@ func NewApp() *App {
 		historyLoading:     ui.NewSignal(false),
 		completionItems:    ui.NewSignalFunc([]string(nil), nil),
 		retainedHistory:    map[string]bool{},
+		historyReplayReady: map[string]bool{},
 		paletteOpen:        ui.NewSignal(false),
 		paletteQuery:       ui.NewSignal(""),
 		paletteIndex:       ui.NewSignal(0),

@@ -114,7 +114,9 @@ func TestSidebarSessionRowCloseButton(t *testing.T) {
 	waitUI(t, tt, func() bool { return a.stopConfirm.Peek() })
 	click(t, tt, "Stop agent")
 	waitUI(t, tt, func() bool {
-		return !textsHave(tt, "Session: Repo one") && textsHave(tt, "Session: Repo two") &&
+		return textsHave(tt, "Session: Repo one") &&
+			textsHave(tt, "Archive conversation: Repo one") &&
+			textsHave(tt, "Session: Repo two") &&
 			!hasTextPrefix(tt, "Sessions (")
 	})
 }

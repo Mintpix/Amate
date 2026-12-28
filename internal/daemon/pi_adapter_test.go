@@ -7,7 +7,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -1158,6 +1160,157 @@ func TestPiErrorOnlyMessageEndSettlesWithoutAgentEnd(t *testing.T) {
 		if last.Status != protocol.StatusError {
 			t.Fatalf("last status = %q, want error", last.Status)
 		}
+	}
+}
+
+type blockingWriteCloser struct {
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (b *blockingWriteCloser) Write(p []byte) (int, error) {
+	b.once.Do(func() { close(b.started) })
+	<-b.release
+	return 0, fmt.Errorf("write interrupted")
+}
+
+func (b *blockingWriteCloser) Close() error { return nil }
+
+// A blocked stdin write must not hold the adapter mutex that Close needs
+// to mark the session closed and terminate the child.
+func TestPiWriteLineDoesNotBlockClose(t *testing.T) {
+	w := &blockingWriteCloser{started: make(chan struct{}), release: make(chan struct{})}
+	a := &piAdapter{stdin: w}
+	writeDone := make(chan error, 1)
+	go func() {
+		writeDone <- a.writeLine(map[string]string{"type": "get_state"})
+	}()
+	select {
+	case <-w.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("writeLine never reached stdin")
+	}
+	closeDone := make(chan struct{})
+	go func() {
+		_ = a.Close(context.Background())
+		close(closeDone)
+	}()
+	select {
+	case <-closeDone:
+	case <-time.After(2 * time.Second):
+		close(w.release)
+		t.Fatal("Close blocked on a blocked writeLine")
+	}
+	close(w.release)
+	select {
+	case err := <-writeDone:
+		if err == nil {
+			t.Fatal("blocked writeLine returned nil after write interruption")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("writeLine did not return after release")
+	}
+}
+
+func TestPiNativeContextValidation(t *testing.T) {
+	base := t.TempDir()
+	cwd := filepath.Join(t.TempDir(), "ws")
+	otherCwd := filepath.Join(t.TempDir(), "other")
+	id := "s-native"
+	header := func(hid, hcwd string) string {
+		return fmt.Sprintf(`{"type":"session","version":3,"id":%q,"cwd":%q}`+"\n", hid, hcwd)
+	}
+	msg := `{"type":"message","id":"m1","message":{"role":"user","content":"hello"}}` + "\n"
+	write := func(dir, name, body string) {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cases := []struct {
+		name string
+		body string
+		ok   bool
+	}{
+		{"valid", header(id, cwd) + msg, true},
+		{"header-id-mismatch", header("other-id", cwd) + msg, false},
+		{"header-cwd-mismatch", header(id, otherCwd) + msg, false},
+		{"empty-context", header(id, cwd), false},
+		{"corrupt-json", header(id, cwd) + msg + "{broken\n", false},
+		{"corrupt-message", header(id, cwd) + `{"type":"message","id":"m1","message":null}` + "\n", false},
+		{"system-only", header(id, cwd) + `{"type":"message","id":"m1","message":{"role":"system","content":"x"}}` + "\n", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("PI_CODING_AGENT_SESSION_DIR", base)
+			dir := piProjectSessionDir(base, cwd)
+			entries, _ := os.ReadDir(dir)
+			for _, e := range entries {
+				_ = os.Remove(filepath.Join(dir, e.Name()))
+			}
+			write(dir, "2026-01-01T00-00-00-000Z_"+id+".jsonl", tc.body)
+			if got := piNativeContextPresent(cwd, id); got != tc.ok {
+				t.Fatalf("piNativeContextPresent = %v, want %v", got, tc.ok)
+			}
+		})
+	}
+	t.Run("wrong-project-only", func(t *testing.T) {
+		t.Setenv("PI_CODING_AGENT_SESSION_DIR", base)
+		otherDir := piProjectSessionDir(base, otherCwd)
+		write(otherDir, "2026-01-01T00-00-00-000Z_"+id+".jsonl", header(id, otherCwd)+msg)
+		if piNativeContextPresent(cwd, id) {
+			t.Fatal("same-id file in another project was accepted")
+		}
+	})
+}
+
+func TestPiVerifyNativeContextUsesRPCIdentityAndMessages(t *testing.T) {
+	cases := []struct {
+		name   string
+		state  string
+		msgs   string
+		wantOK bool
+	}{
+		{"ok", `{"sessionId":"s-rpc","messageCount":2}`, `{"messages":[{"role":"user"},{"role":"assistant"}]}`, true},
+		{"wrong-session", `{"sessionId":"other","messageCount":2}`, `{"messages":[{"role":"user"}]}`, false},
+		{"empty", `{"sessionId":"s-rpc","messageCount":0}`, `{"messages":[]}`, false},
+		{"no-conversation-messages", `{"sessionId":"s-rpc","messageCount":1}`, `{"messages":[{"role":"system"}]}`, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			a := &piAdapter{pending: map[string]*pendingRPC{}}
+			inR, inW := io.Pipe()
+			a.stdin = inW
+			go func() {
+				sc := bufio.NewScanner(inR)
+				for sc.Scan() {
+					var rec struct {
+						ID   string `json:"id"`
+						Type string `json:"type"`
+					}
+					if json.Unmarshal(sc.Bytes(), &rec) != nil {
+						continue
+					}
+					data := tc.state
+					if rec.Type == "get_messages" {
+						data = tc.msgs
+					}
+					a.handleRecord(fmt.Appendf(nil, `{"id":%q,"type":"response","command":%q,"success":true,"data":%s}`,
+						rec.ID, rec.Type, data))
+				}
+				_ = sc.Err()
+			}()
+			err := a.VerifyNativeContext(context.Background(), "s-rpc")
+			_ = inW.Close()
+			_ = inR.Close()
+			if (err == nil) != tc.wantOK {
+				t.Fatalf("VerifyNativeContext error = %v, wantOK=%v", err, tc.wantOK)
+			}
+		})
 	}
 }
 
