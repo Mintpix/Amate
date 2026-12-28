@@ -145,9 +145,12 @@ just build-cli                      # bin/amate
 just build-macos                    # build/darwin-universal/Amate.app
 just build-windows                  # build/windows-amd64/Amate.exe
 nix develop .#android -c just build-android
+
+bun scripts/acceptance/pi-restart-smoke.ts   # Pi 重启/恢复跨进程烟测（本地假模型）
+bun scripts/acceptance/agy-resume-smoke.ts   # Agy 会话恢复跨进程烟测（真实 agy）
 ```
 
-完整架构、协议、UI 与 CLI 契约见 `.trellis/spec/`。
+跨进程验收脚本的前置条件与覆盖范围见 `.trellis/spec/guides/acceptance.md`；完整架构、协议、UI 与 CLI 契约见 `.trellis/spec/`。
 
 ## 许可证
 
