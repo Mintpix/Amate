@@ -45,8 +45,9 @@ func (a *App) briefInspector() {
 	tv := a.threadView(a.activeID.Peek())
 	bv := tv.BriefUI
 	ui.Show(func() bool { return tv.PaneErr.Get() != "" }, func() {
-		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Padding(4, 6),
-			s.Radius(6), s.Background(raisedColor)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Padding(8, 10),
+			s.Radius(10), s.Background(dangerSoftColor),
+			s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
 			ui.Icon(iconAlert).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.Danger))
 			ui.Text(tv.PaneErr).Style(s.FontSize(12), s.TextColor(s.Palette.Danger),
 				s.Grow(1), s.MinWidth(0), s.Wrap(true))
@@ -54,8 +55,9 @@ func (a *App) briefInspector() {
 		})
 	})
 	ui.Show(func() bool { return bv.Err.Get() != "" }, func() {
-		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Padding(4, 6),
-			s.Radius(6), s.Background(raisedColor)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Padding(8, 10),
+			s.Radius(10), s.Background(dangerSoftColor),
+			s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
 			ui.Icon(iconAlert).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.Danger))
 			ui.Text(bv.Err).Style(s.FontSize(12), s.TextColor(s.Palette.Danger),
 				s.Grow(1), s.MinWidth(0), s.Wrap(true))
@@ -63,8 +65,9 @@ func (a *App) briefInspector() {
 		})
 	})
 	ui.Show(func() bool { return bv.Notice.Get() != "" }, func() {
-		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Padding(4, 6),
-			s.Radius(6), s.Background(raisedColor)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Padding(8, 10),
+			s.Radius(10), s.Background(successSoftColor),
+			s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
 			ui.Icon(iconCheck).Style(s.Width(12), s.Height(12), s.TextColor(successColor))
 			ui.Text(bv.Notice).Style(s.FontSize(12), s.TextColor(successColor),
 				s.Grow(1), s.MinWidth(0), s.Wrap(true))
@@ -80,7 +83,7 @@ func (a *App) briefInspector() {
 func (a *App) briefReadView(tv *ThreadView) {
 	bv := tv.BriefUI
 	ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
-		ui.Text("Brief").Style(s.FontWeight(s.Semibold), s.Grow(1))
+		ui.Text("Brief").Style(s.FontSize(14), s.FontWeight(s.Semibold), s.Grow(1))
 		ghostPillButton("New brief").OnClick(func() { a.openBriefEditor(tv, nil) })
 		ui.Show(func() bool { return tv.Brief.Get() != nil }, func() {
 			ghostPillButton("Edit").OnClick(func() { a.openBriefEditor(tv, tv.Brief.Get()) })
@@ -95,13 +98,13 @@ func (a *App) briefReadView(tv *ThreadView) {
 			if b == nil {
 				return
 			}
-			ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-				ui.Text(b.Title).Style(s.FontSize(14), s.FontWeight(s.Semibold), s.Wrap(true))
+			ui.Column().Style(surfaceCard(12, 12), s.Width(s.Fill), s.Gap(8)).Children(func() {
+				ui.Text(b.Title).Style(s.FontSize(15), s.FontWeight(s.Semibold), s.Wrap(true))
 				if b.Goal != "" {
 					ui.Text(b.Goal).Style(smallMuted, s.Wrap(true))
 				}
 				if b.PlanMarkdown != "" {
-					markdown.View(b.PlanMarkdown, &a.md)
+					markdown.View(b.PlanMarkdown, a.briefMarkdownOptions())
 				}
 				if len(b.AcceptanceCriteria) > 0 {
 					ui.Text("Acceptance").Style(gitSectionStyle)
@@ -149,6 +152,26 @@ func (a *App) briefReadView(tv *ThreadView) {
 			})
 		})
 	})
+}
+
+// briefMarkdownOptions renders plan notes with compact, uniform
+// headings so a Brief reads as one calm document rather than a full
+// Markdown article.
+func (a *App) briefMarkdownOptions() *markdown.Options {
+	opts := &markdown.Options{WrapCode: a.md.WrapCode}
+	if a.md.Theme != nil {
+		th := *a.md.Theme
+		th.FontSize = 12
+		for i := range th.Headings {
+			th.Headings[i].Size = 1.12
+			th.Headings[i].Weight = s.Semibold
+			th.Headings[i].Rule = false
+			th.Headings[i].Top = 0.5
+			th.Headings[i].Bottom = 0.3
+		}
+		opts.Theme = &th
+	}
+	return opts
 }
 
 func (a *App) openBriefEditor(tv *ThreadView, b *protocol.Brief) {

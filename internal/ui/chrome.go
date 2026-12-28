@@ -16,9 +16,10 @@ var (
 	fillStyle  = s.Of(s.Width(s.Fill), s.Height(s.Fill))
 	muted      = s.TextColor(s.Palette.TextMuted)
 	smallMuted = s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-	cardStyle  = s.Of(s.Padding(8), s.Radius(8), s.Background(s.Palette.Surface), s.Gap(4))
+	cardStyle  = s.Of(s.Padding(10), s.Radius(12), s.Background(raisedColor),
+		s.BorderWidth(1), s.BorderColor(borderColor), s.Gap(6), s.Shadow(shadowCard))
 	// toolOutStyle: dark mono output inside a tool card.
-	toolOutStyle = s.Of(s.Font("monospace"), s.FontSize(11), s.Padding(6, 8), s.Radius(6),
+	toolOutStyle = s.Of(s.Font("monospace"), s.FontSize(11), s.Padding(8), s.Radius(8),
 		s.Background(deepTerminalBg), s.TextColor(terminalFg))
 
 	// Shell geometry: the 38 DIP title bar, 48 DIP phone bar, 40 DIP
@@ -43,7 +44,7 @@ var (
 	iconBtnNarrow = ghostIconNarrow
 	// paneHeader: the 28 DIP viewer header every inspector shares.
 	paneHeaderStyle = s.Of(s.Width(s.Fill), s.Height(28), s.Align(s.Center),
-		s.Gap(8), s.Padding(0, 8),
+		s.Gap(8), s.Padding(0, 10), s.Background(chromeColor),
 		s.BorderWidth(s.Pad(0, 0, 1, 0)), s.BorderColor(borderColor))
 	chromeFill = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Background(chromeColor))
 )
@@ -51,7 +52,9 @@ var (
 // refreshChromeStyles rebuilds static chrome styles from the current
 // theme's surface/state colors after a live scheme switch.
 func refreshChromeStyles() {
-	toolOutStyle = s.Of(s.Font("monospace"), s.FontSize(11), s.Padding(6, 8), s.Radius(6),
+	cardStyle = s.Of(s.Padding(10), s.Radius(12), s.Background(raisedColor),
+		s.BorderWidth(1), s.BorderColor(borderColor), s.Gap(6), s.Shadow(shadowCard))
+	toolOutStyle = s.Of(s.Font("monospace"), s.FontSize(11), s.Padding(8), s.Radius(8),
 		s.Background(deepTerminalBg), s.TextColor(terminalFg))
 	titleBarStyle = s.Of(s.Width(s.Fill), s.Height(38), s.Align(s.Center),
 		s.Gap(6), s.Padding(0, 8),
@@ -66,7 +69,7 @@ func refreshChromeStyles() {
 		s.Background(chromeColor),
 		s.BorderWidth(s.Pad(0, 0, 0, 1)), s.BorderColor(borderColor))
 	paneHeaderStyle = s.Of(s.Width(s.Fill), s.Height(28), s.Align(s.Center),
-		s.Gap(8), s.Padding(0, 8),
+		s.Gap(8), s.Padding(0, 10), s.Background(chromeColor),
 		s.BorderWidth(s.Pad(0, 0, 1, 0)), s.BorderColor(borderColor))
 	chromeFill = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Background(chromeColor))
 }
@@ -106,8 +109,9 @@ func (a *App) titleBar() {
 						return ""
 					}
 					return th.Info.Branch
-				}).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted),
-					s.Padding(1, 6), s.Radius(4), s.Background(selectedColor))
+				}).Style(s.FontSize(10), s.FontWeight(s.Medium),
+					s.LetterSpacing(0.2), s.TextColor(s.Palette.Accent),
+					s.Padding(1, 7), s.Radius(999), s.Background(accentSoftColor))
 			})
 		})
 		ui.Spacer()
@@ -147,20 +151,21 @@ func (a *App) titleBar() {
 func (a *App) modeSegment(ws *TerminalWorkspace) {
 	seg := func(label string, mode int) {
 		ui.ButtonBase().Label(label).Style(s.Dynamic(func() s.Attr {
-			base := s.Of(s.Padding(3, 10), s.Radius(6), s.FontSize(12),
+			base := s.Of(s.Padding(4, 10), s.Radius(7), s.FontSize(12),
 				s.Align(s.Center), s.Justify(s.Center),
 				s.TextColor(s.Palette.TextMuted),
 				s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)),
-				s.Pressed(s.Background(selectedColor)))
+				s.Pressed(s.Background(selectedColor)), microMotion())
 			if ws.Mode.Get() == mode {
-				return s.Of(base, s.Background(selectedColor), s.TextColor(s.Palette.Text))
+				return s.Of(base, s.Background(popoverColor), s.TextColor(s.Palette.Text),
+					s.FontWeight(s.Medium), s.Shadow(shadowSoft))
 			}
 			return base
 		})).OnClick(func() { a.SetTerminalMode(a.activeID.Peek(), mode) }).Children(func() {
 			ui.Text(label).Style(s.SingleLine(true))
 		})
 	}
-	ui.Row().Style(s.Gap(2), s.Padding(2), s.Radius(8), s.Align(s.Center),
+	ui.Row().Style(s.Gap(2), s.Padding(2), s.Radius(9), s.Align(s.Center),
 		s.Background(chromeColor),
 		s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
 		seg("Chat", 0)
@@ -428,7 +433,7 @@ func (a *App) sheetPaneOr(def inspectorPane) inspectorPane {
 func (a *App) actionErrorStrip() {
 	ui.Show(func() bool { return a.actionErr.Get() != "" }, func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center),
-			s.Padding(4, 10), s.Background(popoverColor),
+			s.Padding(5, 10), s.Background(dangerSoftColor),
 			s.BorderWidth(0, 0, 1, 0), s.BorderColor(borderColor)).Children(func() {
 			ui.Icon(iconAlert).Style(s.Width(12), s.Height(12), s.TextColor(dangerColor))
 			ui.Text(a.actionErr).Style(s.FontSize(11), s.TextColor(s.Palette.Danger),
@@ -453,7 +458,7 @@ func (a *App) chatPane() {
 		// the user can dismiss — it takes no space when empty.
 		ui.Show(func() bool { return a.persistErr.Get() != "" }, func() {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center),
-				s.Padding(4, 10), s.Background(popoverColor),
+				s.Padding(5, 10), s.Background(warningSoftColor),
 				s.BorderWidth(0, 0, 1, 0), s.BorderColor(borderColor)).Children(func() {
 				ui.Icon(iconAlert).Style(s.Width(12), s.Height(12), s.TextColor(warningColor))
 				ui.Text(a.persistErr).Style(s.FontSize(11), s.TextColor(s.Palette.Warning),
@@ -504,9 +509,9 @@ func sessionTitle(info protocol.SessionInfo) string {
 
 func (a *App) agentBadge(k protocol.AgentKind) string {
 	if k == protocol.AgentAgy {
-		return "[agy]"
+		return "agy"
 	}
-	return "[pi]"
+	return "pi"
 }
 
 // iconRail is the fixed 40 DIP strip at the window's right edge.
@@ -517,8 +522,8 @@ func (a *App) iconRail() {
 		// left border on inactive buttons keeps the icon centered.
 		ui.ButtonBase().Label(label).Style(s.Dynamic(func() s.Attr {
 			if a.inspector.Get() == p {
-				return s.Of(ghostIconStyle, s.Background(selectedColor),
-					s.TextColor(s.Palette.Text),
+				return s.Of(ghostIconStyle, s.Background(accentSoftColor),
+					s.TextColor(s.Palette.Accent),
 					s.BorderWidth(s.Pad(0, 0, 0, 2)),
 					s.BorderColor(s.Palette.Accent))
 			}
@@ -542,8 +547,8 @@ func (a *App) iconRail() {
 			}
 			ui.ButtonBase().Label("PTY").Style(s.Dynamic(func() s.Attr {
 				if a.inspector.Get() == panePTY {
-					return s.Of(ghostIconStyle, s.Background(selectedColor),
-						s.TextColor(s.Palette.Text),
+					return s.Of(ghostIconStyle, s.Background(accentSoftColor),
+						s.TextColor(s.Palette.Accent),
 						s.BorderWidth(s.Pad(0, 0, 0, 2)),
 						s.BorderColor(s.Palette.Accent))
 				}

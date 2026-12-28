@@ -105,29 +105,27 @@ func hostExecBadge(path string, found, isShim, resolved bool) string {
 	return "found"
 }
 
-func hostExecColor(path string, found, isShim, resolved bool) s.Attr {
+func hostExecTone(path string, found, isShim, resolved bool) s.Color {
 	switch hostExecBadge(path, found, isShim, resolved) {
 	case "found", "shim resolved":
 		if isShim {
-			return s.TextColor(warningColor)
+			return warningColor
 		}
-		return s.TextColor(successColor)
+		return successColor
 	case "shim":
-		return s.TextColor(warningColor)
+		return warningColor
 	default:
-		return s.TextColor(s.Palette.TextMuted)
+		return s.Palette.TextMuted
 	}
 }
 
 func (a *App) hostExecRow(name, path string, found, isShim, resolved bool) {
 	badge := hostExecBadge(path, found, isShim, resolved)
-	ui.Column().Style(s.Gap(2), s.Padding(8), s.Radius(6),
-		s.Background(raisedColor), s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
+	tone := hostExecTone(path, found, isShim, resolved)
+	ui.Column().Style(surfaceCard(10, 12), s.Width(s.Fill), s.Gap(4)).Children(func() {
 		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Width(s.Fill)).Children(func() {
-			ui.Text(name).Style(s.FontSize(12), s.FontWeight(s.Semibold))
-			ui.Text(badge).Style(s.FontSize(10), s.Padding(1, 6), s.Radius(4),
-				hostExecColor(path, found, isShim, resolved),
-				s.BorderWidth(1), s.BorderColor(borderColor))
+			ui.Text(name).Style(s.FontSize(13), s.FontWeight(s.Semibold))
+			ui.Text(badge).Style(softBadge(tone))
 			ui.Spacer()
 		})
 		display := path
@@ -143,7 +141,7 @@ func (a *App) hostExecRow(name, path string, found, isShim, resolved bool) {
 // persisted path overrides, and default agent/approval choices.
 func (a *App) settingsAgents() {
 	ui.Column().Style(s.Gap(12), s.MaxWidth(620), s.Width(s.Fill)).Children(func() {
-		ui.Text("Detected executables").Style(s.FontWeight(s.Semibold))
+		ui.Text("Detected executables").Style(s.FontSize(14), s.FontWeight(s.Semibold))
 		ui.Show(func() bool { return a.hostInfoErr.Get() != "" }, func() {
 			ui.Text(a.hostInfoErr).Style(s.FontSize(12), s.TextColor(s.Palette.Warning))
 		})
@@ -173,31 +171,34 @@ func (a *App) settingsAgents() {
 		ui.Box().Style(s.Height(1), s.Background(borderColor))
 		a.settingsAgentPaths()
 		ui.Box().Style(s.Height(1), s.Background(borderColor))
-		ui.Text("Defaults").Style(s.FontWeight(s.Semibold))
-		ui.Text("Default agent").Style(smallMuted)
-		seg := ui.Segmented(a.agentSel, "pi", "agy")
-		seg.Label("Default agent")
-		seg.Choice(0).Label("Default agent: pi")
-		seg.Choice(1).Label("Default agent: agy")
-		ui.Switch(a.manualAppr, "Manual approvals (default)")
-		ui.Text("Default new-session working directory").Style(s.FontWeight(s.Semibold))
-		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
-			ui.Segmented(a.cwdStrategySel, "Home", "Last directory", "Custom").Label("Default working directory")
+		ui.Column().Style(surfaceCard(14, 14), s.Width(s.Fill), s.Gap(10)).Children(func() {
+			ui.Text("Defaults").Style(s.FontSize(14), s.FontWeight(s.Semibold))
+			ui.Text("Default agent").Style(smallMuted)
+			segmentControl(a.agentSel, []string{"pi", "agy"},
+				[]string{"Default agent: pi", "Default agent: agy"},
+				"Default agent", false)
+			ui.Switch(a.manualAppr, "Manual approvals (default)")
+			ui.Text("Default new-session working directory").Style(s.FontWeight(s.Semibold))
+			ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+				segmentControl(a.cwdStrategySel,
+					[]string{"Home", "Last directory", "Custom"}, nil,
+					"Default working directory", false)
+			})
+			ui.Show(func() bool { return a.cwdStrategySel.Get() == 2 }, func() {
+				fieldLabel("Custom working directory")
+				ui.TextInput(a.customCwdIn).Placeholder("/home/you/code").Label("Custom working directory")
+			})
+			ui.Text(func() string {
+				switch a.cwdStrategySel.Get() {
+				case 1:
+					return "New sessions start in the last folder you used successfully on this host."
+				case 2:
+					return "New sessions start in the custom folder above."
+				default:
+					return "New sessions start in the host user's home directory."
+				}
+			}).Style(smallMuted)
 		})
-		ui.Show(func() bool { return a.cwdStrategySel.Get() == 2 }, func() {
-			fieldLabel("Custom working directory")
-			ui.TextInput(a.customCwdIn).Placeholder("/home/you/code").Label("Custom working directory")
-		})
-		ui.Text(func() string {
-			switch a.cwdStrategySel.Get() {
-			case 1:
-				return "New sessions start in the last folder you used successfully on this host."
-			case 2:
-				return "New sessions start in the custom folder above."
-			default:
-				return "New sessions start in the host user's home directory."
-			}
-		}).Style(smallMuted)
 	})
 }
 
@@ -205,7 +206,7 @@ func (a *App) settingsAgents() {
 // read-only explanation on mobile, where paths belong to the remote host.
 func (a *App) settingsAgentPaths() {
 	if !a.localAvailable() {
-		ui.Text("Executable paths").Style(s.FontWeight(s.Semibold))
+		ui.Text("Executable paths").Style(s.FontSize(14), s.FontWeight(s.Semibold))
 		ui.Text("Executable paths belong to the host. This device connects to remote daemons and uses their configured pi and agy paths.").Style(smallMuted)
 		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
 			ghostButton("Refresh detection").Disabled(a.hostInfoBusy.Get).OnClick(func() {
@@ -216,7 +217,7 @@ func (a *App) settingsAgentPaths() {
 		})
 		return
 	}
-	ui.Text("Path overrides").Style(s.FontWeight(s.Semibold))
+	ui.Text("Path overrides").Style(s.FontSize(14), s.FontWeight(s.Semibold))
 	ui.Text("Overrides apply only to the desktop's built-in Local daemon. Remote hosts and mobile devices keep their own executable paths.").Style(smallMuted)
 	fieldLabel("pi executable override")
 	ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
@@ -243,8 +244,9 @@ func (a *App) settingsAgentPaths() {
 		})
 	})
 	ui.Show(func() bool { return a.agentPathMsg.Get() != "" }, func() {
-		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Padding(4, 6),
-			s.Radius(6), s.Background(raisedColor), microMotion()).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Padding(8, 10),
+			s.Radius(10), s.Background(raisedColor),
+			s.BorderWidth(1), s.BorderColor(borderColor), microMotion()).Children(func() {
 			ui.Icon(func() *ui.SVG {
 				if a.agentPathOK.Get() {
 					return iconCheck

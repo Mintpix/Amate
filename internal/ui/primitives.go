@@ -28,7 +28,7 @@ var (
 	// transparent at rest, a subtle hover wash and pressed sink, the
 	// theme's focus ring on keyboard focus.
 	ghostStyle = s.Of(
-		s.Padding(3, 8), s.Radius(6), s.Align(s.Center), s.Justify(s.Center),
+		s.Padding(4, 9), s.Radius(7), s.Align(s.Center), s.Justify(s.Center),
 		s.Gap(5), s.FontSize(13), s.TextColor(s.Palette.TextMuted),
 		s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)),
 		s.Pressed(s.Background(selectedColor), s.TextColor(s.Palette.Text), s.Opacity(0.84)),
@@ -38,8 +38,8 @@ var (
 	// one-word controls (Show/Hide, Raw, Yes/No, breadcrumbs, soft
 	// keys): smaller type, tighter padding.
 	ghostPillStyle = s.Of(
-		s.Padding(2, 7), s.Radius(6), s.Align(s.Center), s.Justify(s.Center),
-		s.FontSize(12), s.TextColor(s.Palette.TextMuted),
+		s.Padding(3, 8), s.Radius(7), s.Align(s.Center), s.Justify(s.Center),
+		s.Gap(4), s.FontSize(12), s.TextColor(s.Palette.TextMuted),
 		s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)),
 		s.Pressed(s.Background(selectedColor), s.TextColor(s.Palette.Text), s.Opacity(0.84)),
 		microMotion(),
@@ -47,7 +47,7 @@ var (
 	// ghostIconStyle is the 28×28 icon-only target.
 	ghostIconStyle = s.Of(
 		s.Width(28), s.Height(28), s.Align(s.Center), s.Justify(s.Center),
-		s.Radius(6), s.TextColor(s.Palette.TextMuted),
+		s.Radius(7), s.TextColor(s.Palette.TextMuted),
 		s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)),
 		s.Pressed(s.Background(selectedColor), s.TextColor(s.Palette.Text), s.Opacity(0.84)),
 		microMotion(),
@@ -60,7 +60,7 @@ var (
 	// ghostIconNarrow is the phone top bar's touch target (32 DIP).
 	ghostIconNarrow = s.Of(
 		s.Width(32), s.Height(32), s.Align(s.Center), s.Justify(s.Center),
-		s.Radius(6), s.TextColor(s.Palette.TextMuted),
+		s.Radius(7), s.TextColor(s.Palette.TextMuted),
 		s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)),
 		s.Pressed(s.Background(selectedColor), s.TextColor(s.Palette.Text), s.Opacity(0.84)),
 		microMotion(),
@@ -71,22 +71,22 @@ var (
 // theme switch so hover/pressed washes follow the new scheme.
 func refreshGhostStyles() {
 	ghostStyle = s.Of(
-		s.Padding(3, 8), s.Radius(6), s.Align(s.Center), s.Justify(s.Center),
+		s.Padding(4, 9), s.Radius(7), s.Align(s.Center), s.Justify(s.Center),
 		s.Gap(5), s.FontSize(13), s.TextColor(s.Palette.TextMuted),
 		s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)),
 		s.Pressed(s.Background(selectedColor), s.TextColor(s.Palette.Text), s.Opacity(0.84)),
 		microMotion(),
 	)
 	ghostPillStyle = s.Of(
-		s.Padding(2, 7), s.Radius(6), s.Align(s.Center), s.Justify(s.Center),
-		s.FontSize(12), s.TextColor(s.Palette.TextMuted),
+		s.Padding(3, 8), s.Radius(7), s.Align(s.Center), s.Justify(s.Center),
+		s.Gap(4), s.FontSize(12), s.TextColor(s.Palette.TextMuted),
 		s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)),
 		s.Pressed(s.Background(selectedColor), s.TextColor(s.Palette.Text), s.Opacity(0.84)),
 		microMotion(),
 	)
 	ghostIconStyle = s.Of(
 		s.Width(28), s.Height(28), s.Align(s.Center), s.Justify(s.Center),
-		s.Radius(6), s.TextColor(s.Palette.TextMuted),
+		s.Radius(7), s.TextColor(s.Palette.TextMuted),
 		s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)),
 		s.Pressed(s.Background(selectedColor), s.TextColor(s.Palette.Text), s.Opacity(0.84)),
 		microMotion(),
@@ -95,7 +95,7 @@ func refreshGhostStyles() {
 		s.Background(selectedColor), s.TextColor(s.Palette.Text))
 	ghostIconNarrow = s.Of(
 		s.Width(32), s.Height(32), s.Align(s.Center), s.Justify(s.Center),
-		s.Radius(6), s.TextColor(s.Palette.TextMuted),
+		s.Radius(7), s.TextColor(s.Palette.TextMuted),
 		s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)),
 		s.Pressed(s.Background(selectedColor), s.TextColor(s.Palette.Text), s.Opacity(0.84)),
 		microMotion(),
@@ -174,6 +174,89 @@ func borderlessInputStyle() s.Attr {
 // fieldLabel draws the 11px muted caption dialogs put above each
 // input: "Daemon URL", "Token (optional)"…
 func fieldLabel(text string) {
-	ui.Text(text).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted),
-		s.Padding(0, 0, 2, 0))
+	ui.Text(text).Style(s.FontSize(11), s.FontWeight(s.Medium),
+		s.LetterSpacing(0.2), s.TextColor(s.Palette.TextMuted),
+		s.Padding(0, 0, 3, 0))
+}
+
+// surfaceCard is the shared elevated card: subtle fill, hairline
+// border and a quiet shadow. Build it at view time so live theme
+// switches pick up the current tokens and elevation.
+func surfaceCard(py, px float32) s.Attr {
+	return s.Of(
+		s.Padding(py, px), s.Radius(12), s.Gap(8),
+		s.Background(raisedColor), s.BorderWidth(1), s.BorderColor(borderColor),
+		s.Shadow(shadowCard),
+	)
+}
+
+// softBadge styles a compact semantic pill using a tinted wash of its
+// own hue, keeping the label readable without a loud solid block.
+func softBadge(c s.Color) s.Attr {
+	return s.Of(
+		s.Padding(1, 6), s.Radius(999), s.SingleLine(true),
+		s.Background(c.Alpha(0.15)), s.TextColor(c),
+		s.FontSize(10), s.FontWeight(s.Semibold), s.LetterSpacing(0.2),
+	)
+}
+
+// neutralBadge is the quiet counterpart for metadata such as agent
+// names and counts.
+func neutralBadge() s.Attr {
+	return s.Of(
+		s.Padding(1, 6), s.Radius(999), s.SingleLine(true),
+		s.Background(selectedColor), s.TextColor(s.Palette.TextMuted),
+		s.FontSize(10), s.FontWeight(s.Medium),
+	)
+}
+
+// iconTile wraps a feature icon in the soft tinted rounded square
+// used by empty states, onboarding cards and inspector headers.
+func iconTile(ic *ui.SVG, color s.Color, box, glyph float32) ui.Element {
+	return ui.Box().Style(s.Width(box), s.Height(box), s.Radius(box*0.28),
+		s.Align(s.Center), s.Justify(s.Center),
+		s.Background(color.Alpha(0.15))).Children(func() {
+		ui.Icon(ic).Style(s.Width(glyph), s.Height(glyph), s.TextColor(color))
+	})
+}
+
+// segmentControl is the shared recessed-track segmented control: a
+// quiet inset track with a lifted active pill. visible are the labels
+// shown in the UI, accessible the spoken choice names (defaults to
+// visible when nil), and fill stretches every segment across the row.
+func segmentControl(selected *ui.Signal[int], visible, accessible []string, group string, fill bool) ui.Element {
+	parts := ui.SegmentedBase(selected)
+	track := s.Of(s.Gap(2), s.Padding(3), s.Radius(10), s.Align(s.Center),
+		s.Background(chromeColor), s.BorderWidth(1), s.BorderColor(borderColor))
+	if fill {
+		track = s.Of(track, s.Width(s.Fill))
+	} else {
+		track = s.Of(track, s.AlignSelf(s.Start))
+	}
+	parts.Group.Label(group).Style(track).Children(func() {
+		for i, label := range visible {
+			name := label
+			if i < len(accessible) && accessible[i] != "" {
+				name = accessible[i]
+			}
+			itemStyle := s.Of(
+				s.MinHeight(32), s.Padding(4, 12), s.Radius(7), s.FontSize(12),
+				s.Align(s.Center), s.Justify(s.Center),
+				s.TextColor(s.Palette.TextMuted),
+				s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)),
+				s.Pressed(s.Background(selectedColor), s.TextColor(s.Palette.Text)),
+				s.Checked(s.Background(popoverColor), s.TextColor(s.Palette.Text),
+					s.FontWeight(s.Medium), s.Shadow(shadowSoft)),
+				microMotion(),
+			)
+			if fill {
+				itemStyle = s.Of(itemStyle, s.Grow(1), s.MinWidth(0))
+			}
+			item := parts.Segment().Label(name).Style(itemStyle)
+			item.Children(func() {
+				ui.Text(label).Style(s.SingleLine(true))
+			})
+		}
+	})
+	return parts.Group
 }

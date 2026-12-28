@@ -63,8 +63,9 @@ func (a *App) watchNewSessionDialog() {
 }
 
 func dialogHeader(title, closeLabel string, close func()) {
-	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-		ui.Text(title).Style(s.FontWeight(s.Bold), s.FontSize(15), s.Grow(1))
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Padding(0, 0, 4, 0)).Children(func() {
+		ui.Text(title).Style(s.FontWeight(s.Bold), s.FontSize(17),
+			s.LetterSpacing(-0.2), s.Grow(1))
 		iconButton(iconClose, closeLabel).Tooltip("Close").OnClick(close)
 	})
 }
@@ -72,7 +73,8 @@ func dialogHeader(title, closeLabel string, close func()) {
 func (a *App) connectDialog() {
 	ui.Dialog(a.connectDlg, func(panel ui.Element) {
 		panel.Label("Connect").Style(s.Dynamic(func() s.Attr {
-			return s.Of(s.Background(popoverColor), s.Width(dialogWidth(360)))
+			return s.Of(s.Background(popoverColor), s.Width(dialogWidth(360)),
+				s.Shadow(shadowFloating))
 		}))
 		dialogHeader("Connect to amated", "Close Connect dialog", func() { a.connectDlg.Set(false) })
 		fieldLabel("Daemon URL")
@@ -101,7 +103,8 @@ func (a *App) connectDialog() {
 func (a *App) newSessionDialog() {
 	ui.Dialog(a.newSessDlg, func(panel ui.Element) {
 		panel.Label("New session").Style(s.Dynamic(func() s.Attr {
-			return s.Of(s.Background(popoverColor), s.Width(dialogWidth(400)))
+			return s.Of(s.Background(popoverColor), s.Width(dialogWidth(400)),
+				s.Shadow(shadowFloating))
 		}))
 		dialogHeader("New session", "Close New session dialog", func() { a.newSessDlg.Set(false) })
 		fieldLabel("Working directory (optional)")
@@ -115,14 +118,19 @@ func (a *App) newSessionDialog() {
 				})
 		})
 		fieldLabel("Agent")
-		agentSeg := ui.Segmented(a.newAgentSel, "pi", "agy")
-		agentSeg.Label("New session agent")
-		agentSeg.Choice(0).Label("New session agent: pi")
-		agentSeg.Choice(1).Label("New session agent: agy")
+		segmentControl(a.newAgentSel, []string{"pi", "agy"},
+			[]string{"New session agent: pi", "New session agent: agy"},
+			"New session agent", false)
 		ui.Switch(a.newManualAppr, "Manual approvals")
 		ui.Show(func() bool { return a.newSessErr.Get() != "" }, func() {
-			ui.Text(a.newSessErr).Label("New session error").
-				Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Padding(8, 10),
+				s.Radius(10), s.Background(dangerSoftColor),
+				s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
+				ui.Icon(iconAlert).Style(s.Width(12), s.Height(12), s.TextColor(dangerColor))
+				ui.Text(a.newSessErr).Label("New session error").
+					Style(s.FontSize(12), s.TextColor(s.Palette.Danger),
+						s.Grow(1), s.MinWidth(0), s.Wrap(true))
+			})
 		})
 		ui.Show(a.newSessBusy.Get, func() {
 			ui.Text("Creating session…").Style(smallMuted)

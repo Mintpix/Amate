@@ -24,10 +24,13 @@ func (a *App) chatBody() {
 			ui.Column().Style(fillStyle).Children(func() {
 				a.actionErrorStrip()
 				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					ui.Column().Style(s.Align(s.Center), s.Gap(10), s.Padding(24), s.Radius(12),
-						s.Background(raisedColor), s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
-						ui.Icon(iconPty).Style(s.Width(28), s.Height(28), s.TextColor(s.Palette.Accent))
-						ui.Text("Amate").Style(s.FontSize(16), s.FontWeight(s.Semibold))
+					ui.Column().Style(s.Align(s.Center), s.Gap(12), s.Padding(28, 30),
+						s.Radius(16), s.Background(popoverColor),
+						s.BorderWidth(1), s.BorderColor(borderColor),
+						s.Shadow(shadowFloating)).Children(func() {
+						iconTile(iconPty, s.Palette.Accent, 44, 22)
+						ui.Text("Amate").Style(s.FontSize(20), s.FontWeight(s.Bold),
+							s.LetterSpacing(-0.2))
 						ui.Text(func() string {
 							if a.online.Get() {
 								return "Choose a session, or create a new one."
@@ -79,7 +82,9 @@ func (a *App) chatBody() {
 				return sc.MaxY()-sc.Y() > 12
 			}, func() {
 				ui.Column().Style(s.Align(s.Center), s.Width(s.Fill), s.Padding(4, 10, 0, 10)).Children(func() {
-					ui.ButtonBase().Label("Scroll to bottom").Style(ghostPillStyle).
+					ui.ButtonBase().Label("Scroll to bottom").Style(s.Of(ghostPillStyle,
+						s.Background(popoverColor), s.BorderWidth(1), s.BorderColor(borderColor),
+						s.Shadow(shadowFloating), s.Radius(999), s.Padding(4, 10))).
 						Tooltip("Jump to the newest message").
 						OnClick(func() { tv.ChatScroll.ScrollTo(0, math.MaxFloat32, ui.Smooth) }).Children(func() {
 						ui.Icon(iconChevronDown).Style(s.Width(11), s.Height(11))
@@ -99,12 +104,13 @@ func (a *App) chatBody() {
 func (a *App) chatRow(r *ChatRow, sid string) {
 	switch r.Kind {
 	case KindUser:
-		// Raised bubble with a hairline border — not a solid accent.
+		// Soft accent-tinted bubble with a hairline border, aligned right.
 		ui.Row().Style(s.Justify(s.End)).Children(func() {
-			ui.Text(r.Text).Selectable().Style(s.Padding(9, 14), s.Radius(12),
+			ui.Text(r.Text).Selectable().Style(s.Padding(10, 14), s.Radius(14),
 				s.MaxWidth(580),
-				s.Background(raisedColor),
-				s.BorderWidth(1), s.BorderColor(borderColor))
+				s.Background(accentSoftColor),
+				s.BorderWidth(1), s.BorderColor(borderColor),
+				s.Shadow(shadowSoft))
 		})
 	case KindAssistant:
 		ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(4)).Children(func() {
@@ -144,10 +150,10 @@ func (a *App) chatRow(r *ChatRow, sid string) {
 			})
 		})
 	case KindThinking:
-		// Low-key left hairline + chevron; no card chrome.
-		ui.Column().Style(s.Gap(2),
-			s.BorderWidth(s.Pad(0, 0, 0, 1)), s.BorderColor(borderColor),
-			s.Padding(2, 0, 2, 8)).OnClick(func() { r.Expanded.Set(!r.Expanded.Get()) }).Children(func() {
+		// Low-key recessed card with a chevron and breathing detail.
+		ui.Column().Style(s.Gap(3), s.Padding(6, 10), s.Radius(10),
+			s.Background(chromeColor), s.BorderWidth(1), s.BorderColor(borderColor),
+			microMotion()).OnClick(func() { r.Expanded.Set(!r.Expanded.Get()) }).Children(func() {
 			ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
 				ui.Dynamic(func() {
 					if r.Expanded.Get() {
@@ -261,11 +267,13 @@ func (a *App) chatRow(r *ChatRow, sid string) {
 		})
 	case KindDecision:
 		rec := r.Decision.Get()
-		ui.Column().Style(s.Width(s.Fill), s.Padding(7, 10), s.Radius(8), s.Gap(3),
-			s.Background(raisedColor), s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Padding(9, 12), s.Radius(12), s.Gap(4),
+			s.Background(raisedColor), s.BorderWidth(1), s.BorderColor(borderColor),
+			s.Shadow(shadowSoft)).Children(func() {
 			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 				ui.Icon(iconCheck).Style(s.Width(11), s.Height(11), s.TextColor(successColor))
-				ui.Text("Answered").Style(s.FontSize(10), s.FontWeight(s.Semibold), muted)
+				ui.Text("Answered").Style(s.FontSize(10), s.FontWeight(s.Semibold),
+					s.TextColor(successColor), s.LetterSpacing(0.2))
 				ui.Text(func() string { return approvalKindLabel(rec.Kind) }).Style(s.FontSize(10), muted)
 			})
 			ui.Text(rec.Title).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.Wrap(true))
@@ -276,9 +284,9 @@ func (a *App) chatRow(r *ChatRow, sid string) {
 			})
 		})
 	case KindError:
-		ui.Column().Style(s.Width(s.Fill), s.Padding(8, 10), s.Radius(8), s.Gap(6),
-			s.BorderWidth(s.Pad(0, 0, 0, 2)), s.BorderColor(dangerColor),
-			s.Background(raisedColor)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12), s.Radius(12), s.Gap(7),
+			s.BorderWidth(1), s.BorderColor(dangerColor.Alpha(0.45)),
+			s.Background(dangerSoftColor), s.Shadow(shadowSoft)).Children(func() {
 			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 				ui.Icon(iconAlert).Style(s.Width(13), s.Height(13), s.TextColor(dangerColor))
 				ui.Text("Error").Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(dangerColor))
@@ -321,16 +329,17 @@ func (a *App) approvalBar(req *protocol.ApprovalRequest) {
 	// Centered with the reading column; accent marks questions, amber
 	// marks tool permissions, and the outer padding aligns with composer.
 	ui.Column().Style(s.Align(s.Center), s.Width(s.Fill), s.Padding(0, 10, 4, 10)).Children(func() {
-		ui.Row().Style(s.MaxWidth(820), s.Width(s.Fill), s.Radius(10),
+		ui.Row().Style(s.MaxWidth(820), s.Width(s.Fill), s.Radius(12),
 			s.Background(raisedColor),
 			s.BorderWidth(1), s.BorderColor(borderColor),
+			s.Shadow(shadowCard),
 			s.Overflow(s.Clip)).Children(func() {
 			ui.Box().Style(s.Width(3), s.Height(s.Fill), s.Background(stripe))
-			ui.Column().Style(s.Padding(10, 12), s.Gap(8), s.Grow(1), s.MinWidth(0)).Children(func() {
+			ui.Column().Style(s.Padding(12, 14), s.Gap(8), s.Grow(1), s.MinWidth(0)).Children(func() {
 				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 					ui.Icon(icon).Style(s.Width(13), s.Height(13), s.TextColor(stripe))
 					ui.Text(eyebrow).Style(s.FontSize(10), s.FontWeight(s.Semibold),
-						s.TextColor(stripe), s.Grow(1))
+						s.LetterSpacing(0.3), s.TextColor(stripe), s.Grow(1))
 				})
 				ui.Text(approvalQuestionSummary(req)).Style(s.FontSize(13), s.FontWeight(s.Bold), s.Wrap(true))
 				ui.Show(func() bool { return strings.TrimSpace(req.Message) != "" }, func() {
@@ -503,8 +512,9 @@ func (a *App) runningStatusStrip() {
 			(th.Info.Status == protocol.StatusIdle && th.Progress != ""))
 	}, func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center),
-			s.Padding(6, 10), s.Radius(8), s.Background(raisedColor),
-			s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
+			s.Padding(7, 12), s.Radius(10), s.Background(raisedColor),
+			s.BorderWidth(1), s.BorderColor(borderColor),
+			s.Shadow(shadowSoft)).Children(func() {
 			breathingDot(7, s.Palette.Accent)
 			ui.Text(func() string {
 				label, _ := a.runningStatusParts()
@@ -639,19 +649,19 @@ func (a *App) composerBar() {
 		s.Padding(8, 10, 10, 10), s.Gap(6)).Children(func() {
 		ui.Show(func() bool { return a.activeRunning() }, func() {
 			ui.Row().Style(s.MaxWidth(820), s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
-				ui.Text("Steer").Style(s.Padding(1, 6), s.Radius(4),
-					s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText),
-					s.FontSize(10), s.FontWeight(s.Semibold))
+				ui.Text("Steer").Style(softBadge(s.Palette.Accent))
 				ui.Text("Session running — sending now steers the agent").Style(
 					s.FontSize(11), s.TextColor(s.Palette.TextMuted),
 					s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
 			})
 		})
 		ui.Row().Style(s.MaxWidth(820), s.Width(s.Fill),
-			s.Padding(4, 4, 4, 10), s.Gap(4), s.Align(s.Center), s.Radius(10),
+			s.Padding(6, 6, 6, 8), s.Gap(6), s.Align(s.Center), s.Radius(14),
 			s.Background(raisedColor),
 			s.BorderWidth(1), s.BorderColor(inputBorderColor),
-			s.FocusWithin(s.BorderColor(s.Palette.Focus))).Children(func() {
+			s.Shadow(shadowCard),
+			s.FocusWithin(s.BorderColor(s.Palette.Focus),
+				s.Shadow(shadowCard))).Children(func() {
 			in := ui.TextArea(a.composer).Placeholder(func() string {
 				if a.activeRunning() {
 					return "Steer — interject while running…"
@@ -695,11 +705,11 @@ func (a *App) composerBar() {
 			})
 			ui.Show(func() bool { return a.activeRunning() }, func() {
 				ui.ButtonBase().Label("Stop").Style(s.Of(
-					s.Padding(4, 8), s.Radius(6), s.Gap(4), s.Align(s.Center), s.Justify(s.Center),
-					s.Background(selectedColor),
+					s.Padding(5, 10), s.Radius(8), s.Gap(4), s.Align(s.Center), s.Justify(s.Center),
+					s.Background(dangerSoftColor),
 					s.BorderWidth(1), s.BorderColor(s.Palette.Danger),
-					s.Hover(s.Background(hoverColor)),
-					s.Pressed(s.Background(selectedColor)),
+					s.Hover(s.Background(s.Palette.Danger.Alpha(0.24))),
+					s.Pressed(s.Background(selectedColor)), microMotion(),
 				)).Tooltip("Stop").OnClick(a.abortActive).Children(func() {
 					ui.Icon(iconSquare).Style(s.Width(10), s.Height(10), s.TextColor(s.Palette.Danger))
 					ui.Text("Stop").Style(s.FontSize(11), s.FontWeight(s.Semibold),
@@ -709,21 +719,27 @@ func (a *App) composerBar() {
 			ui.ButtonBase().Label("Send").Disabled(func() bool {
 				return strings.TrimSpace(a.composer.Get()) == ""
 			}).Style(s.Dynamic(func() s.Attr {
+				base := s.Of(
+					s.Width(32), s.Height(32), s.Radius(16),
+					s.Align(s.Center), s.Justify(s.Center), microMotion())
 				if strings.TrimSpace(a.composer.Get()) == "" {
-					return s.Of(ghostIconStyle, s.Opacity(0.45))
+					return s.Of(base, s.Background(selectedColor), s.Opacity(0.55))
 				}
-				return ghostIconStyle
+				return s.Of(base, s.Background(s.Palette.Accent),
+					s.Hover(s.Background(s.Palette.AccentHover)),
+					s.Pressed(s.Background(s.Palette.AccentPressed)),
+					s.Shadow(shadowSoft))
 			})).Tooltip(func() string {
 				if a.activeRunning() {
 					return "Send steer"
 				}
 				return "Send"
 			}).OnClick(a.sendPrompt).Children(func() {
-				ui.Icon(iconSend).Style(s.Width(16), s.Height(16), s.Dynamic(func() s.Attr {
+				ui.Icon(iconSend).Style(s.Width(15), s.Height(15), s.Dynamic(func() s.Attr {
 					if strings.TrimSpace(a.composer.Get()) == "" {
 						return s.TextColor(s.Palette.TextMuted)
 					}
-					return s.TextColor(s.Palette.Accent)
+					return s.TextColor(s.Palette.AccentText)
 				}))
 			})
 		})

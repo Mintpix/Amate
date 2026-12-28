@@ -43,12 +43,27 @@ Local 显式传入带平台引号的 agy hook 命令。
 
 ## 主题与图标（`theme.go`、`icons.go`）
 
+- 全部界面使用 MyGo v1 原生 Go 视图与样式，不新增外部运行时或
+  脚本层。视觉方向是克制的编码工作台：以紧凑的中性表面阶梯
+  区分画布、外框、卡片与浮层，配 1 DIP 细描边、柔和多层阴影和
+  低饱和语义 tint，而不是给每个区域都铺同一种灰卡片。
 - 五套 Amate 风格方案（GitHub Dark 默认、Tokyo Night、
   Catppuccin Mocha、Gruvbox Dark、GitHub Light）由
   `themeForScheme(sc, density)` 生成 `ui.Theme`；`ApplyTheme` 即时
   更新全局 token、`Context.SetTheme` 并 bump `themeKey` 重建视图；
   侧栏底栏日/月图标保留为暗/亮快捷切换（GitHub Dark/GitHub Light），
   完整五套与字号/密度在 Settings → Appearance。
+- 表面阶梯：暗色画布 `#0d1117`、chrome `#090c10`、raised
+  `#161c24`、popover `#1d2430`；亮色画布 `#f7f8fa`、chrome
+  `#eef0f3`、raised/popover 为白色。标题栏、侧栏、图标轨、检查器
+  外壳用 chrome；工作区画布用背景色；聊天卡片、工具卡、审批卡、
+  Settings 分组卡与输入条用 raised；弹窗/浮层/激活 pill 用 popover
+  并配 `shadowFloating`/`shadowCard`/`shadowSoft` 三级柔和阴影
+  （按主题明暗重建）。`accentSoftColor`、`successSoftColor`、
+  `warningSoftColor`、`dangerSoftColor` 由当前方案语义色派生，用于
+  徽章、运行条、错误卡、成功反馈和选中态，避免整块高饱和色块。
+  外壳几何保持不变：标题栏 38 DIP、手机顶栏 48 DIP、图标轨
+  40 DIP、检查器头 28 DIP。
 - 密度 `comfortable|compact` 除主题 `Spacing`（4/3）外，还真实改变
   侧栏内边距、分区头高度（32→28）、工作区组行高（34→30）与会话
   行高（40→34），切换后立即可见；字号 12–18 通过 `SetZoom(fs/14)`
@@ -67,7 +82,18 @@ Local 显式传入带平台引号的 agy hook 命令。
   `ghostIconNarrow`）——透明底、无默认灰框、无双层边框，
   hover/pressed/focus 统一；禁用态沿用主题自动减淡。
   容器内嵌输入用 `borderlessInputStyle()` 去自身边框/背景，
-  由容器 `FocusWithin` 画焦点环。
+  由容器 `FocusWithin` 画焦点环。分段控件统一使用
+  `segmentControl`（`ui.SegmentedBase` 原生 radio 语义 + 内凹
+  chrome 轨道 + popover 激活 pill + 小阴影，保留方向键/Home/End
+  与无障碍标签；长度按内容收紧，填满模式只用于 Git 视图切换）。
+  共享视觉原语还有 `surfaceCard`（raised 底 + 细边 + `shadowCard`）、
+  `softBadge`/`neutralBadge`（语义 tint 胶囊标签）、`iconTile`
+  （柔和色底图标块）。Chat 用户气泡为右侧 accent tint 气泡；
+  工具/审批/错误卡用 raised 或语义 tint 卡面；composer 为圆角
+  浮起输入条与圆形主发送按钮。Settings 七段导航、分组开关卡、
+  主机/主题卡和弹窗统一走上述表面与阴影层级；Brief 阅读视图用
+  紧凑统一的 Markdown 标题字号；Files 文件元信息行允许换行，
+  避免窄检查器中 `Preview Markdown` 等操作被挤出可点击区域。
 
 ## 连接状态机与 Local 模式（`conn.go`、`settings.go`）
 

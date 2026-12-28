@@ -210,3 +210,27 @@ popover 与 chrome 不在 20 色槽位中：chrome 由 `internal/ui/theme.go`
   双栏下实测可用。
 - `ui.Watch` 首次计算即触发 apply；暗色主题首帧即生效，无需手动
   预置 `SetTheme`。
+
+## 9. 2026-12 设计语言升级调研与落地
+
+调研对象与可借鉴机制（只借设计原则，不照搬外观）：
+
+- **现代设计系统文档**：base/small/medium/large 与 floating 的
+  表面层级、半透明多层阴影、灰度细边、label/mono 排版角色。
+- **深色桌面工具与 GPUI 生态拆解**：柔和中性炭灰面板而非纯黑、
+  由强调色派生选中态、单一高对比主操作、紧凑行高与克制描边；
+  主题系统统一映射窗口、面板、编辑器、终端与语义 token。
+- **其他原生 MyGo 工具截图**与 MyGo beta.16 示例：柔灰画布配
+  白卡片、tint 图标块、圆角胶囊分段、独立浮起输入条、安静
+  hover 操作；同时确认 `s.Shadow` 多阴影、`Color.Alpha`、
+  `LineHeight`/`LetterSpacing`、`SegmentedBase` 与 Reduce Motion
+  已在原生 API 内可用。
+
+落地结果：不引入 glass 插件或 shader，全部保持原生 Go 视图；在
+`theme.go` 增加暗/亮表面阶梯、语义 soft tint 与三级阴影；在
+`primitives.go` 增加 `surfaceCard`、`softBadge`、`neutralBadge`、
+`iconTile`、`segmentControl`；在 `chrome.go`/`sidebar.go`/
+`chat.go`/`settings*.go`/`agents.go`/`dialogs.go`/`brief.go`/
+`files.go` 应用统一层级与排版，并修复 Files 元信息按钮在窄检查器
+被挤出可点击区域的问题。全部仍为 MyGo v1 原生 Go 视图，无新增
+运行时依赖。

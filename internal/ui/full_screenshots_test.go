@@ -599,4 +599,27 @@ func TestRenderSettingsV0210Shots(t *testing.T) {
 		tt.Frame()
 		saveShot(t, tt, dir, "44-phone-settings-font18-spacious-lower.png", 390, 844)
 	}
+	// 45) Light scheme desktop Appearance: verifies paper canvas, white
+	// elevated cards, soft semantic tints and shadow restraint.
+	{
+		a, _, tt := fullShotSeed(t, 1280, 800, false, nil)
+		openDesktopSection(tt, "Appearance", "Theme: GitHub Dark")
+		click(t, tt, "Theme: GitHub Light")
+		waitUI(t, tt, func() bool {
+			return a.currentScheme == "github-light" && textsHave(tt, "Theme: GitHub Light")
+		})
+		tt.Frame()
+		saveShot(t, tt, dir, "45-desktop-light-settings-appearance.png", 1280, 800)
+	}
+	// 46) Light scheme phone chat with approval bar and composer.
+	{
+		a, _, tt := fullShotSeed(t, 390, 844, true, nil)
+		a.applyTheme("github-light", "github-light")
+		tt.Frame()
+		openPhoneDrawer(t, tt)
+		clickPhoneSession(t, tt, "Session: pi @ amate — UI polish")
+		waitUI(t, tt, func() bool { return a.activeID.Peek() == "s-1" })
+		tt.Frame()
+		saveShot(t, tt, dir, "46-phone-light-chat.png", 390, 844)
+	}
 }

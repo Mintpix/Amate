@@ -294,7 +294,7 @@ func (a *App) gitInspector() {
 			// Vertical rhythm: segmented switch, commit row and the file
 			// list keep an 8px gap between them.
 			ui.Column().Style(s.Gap(8), s.Width(s.Fill)).Children(func() {
-				ui.Segmented(g.Tab, "Changes", "History").Label("Git view")
+				segmentControl(g.Tab, []string{"Changes", "History"}, nil, "Git view", true)
 				ui.Show(func() bool { return g.Tab.Get() == 1 }, func() {
 					a.gitHistory(tv)
 				}, func() {

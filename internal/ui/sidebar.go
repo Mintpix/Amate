@@ -100,9 +100,10 @@ func (a *App) sidebarFooter() {
 // 70% opacity with a trailing action.
 func (a *App) sectionHeader(label func() string, trailing func()) {
 	ui.Row().Style(s.Width(s.Fill), s.Height(a.densitySize(32, 28)), s.Align(s.Center),
-		s.Padding(0, 4), s.Gap(4)).Children(func() {
-		ui.Text(label).Style(s.FontSize(11), s.FontWeight(s.Semibold),
-			s.TextColor(s.Palette.TextMuted), s.Grow(1), s.SingleLine(true))
+		s.Padding(0, 6), s.Gap(4)).Children(func() {
+		ui.Text(label).Style(s.FontSize(10), s.FontWeight(s.Semibold),
+			s.LetterSpacing(0.5), s.TextColor(s.Palette.TextMuted),
+			s.Grow(1), s.SingleLine(true))
 		if trailing != nil {
 			trailing()
 		}
@@ -219,17 +220,18 @@ func (a *App) sidebarContent() {
 			a.sectionHeader(func() string {
 				return fmt.Sprintf("Needs you (%d)", len(a.needsYou.Get()))
 			}, func() {
-				ui.Row().Style(s.Gap(2), s.Align(s.Center),
-					s.Padding(1, 6), s.Radius(6), s.Background(warningColor)).Children(func() {
-					ui.Icon(iconBell).Style(s.Width(10), s.Height(10),
-						s.TextColor(s.Palette.AccentText))
+				ui.Row().Style(softBadge(warningColor), s.Gap(3), s.Align(s.Center)).Children(func() {
+					ui.Icon(iconBell).Style(s.Width(10), s.Height(10), s.TextColor(warningColor))
 					ui.Textf("%d", ui.NewMemo(func() int { return len(a.needsYou.Get()) })).
-						Style(s.FontSize(10), s.FontWeight(s.Semibold), s.TextColor(s.Palette.AccentText))
+						Style(s.FontSize(10), s.FontWeight(s.Semibold), s.TextColor(warningColor))
 				})
 			})
 			ui.For(a.needsYou, needsYouKey, func(it protocol.NeedsYouItem) {
-				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Padding(0, 4), s.Height(30),
-					s.Radius(6), s.Hover(s.Background(hoverColor))).
+				ui.Row().Style(s.Gap(7), s.Align(s.Center), s.Padding(0, 6), s.Height(32),
+					s.Radius(8),
+					s.Background(warningColor.Alpha(0.08)),
+					s.BorderWidth(1), s.BorderColor(borderColor),
+					s.Hover(s.Background(hoverColor)), microMotion()).
 					OnClick(func() {
 						a.selectSession(it.SessionID)
 						a.SetTerminalMode(it.SessionID, 0)
@@ -419,8 +421,8 @@ func (a *App) workspaceGroup(w config.WorkspaceConfig, sessions []protocol.Sessi
 	name := workspaceDisplayName(w)
 	_, meta := a.workspaceMeta(sessions)
 	ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Align(s.Center), s.Height(a.densitySize(34, 30)),
-			s.Padding(0, 4), s.Radius(6), s.Hover(s.Background(hoverColor)), microMotion()).Group().Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Align(s.Center), s.Height(a.densitySize(36, 32)),
+			s.Padding(0, 4), s.Radius(8), s.Hover(s.Background(hoverColor)), microMotion()).Group().Children(func() {
 			ui.ButtonBase().Label("Workspace: " + name).Style(s.Of(ghostStyle,
 				s.Grow(1), s.Justify(s.Start), s.Padding(0, 4), s.Height(30), s.MinWidth(0))).
 				OnClick(func() { a.toggleWorkspaceCollapsed(w) }).Children(func() {
@@ -525,10 +527,10 @@ func (a *App) sessionRow(si protocol.SessionInfo) {
 		markColor = s.TextColor(dangerColor)
 	}
 	ui.Row().Style(s.Dynamic(func() s.Attr {
-		base := s.Of(s.Gap(6), s.Align(s.Center), s.Padding(0, 4), s.Height(a.densitySize(40, 34)),
-			s.Radius(6), s.Hover(s.Background(hoverColor)), microMotion())
+		base := s.Of(s.Gap(7), s.Align(s.Center), s.Padding(0, 6), s.Height(a.densitySize(42, 36)),
+			s.Radius(8), s.Hover(s.Background(hoverColor)), microMotion())
 		if active.Get() {
-			return s.Of(base, s.Background(selectedColor))
+			return s.Of(base, s.Background(accentSoftColor), s.Shadow(shadowSoft))
 		}
 		return base
 	})).Group().OnClick(func() { a.selectSession(si.ID) }).
@@ -549,10 +551,7 @@ func (a *App) sessionRow(si protocol.SessionInfo) {
 					s.SingleLine(true), s.Ellipsis("…"))
 			})
 		})
-		ui.Text(a.agentBadge(info.Agent)).Style(s.FontSize(10),
-			s.Font("monospace"), s.TextColor(s.Palette.TextMuted),
-			s.Padding(1, 5), s.Radius(4), s.SingleLine(true),
-			s.BorderWidth(1), s.BorderColor(borderColor))
+		ui.Text(a.agentBadge(info.Agent)).Style(neutralBadge(), s.Font("monospace"))
 		ui.Row().Style(s.Gap(2), s.Align(s.Center), s.Dynamic(groupActionsStyle)).Children(func() {
 			iconButton(iconClose, "Close session: "+title).
 				Tooltip("Close session").OnClick(func() { a.deleteSession(si.ID) })
