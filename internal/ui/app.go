@@ -12,6 +12,8 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"amate/internal/config"
 	"amate/internal/protocol"
@@ -94,9 +96,27 @@ type App struct {
 	sessionSeq     int                // bumped on active-session switch
 	connDetail     *ui.Signal[string] // expandable technical detail
 	connState      *ui.Signal[string] // "setup" | "connecting" | "offline" | "online"
+	hostHealth     *ui.Signal[string] // "unknown" | "healthy" | "unreachable"
+	authState      *ui.Signal[string] // "unknown" | "ok" | "rejected"
+	streamState    *ui.Signal[string] // "idle" | "live" | "reconnecting" | "failed"
 	hostName       *ui.Signal[string] // display name of the active host
 	connectedURL   *ui.Signal[string] // URL of the current successful connection
 	online         *ui.Signal[bool]
+	changeQueued   atomic.Bool
+	healthChecking atomic.Bool
+	eventsForGen   int
+	eventsDisabled bool
+	loopGen        int
+	lastPoll       time.Time
+	lastDraftFlush time.Time
+	connTick       time.Duration
+	connActivePoll time.Duration
+	connIdlePoll   time.Duration
+	connHealthTick time.Duration
+	readSeenID     string
+	readSeenY      float32
+	readSavedID    string
+	readSavedY     float32
 	sessionsErr    *ui.Signal[string]
 	needsErr       *ui.Signal[string]
 	sessions       *ui.Signal[[]protocol.SessionInfo]
@@ -379,6 +399,9 @@ func NewApp() *App {
 		actionCanRetry:     ui.NewSignal(false),
 		connDetail:         ui.NewSignal(""),
 		connState:          ui.NewSignal("setup"),
+		hostHealth:         ui.NewSignal("unknown"),
+		authState:          ui.NewSignal("unknown"),
+		streamState:        ui.NewSignal("idle"),
 		hostName:           ui.NewSignal(""),
 		connectedURL:       ui.NewSignal(""),
 		online:             ui.NewSignal(false),
@@ -479,6 +502,10 @@ func NewApp() *App {
 		onboardErr:         ui.NewSignal(""),
 		reconnecting:       ui.NewSignal(false),
 		reconnectGrace:     5,
+		connTick:           time.Second,
+		connActivePoll:     5 * time.Second,
+		connIdlePoll:       30 * time.Second,
+		connHealthTick:     10 * time.Second,
 		threads:            map[string]*SessionThread{},
 		views:              map[string]*ThreadView{},
 		drafts:             map[string]string{},

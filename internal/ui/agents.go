@@ -45,6 +45,9 @@ func (a *App) refreshHostInfo(gen int, b Backend) {
 		}
 		a.hostInfoErr.Set("")
 		a.hostInfo.Set(&info)
+		if a.hasSessionEventsCapability() {
+			a.startSessionEvents(gen, b)
+		}
 	})
 }
 

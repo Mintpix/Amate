@@ -658,9 +658,13 @@ func (a *App) settingsAbout() {
 			})
 			ui.Text(func() string {
 				host := connHost(a.endpointIn.Get())
-				switch a.connState.Get() {
+				switch a.connectionStateKey() {
 				case "online":
 					return "Daemon: " + host + " — healthy"
+				case "reconnecting":
+					return "Daemon: " + host + " — session stream reconnecting"
+				case "token-rejected":
+					return "Daemon: " + host + " — token rejected"
 				case "offline":
 					return "Daemon: " + host + " — unreachable"
 				case "connecting":

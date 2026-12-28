@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"time"
 
 	"amate/internal/client"
 	"amate/internal/config"
@@ -291,9 +292,21 @@ func (a *App) beginWith(b Backend, req connectReq) {
 	a.connErr.Set("")
 	a.clearActionError()
 	a.connDetail.Set("")
+	a.hostHealth.Set("unknown")
+	a.authState.Set("unknown")
+	a.streamState.Set("idle")
 	a.online.Set(false)
 	a.connectedURL.Set("")
 	a.sessionsErr.Set("")
+	a.changeQueued.Store(false)
+	a.healthChecking.Store(false)
+	a.eventsForGen = 0
+	a.eventsDisabled = false
+	a.loopGen = 0
+	a.lastPoll = time.Time{}
+	a.lastDraftFlush = time.Time{}
+	a.readSeenID, a.readSeenY = "", 0
+	a.readSavedID, a.readSavedY = "", 0
 	a.composer.Set("")
 	a.approvalIn = map[string]*ui.Signal[string]{}
 	a.threadsVer.Set(0)
@@ -335,6 +348,13 @@ func (a *App) beginWith(b Backend, req connectReq) {
 				summary, detail := connFailure(req.url, err)
 				a.connErr.Set(summary)
 				a.connDetail.Set(detail)
+				if he, ok := errors.AsType[*client.HTTPError](err); ok && he.IsUnauthorized() {
+					a.hostHealth.Set("healthy")
+					a.authState.Set("rejected")
+				} else {
+					a.hostHealth.Set("unreachable")
+					a.authState.Set("unknown")
+				}
 				// A never-configured app on mobile stays in setup: the
 				// first-run card shows the failure inside the form. An app
 				// with a saved host, or a desktop remote dial failing while
@@ -354,6 +374,9 @@ func (a *App) beginWith(b Backend, req connectReq) {
 			a.connErr.Set("")
 			a.connDetail.Set("")
 			a.onboardErr.Set("")
+			a.hostHealth.Set("healthy")
+			a.authState.Set("ok")
+			a.streamState.Set("idle")
 			a.connState.Set("online")
 			a.online.Set(true)
 			a.connectedURL.Set(req.url)
@@ -363,7 +386,7 @@ func (a *App) beginWith(b Backend, req connectReq) {
 			a.refreshNeedsYou(gen, b)
 			a.refreshHostInfo(gen, b)
 			a.refreshSkillStatus(gen, b)
-			a.startPoll(gen, b)
+			a.startConnectionLoop(gen, b)
 		})
 		if a.onHealthPosted != nil {
 			a.onHealthPosted(gen)

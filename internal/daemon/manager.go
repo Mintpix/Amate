@@ -70,6 +70,9 @@ type Manager struct {
 	// leaseErr records a failed startup lease claim; production
 	// entry points refuse to serve a store they do not own.
 	leaseErr error
+	// changes wakes global SSE subscribers when the conversation list
+	// may have changed.
+	changes *sessionChangeBroker
 }
 
 // ManagerOptions configures session construction.
@@ -131,6 +134,7 @@ func NewManager(store *Store, opts ManagerOptions) *Manager {
 		starting: map[string]*managedSession{},
 		subs:     map[string]map[*Subscription]struct{}{},
 		hub:      NewTerminalHub(),
+		changes:  newSessionChangeBroker(),
 	}
 	m.opsCond = sync.NewCond(&m.opsMu)
 	m.closeCtx, m.closeCancel = context.WithCancel(context.Background())
@@ -219,6 +223,7 @@ func (m *Manager) HostInfo() protocol.HostInfo {
 		AgyFound:        agy.Found,
 		AgyIsShim:       agy.IsShim,
 		AgyShimResolved: agy.ShimResolved,
+		Capabilities:    []string{"session-events"},
 	}
 	if pi.Warning != "" {
 		info.Warnings = append(info.Warnings, "pi: "+pi.Warning)
@@ -327,6 +332,7 @@ func (m *Manager) broadcastFor(ms *managedSession, sid string, ev protocol.Event
 	defer ms.evMu.Unlock()
 
 	m.mu.Lock()
+	beforeStatus, beforeReason := ms.info.Status, ms.info.NeedsYouReason
 	if !m.ownsSessionLocked(sid, ms) {
 		m.mu.Unlock()
 		return // session deleted between lookup and lock
@@ -402,6 +408,7 @@ func (m *Manager) broadcastFor(ms *managedSession, sid string, ev protocol.Event
 		}
 	}
 	ms.info.LastSeq = stored.Seq
+	listChanged := ms.info.Status != beforeStatus || ms.info.NeedsYouReason != beforeReason
 	// Wake subscribers: coalescing signal, they drain the store from
 	// their last seq — no event can be lost even under overflow.
 	close(ms.notifyCh)
@@ -410,6 +417,9 @@ func (m *Manager) broadcastFor(ms *managedSession, sid string, ev protocol.Event
 	m.mu.Unlock()
 	if err := m.store.SaveSession(snapshot); err != nil {
 		log.Printf("amated: save session %s: %v", sid, err)
+	}
+	if listChanged {
+		m.NotifySessionsChanged()
 	}
 }
 
@@ -572,8 +582,10 @@ func (m *Manager) CreateSession(ctx context.Context, req protocol.CreateSessionR
 	m.broadcastFor(ms, id, protocol.Event{Type: protocol.EventSessionCreated})
 
 	if err := m.startManagedSession(ctx, id, ms); err != nil {
+		m.NotifySessionsChanged()
 		return protocol.SessionInfo{}, err
 	}
+	m.NotifySessionsChanged()
 	info, _ = m.store.LoadSession(id)
 	return info, nil
 }
@@ -689,6 +701,7 @@ func (m *Manager) ArchiveSession(ctx context.Context, id string, archived bool) 
 	if err := m.store.SaveSession(info); err != nil {
 		return protocol.SessionInfo{}, err
 	}
+	m.NotifySessionsChanged()
 	return info, nil
 }
 
@@ -933,6 +946,7 @@ func (m *Manager) ResumeSession(ctx context.Context, id string) (protocol.Sessio
 	m.mu.Unlock()
 	activated = true
 	bootMu.Unlock()
+	m.NotifySessionsChanged()
 	return out, nil
 }
 
@@ -1055,7 +1069,11 @@ func (m *Manager) finalizeStoppedSession(id string, ms *managedSession) (bool, e
 	snapshot := ms.info
 	m.mu.Unlock()
 	ms.evMu.Unlock()
-	return true, m.store.SaveSession(snapshot)
+	if err := m.store.SaveSession(snapshot); err != nil {
+		return true, err
+	}
+	m.NotifySessionsChanged()
+	return true, nil
 }
 
 // pathInsideWorktree reports whether p resolves to the worktree or a
@@ -1213,6 +1231,7 @@ func (m *Manager) RemoveWorktreeOptions(ctx context.Context, id string, opts Wor
 	if err := m.store.SaveSession(info); err != nil {
 		return protocol.SessionInfo{}, err
 	}
+	m.NotifySessionsChanged()
 	return info, nil
 }
 
@@ -1540,6 +1559,9 @@ func (m *Manager) Close(ctx context.Context) {
 	m.subs = map[string]map[*Subscription]struct{}{}
 	m.mu.Unlock()
 	m.persistMu.Unlock()
+	if m.changes != nil {
+		m.changes.close()
+	}
 
 	m.hub.CloseAll(ctx)
 	var wg sync.WaitGroup

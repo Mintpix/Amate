@@ -4,6 +4,7 @@ package ui
 import (
 	"context"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"amate/internal/protocol"
@@ -26,6 +27,7 @@ func (a *App) refreshSessions(gen int, b Backend) {
 		if err != nil {
 			if ctx.Err() == nil {
 				a.sessionsErr.Set(err.Error())
+				a.noteBackendError(err)
 			}
 			return
 		}
@@ -137,6 +139,7 @@ func (a *App) refreshNeedsYou(gen int, b Backend) {
 		if nerr != nil {
 			if ctx.Err() == nil {
 				a.needsErr.Set("Could not refresh Needs you: " + nerr.Error())
+				a.noteBackendError(nerr)
 			}
 			return
 		}
@@ -159,31 +162,6 @@ func (a *App) refreshActive() {
 	if th := a.threads[id]; th != nil {
 		a.startStream(gen, b, th)
 	}
-}
-
-func (a *App) startPoll(gen int, b Backend) {
-	if !a.async || a.workCtx == nil {
-		return
-	}
-	ctx := a.workCtx
-	go func() {
-		tick := time.NewTicker(5 * time.Second)
-		defer tick.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-tick.C:
-				a.post(func() {
-					if a.live(gen) {
-						a.persistActiveDraft()
-						a.refreshSessions(gen, b)
-						a.refreshNeedsYou(gen, b)
-					}
-				})
-			}
-		}
-	}()
 }
 
 func (a *App) activeThread() *SessionThread {
@@ -281,6 +259,7 @@ func (a *App) startStream(gen int, b Backend, th *SessionThread) {
 	a.stream = streamCtl{ctx: ctx, cancel: cancel, sid: th.Info.ID, seq: seq,
 		replayDone: make(chan struct{})}
 	a.reconnecting.Set(false)
+	a.streamState.Set("idle")
 	follow := th.Info.Status != protocol.StatusStopped && !a.sessionReadOnly(th.Info.ID)
 	a.replayAndStream(gen, b, th, ctx, seq, follow)
 }
@@ -308,6 +287,11 @@ func (a *App) replayAndStream(gen int, b Backend, th *SessionThread, sctx contex
 					th.finalizeStreaming()
 				}
 				a.reconnecting.Set(false)
+				if follow {
+					a.streamState.Set("live")
+				} else {
+					a.streamState.Set("idle")
+				}
 				a.clearActionErrorScope("stream:" + sid)
 				a.syncThreadByID(sid)
 				a.restoreReadingPosition(sid)
@@ -315,6 +299,8 @@ func (a *App) replayAndStream(gen int, b Backend, th *SessionThread, sctx contex
 				return
 			}
 			delete(a.historyReplayReady, sid)
+			a.streamState.Set("failed")
+			a.noteBackendError(err)
 			a.threadsVer.Set(a.threadsVer.Peek() + 1)
 			sidCopy, genCopy, bCopy := sid, gen, b
 			a.showActionError("Could not load conversation: "+err.Error(), "stream:"+sid,
@@ -357,32 +343,48 @@ func (a *App) streamLoop(gen int, b Backend, th *SessionThread, sid string, ctx 
 	backoff := 200 * time.Millisecond
 	failures := 0
 	for {
+		var madeProgress atomic.Bool
 		_, err := b.StreamEventsOpen(ctx, sid, th.LastSeq(), func() {
+			madeProgress.Store(true)
 			a.post(func() {
 				if a.live(gen) && a.activeID.Peek() == sid && a.stream.seq == sseq && ctx.Err() == nil {
-					failures = 0
 					a.reconnecting.Set(false)
+					a.streamState.Set("live")
 					a.clearActionErrorScope("stream:" + sid)
 				}
 			})
 		}, func(ev protocol.Event) {
+			madeProgress.Store(true)
 			a.post(func() {
 				if a.live(gen) && a.activeID.Peek() == sid && a.stream.seq == sseq && ctx.Err() == nil {
-					failures = 0
 					a.reconnecting.Set(false)
+					a.streamState.Set("live")
 					beforeItems := len(th.Items)
 					th.ApplyEvent(ev)
 					a.noteLiveEvent(sid, ev, beforeItems)
 					a.clearActionErrorScope("stream:" + sid)
 					a.syncThreadByID(sid)
+					if ev.Type == protocol.EventTurnDone || ev.Type == protocol.EventTurnError ||
+						ev.Type == protocol.EventStatusChanged {
+						a.queueChangeRefresh(gen, b)
+					}
 				}
 			})
 		})
 		if ctx.Err() != nil {
 			return
 		}
+		if madeProgress.Swap(false) {
+			failures = 0
+			backoff = 200 * time.Millisecond
+		}
 		failures++
 		attempt := failures
+		streamErr := err
+		errText := "stream ended"
+		if streamErr != nil {
+			errText = streamErr.Error()
+		}
 		a.post(func() {
 			if ctx.Err() != nil || !a.live(gen) || a.activeID.Peek() != sid || a.stream.seq != sseq {
 				return
@@ -392,14 +394,17 @@ func (a *App) streamLoop(gen int, b Backend, th *SessionThread, sid string, ctx 
 				// The loop is already retrying: a quiet banner says so
 				// instead of a red error card the user would "retry".
 				a.reconnecting.Set(true)
+				a.streamState.Set("reconnecting")
 				return
 			}
 			a.reconnecting.Set(false)
+			a.streamState.Set("failed")
+			a.noteBackendError(streamErr)
 			if a.actionErr.Peek() != "" && a.actionScope != scope {
 				return
 			}
 			sidCopy, genCopy, bCopy := sid, gen, b
-			a.showActionError("Session stream disconnected: "+err.Error(), scope, func() {
+			a.showActionError("Session stream disconnected: "+errText, scope, func() {
 				if !a.live(genCopy) || a.activeID.Peek() != sidCopy || a.threads[sidCopy] == nil {
 					return
 				}
@@ -433,6 +438,8 @@ func (a *App) forgetSession(id string) {
 	a.sheetOpen.Set(false)
 	a.composer.Set("")
 	a.streamSeq++
+	a.reconnecting.Set(false)
+	a.streamState.Set("idle")
 	if a.stream.cancel != nil {
 		a.stream.cancel()
 		a.stream = streamCtl{}

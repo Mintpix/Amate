@@ -628,6 +628,61 @@ func (c *Client) StreamEventsOpen(ctx context.Context, id string, afterSeq int64
 	}
 }
 
+// StreamSessionsChanged subscribes to GET /api/v1/events, a global
+// SSE stream that emits `sessions.changed` whenever the conversation
+// list may have changed. onOpen runs once the stream is established;
+// onChange runs for each awake notification (coalescing is handled by
+// the daemon and the caller).
+func (c *Client) StreamSessionsChanged(ctx context.Context, onOpen func(), onChange func()) error {
+	const path = "/api/v1/events"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoint(path), nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "text/event-stream")
+	if c.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Token)
+	}
+	resp, err := c.streamClient().Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }() // best-effort release
+	if resp.StatusCode >= 400 {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return &HTTPError{Method: http.MethodGet, Path: path, Status: resp.StatusCode, Body: strings.TrimSpace(string(raw))}
+	}
+	if onOpen != nil {
+		onOpen()
+	}
+	sc := bufio.NewScanner(resp.Body)
+	sc.Buffer(make([]byte, 0, 4096), 64*1024)
+	eventName := ""
+	for sc.Scan() {
+		line := strings.TrimRight(sc.Text(), "\r")
+		if line == "" {
+			if eventName == "sessions.changed" && onChange != nil {
+				onChange()
+			}
+			eventName = ""
+			continue
+		}
+		if strings.HasPrefix(line, "event:") {
+			eventName = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
+		}
+	}
+	if err := sc.Err(); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return err
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return io.EOF
+}
+
 // maxEventBytes mirrors the daemon's 16MiB record bound: a data frame
 // past it is a runaway peer, not an event.
 const maxEventBytes = 16 << 20

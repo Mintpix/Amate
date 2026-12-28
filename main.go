@@ -94,7 +94,10 @@ func main() {
 	mygo.App.OnNotificationClick(func(id string) {
 		a.OpenNotificationID(id)
 	})
-	mygo.App.OnDidBecomeActive(func() { mygo.ClearNotifications() })
+	mygo.App.OnDidBecomeActive(func() {
+		mygo.ClearNotifications()
+		a.WindowActivated()
+	})
 	quitConfirmed := false
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
 		if e.SessionEnding || quitConfirmed {

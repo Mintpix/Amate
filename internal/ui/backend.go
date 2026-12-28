@@ -92,5 +92,14 @@ type Backend interface {
 	SessionPTYResize(ctx context.Context, sessionID string, cols, rows int) error
 }
 
+// SessionEventsBackend is implemented by backends that can push a
+// coalescing conversation-list change signal over GET /api/v1/events.
+// The UI only uses it when HostInfo advertises the "session-events"
+// capability; otherwise it falls back to adaptive polling.
+type SessionEventsBackend interface {
+	StreamSessionsChanged(ctx context.Context, onOpen func(), onChange func()) error
+}
+
 // Compile-time check: the LAN client is a Backend.
 var _ Backend = (*client.Client)(nil)
+var _ SessionEventsBackend = (*client.Client)(nil)

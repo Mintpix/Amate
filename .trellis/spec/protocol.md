@@ -189,6 +189,10 @@ Store 串行化 seq 分配 + 文件追加，因此 `events.jsonl` 顺序始终�
 - `POST /api/v1/hooks/agy`——`amate hook` 转发器入口。
 - `GET/POST /api/v1/briefs`、`GET /api/v1/briefs/{id}`——简报 CRUD，
   位于 `<dataDir>/briefs/<id>.json`。
+- `GET /api/v1/events`——全局 SSE 变更流，发送
+  `event: sessions.changed`（空 data）与 `: ping` 保活；会话创建、停止、
+  归档/恢复、resume、状态或 needs-you 变化时由守护进程合并唤醒。通知只
+  表示“列表可能变化”，客户端应重新读取权威列表而不是消费增量。
 - `GET /api/v1/sessions/{id}/events?after_seq=N`——重放持久化事件。
 - `GET /api/v1/sessions/{id}/stream?after_seq=N`——SSE 重放
   `seq>N`，然后实时 `id:`/`event:`/`data:` 帧加 `: ping` 保活。
@@ -267,7 +271,8 @@ Store 串行化 seq 分配 + 文件追加，因此 `events.jsonl` 顺序始终�
 - `GET /api/v1/host/info` —— 返回 `HostInfo`：`os`、`arch`、
   `home_dir`、`default_root`、`pi_path`/`pi_found`/`pi_is_shim`、
   `agy_path`/`agy_found`/`agy_is_shim`（含 `pi_shim_resolved`/
-  `agy_shim_resolved` 标志）及 `warnings`。所有路径使用可选认证；
+  `agy_shim_resolved` 标志）、`warnings` 及 `capabilities`；新守护进程
+  声明 `session-events` 表示支持全局 `/api/v1/events` 变更流。所有路径使用可选认证；
   `pi_path`/`agy_path` 是发现的源路径（若为 shim 即 shim 路径）。
   `pi_found`/`agy_found` 只表示已解析到入口命令路径（直接可执行
   目标，或尚未解析成功的受控 shell 回退）；它不代表命令已实际

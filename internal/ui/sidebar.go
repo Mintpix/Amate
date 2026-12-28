@@ -76,25 +76,9 @@ func (a *App) sidebarFooter() {
 		})
 		ui.Spacer()
 		ui.Text(func() string {
-			switch a.connState.Get() {
-			case "online":
-				return T("online")
-			case "offline":
-				return T("offline")
-			case "connecting":
-				return T("connecting")
-			default:
-				return T("setup")
-			}
+			return a.connectionStatusText()
 		}).Style(s.FontSize(11), s.Dynamic(func() s.Attr {
-			switch a.connState.Get() {
-			case "online":
-				return s.TextColor(successColor)
-			case "offline":
-				return s.TextColor(warningColor)
-			default:
-				return s.TextColor(s.Palette.TextMuted)
-			}
+			return connectionStatusColor(a.connectionStateKey())
 		}))
 	})
 }
@@ -148,14 +132,7 @@ func (a *App) sidebarHostArea() {
 		// Current host row (remote, offline, connecting or setup).
 		ui.Row().Style(s.Gap(4), s.Align(s.Center), s.Height(32)).Children(func() {
 			ui.Icon(iconDot).Style(s.Width(8), s.Height(8), s.Dynamic(func() s.Attr {
-				switch a.connState.Get() {
-				case "online":
-					return s.TextColor(successColor)
-				case "offline":
-					return s.TextColor(warningColor)
-				default:
-					return s.TextColor(s.Palette.TextMuted)
-				}
+				return connectionStatusColor(a.connectionStateKey())
 			}))
 			ui.Text(func() string {
 				if n := a.hostName.Get(); n != "" {

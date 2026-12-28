@@ -578,6 +578,10 @@ type HostInfo struct {
 	AgyIsShim       bool     `json:"agy_is_shim,omitempty"`
 	AgyShimResolved bool     `json:"agy_shim_resolved,omitempty"`
 	Warnings        []string `json:"warnings,omitempty"`
+	// Capabilities advertises optional daemon features so clients can
+	// probe support without guessing (for example "session-events" for
+	// the global GET /api/v1/events change stream).
+	Capabilities []string `json:"capabilities,omitempty"`
 }
 
 // SkillStatus reports the bundled agent skill's state on a host.

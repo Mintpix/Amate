@@ -425,16 +425,21 @@ func (a *App) narrowTopBar() {
 		// Phone keeps only the status dot; host text lives in the drawer.
 		ui.ButtonBase().Label(T("Daemon connection")).Style(iconBtnNarrow).
 			Tooltip(func() string {
-				if a.online.Get() {
-					return Tf("Connected: %s", connHost(a.endpointIn.Get()))
+				host := connHost(a.endpointIn.Get())
+				switch a.connectionStateKey() {
+				case "online":
+					return Tf("Connected: %s", host)
+				case "reconnecting":
+					return Tf("Reconnecting to %s", host)
+				case "token-rejected":
+					return Tf("Token rejected by %s", host)
+				case "offline":
+					return Tf("Offline: %s", host)
 				}
 				return T("Daemon connection")
 			}).OnClick(a.openConnectDialog).Children(func() {
 			ui.Icon(iconDot).Style(s.Width(9), s.Height(9), s.Dynamic(func() s.Attr {
-				if a.online.Get() {
-					return s.TextColor(successColor)
-				}
-				return s.TextColor(s.Palette.TextMuted)
+				return connectionStatusColor(a.connectionStateKey())
 			}))
 		})
 		narrowBarButton(iconSearch, "Find in conversation").

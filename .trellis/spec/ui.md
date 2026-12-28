@@ -758,7 +758,7 @@ pi 原生上下文缺失或 agy 没有 conversation ID 时恢复请求会得到�
 stopped 行；草稿继续持久化，Continue 恢复会话时回填同一草稿；关闭
 只读历史视图前也先持久化当前草稿。上次选中的会话按主机持久化并在每次
 连接刷新后恢复，未发送草稿按主机/会话持久化（切会话、发送失败回填、
-5 秒轮询与 `Close` 时写盘）并在重开客户端后自动回填。
+5 秒草稿刷新与 `Close` 时写盘）并在重开客户端后自动回填。
 - **连接失败分类与重连宽限（v0.2.14）**：`connFailure` 将 HTTP 401/403
 显示为 `Token rejected by <host>`，其他 HTTP 错误显示状态码，网络
 错误才显示 `Cannot reach <host>`；详情不泄露令牌或完整 URL。活动
@@ -766,6 +766,18 @@ stopped 行；草稿继续持久化，Continue 恢复会话时回填同一草稿
 `Reconnecting…` 横幅而不出现红色错误卡；SSE 连接重新建立即清除
 横幅（不依赖新事件到达），超过宽限才显示可 Retry 的
 `Session stream disconnected`。
+- **统一连接状态与自适应刷新**：UI 用三个独立状态推导唯一状态灯：
+  `hostHealth`（健康/不可达）、`authState`（令牌被拒绝）、
+  `streamState`（当前会话流 live/reconnecting/failed）。状态文案与
+  颜色覆盖 online/reconnecting/offline/token rejected/setup；断网或
+  401/403 即使仍在旧连接线上也不会继续显示绿色 online。每次连接执行
+  一个自适应循环：10 秒 `/healthz` 探针（恢复后自动刷新列表并清除
+  错误）、窗口重新激活（`WindowActivated`）立即刷新；当
+  `HostInfo.capabilities` 含 `session-events` 时订阅
+  `/api/v1/events` 的 `sessions.changed` 并按帧合并刷新，连续 3 次
+  流失败才降级到自适应轮询；无能力时按活动会话 5 秒、空闲 30 秒
+  轮询，不再固定 5 秒全量拉取。流错误在 `err == nil` 时用明确的
+  "stream ended" 文案，且过期的失败计数在流成功建立或收到事件后清零。
 - **手机输入与首启：**窄视口输入栏提供 `New line` 按钮，在当前光标
 位置插入换行且不发送（无 Shift+Enter 也可多行）；首启卡文案直接
 给出宿主机 `amated --addr 0.0.0.0:7777 --token <secret>` 启动提示

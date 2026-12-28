@@ -93,6 +93,7 @@ func (s *Server) authorized(r *http.Request) bool {
 
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /healthz", s.healthz)
+	s.mux.HandleFunc("GET /api/v1/events", s.globalEvents)
 	s.mux.HandleFunc("GET /api/v1/sessions", s.listSessions)
 	s.mux.HandleFunc("GET /api/v1/host/info", s.hostInfo)
 	s.mux.HandleFunc("GET /api/v1/skill/status", s.skillStatus)
@@ -415,6 +416,44 @@ func (s *Server) removeWorktree(w http.ResponseWriter, r *http.Request) {
 func (s *Server) afterSeq(r *http.Request) int64 {
 	n, _ := strconv.ParseInt(r.URL.Query().Get("after_seq"), 10, 64)
 	return n
+}
+
+// globalEvents streams coalescing `sessions.changed` notifications so
+// clients can refresh the conversation list without fixed full polls.
+func (s *Server) globalEvents(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		s.err(w, http.StatusInternalServerError, "streaming unsupported")
+		return
+	}
+	changes, cancel := s.mgr.SubscribeSessionsChanged()
+	defer cancel()
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.WriteHeader(http.StatusOK)
+	flusher.Flush()
+	ping := time.NewTicker(15 * time.Second)
+	defer ping.Stop()
+	for {
+		select {
+		case _, ok := <-changes:
+			if !ok {
+				return
+			}
+			if _, err := io.WriteString(w, "event: sessions.changed\ndata: {}\n\n"); err != nil {
+				return
+			}
+			flusher.Flush()
+		case <-ping.C:
+			if _, err := io.WriteString(w, ": ping\n\n"); err != nil {
+				return
+			}
+			flusher.Flush()
+		case <-r.Context().Done():
+			return
+		}
+	}
 }
 
 func (s *Server) sessionEvents(w http.ResponseWriter, r *http.Request) {
