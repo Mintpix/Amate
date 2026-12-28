@@ -570,7 +570,7 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   launch` 默认开启，关闭后写入 `disable_auto_update_check` 并在
   下次启动跳过自动检查；自动检查失败保持静默，手动检查失败
   显示错误并允许重试。
-- **About**：显示 `Amate 0.2.14`（与 CLI/MCP 共享
+- **About**：显示 `Amate 0.2.15`（与 CLI/MCP 共享
   `internal/version.Number` 常量）、主机 OS/arch、home、daemon
   workspace root、经 `connHost` 脱敏的 `Daemon: host:port — healthy`
   状态、连接模式、当前偏好摘要与项目链接
