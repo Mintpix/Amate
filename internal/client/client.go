@@ -628,6 +628,11 @@ func (c *Client) StreamEventsOpen(ctx context.Context, id string, afterSeq int64
 	}
 }
 
+// streamIdleTimeout bounds a silently half-open global events stream.
+// The daemon pings every 15s, so 45s without any line means a dead
+// connection that must surface as an error for retry/fallback.
+var streamIdleTimeout = 45 * time.Second
+
 // StreamSessionsChanged subscribes to GET /api/v1/events, a global
 // SSE stream that emits `sessions.changed` whenever the conversation
 // list may have changed. onOpen runs once the stream is established;
@@ -655,10 +660,21 @@ func (c *Client) StreamSessionsChanged(ctx context.Context, onOpen func(), onCha
 	if onOpen != nil {
 		onOpen()
 	}
+	idle := make(chan struct{})
+	idleTimeout := streamIdleTimeout
+	if idleTimeout <= 0 {
+		idleTimeout = 45 * time.Second
+	}
+	timer := time.AfterFunc(idleTimeout, func() {
+		close(idle)
+		_ = resp.Body.Close()
+	})
+	defer timer.Stop()
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(make([]byte, 0, 4096), 64*1024)
 	eventName := ""
 	for sc.Scan() {
+		timer.Reset(idleTimeout)
 		line := strings.TrimRight(sc.Text(), "\r")
 		if line == "" {
 			if eventName == "sessions.changed" && onChange != nil {
@@ -667,18 +683,27 @@ func (c *Client) StreamSessionsChanged(ctx context.Context, onOpen func(), onCha
 			eventName = ""
 			continue
 		}
-		if strings.HasPrefix(line, "event:") {
-			eventName = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
+		if name, ok := strings.CutPrefix(line, "event:"); ok {
+			eventName = strings.TrimSpace(name)
 		}
 	}
-	if err := sc.Err(); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
+	if !timer.Stop() {
+		select {
+		case <-idle:
+			return fmt.Errorf("events stream idle for %s", idleTimeout)
+		default:
 		}
-		return err
+	}
+	select {
+	case <-idle:
+		return fmt.Errorf("events stream idle for %s", idleTimeout)
+	default:
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	if err := sc.Err(); err != nil {
+		return err
 	}
 	return io.EOF
 }

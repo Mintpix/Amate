@@ -190,7 +190,8 @@ Store 串行化 seq 分配 + 文件追加，因此 `events.jsonl` 顺序始终�
 - `GET/POST /api/v1/briefs`、`GET /api/v1/briefs/{id}`——简报 CRUD，
   位于 `<dataDir>/briefs/<id>.json`。
 - `GET /api/v1/events`——全局 SSE 变更流，发送
-  `event: sessions.changed`（空 data）与 `: ping` 保活；会话创建、停止、
+  `event: sessions.changed`（空 data）与 `: ping` 保活；客户端在 45 秒
+  无任何行时把半开连接视为空闲超时并重连/降级；会话创建、停止、
   归档/恢复、resume、状态或 needs-you 变化时由守护进程合并唤醒。通知只
   表示“列表可能变化”，客户端应重新读取权威列表而不是消费增量。
 - `GET /api/v1/sessions/{id}/events?after_seq=N`——重放持久化事件。
