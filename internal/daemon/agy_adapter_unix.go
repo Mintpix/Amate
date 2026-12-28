@@ -5,36 +5,44 @@ package daemon
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/creack/pty"
 )
 
-// unixAgyProcess is the Unix PTY transport backed by /dev/ptmx.
+// unixAgyProcess is the Unix PTY transport backed by /dev/ptmx through
+// the shared unixPTY polling/deadline transport.
 type unixAgyProcess struct {
 	ptmx *os.File
+	pty  *unixPTY
 	cmd  *exec.Cmd
 }
 
-func (p *unixAgyProcess) ReadOutput(buf []byte) (int, error) { return p.ptmx.Read(buf) }
+func (p *unixAgyProcess) ReadOutput(buf []byte) (int, error) { return p.pty.Read(buf) }
 
 func (p *unixAgyProcess) WriteInput(b []byte) error {
-	_, err := p.ptmx.Write(b)
-	return err
+	n, err := p.pty.Write(b)
+	if err != nil {
+		return err
+	}
+	if n != len(b) {
+		return io.ErrShortWrite
+	}
+	return nil
 }
 
 func (p *unixAgyProcess) Resize(cols, rows int) error {
-	return ptySetSize(p.ptmx, cols, rows)
+	return p.pty.setSize(cols, rows)
 }
 
-func (p *unixAgyProcess) CancelRead()  { _ = p.ptmx.SetReadDeadline(time.Now()) }
-func (p *unixAgyProcess) CancelWrite() { _ = p.ptmx.SetWriteDeadline(time.Now()) }
-func (p *unixAgyProcess) Close()       { _ = p.ptmx.Close() }
+func (p *unixAgyProcess) CancelRead()  { p.pty.cancelRead() }
+func (p *unixAgyProcess) CancelWrite() { p.pty.cancelWrite() }
+func (p *unixAgyProcess) Close()       { _ = p.pty.Close() }
 
 func (p *unixAgyProcess) Terminate() {
 	if p.cmd.Process != nil {
@@ -59,7 +67,8 @@ func startAgyProcess(cmd *exec.Cmd, rows, cols int) (agyProcess, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := configurePTYMaster(f); err != nil {
+	transport, err := configurePTYMaster(f)
+	if err != nil {
 		_ = f.Close()
 		if cmd.Process != nil {
 			_ = cmd.Process.Kill()
@@ -67,7 +76,7 @@ func startAgyProcess(cmd *exec.Cmd, rows, cols int) (agyProcess, error) {
 		}
 		return nil, fmt.Errorf("configure agy PTY master: %w", err)
 	}
-	return &unixAgyProcess{ptmx: f, cmd: cmd}, nil
+	return &unixAgyProcess{ptmx: f, pty: transport, cmd: cmd}, nil
 }
 
 // quoteHookCommand wraps a path for `sh -c` hook commands.

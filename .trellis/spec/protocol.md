@@ -181,8 +181,11 @@ Store 串行化 seq 分配 + 文件追加，因此 `events.jsonl` 顺序始终�
   `/sbin`，以及现代 macOS 的 `/Library/Apple/usr/bin` 与
   `/var/run/com.apple.security.cryptexd/`、`/System/Cryptexes/`
   等 Apple Cryptex 系统路径）启动时，会以约 3 秒总预算探测登录+交互 shell 的 PATH
-  （唯一首尾标记包裹 `printenv PATH`，忽略 MOTD/启动输出，过滤空项
-  与相对项）；探测成功时其路径排在最小 GUI 系统路径之前（避免
+  （唯一首尾标记包裹 shell 内建 `printf` 输出 `$PATH`，不依赖外部
+  `printenv`；仅探测 zsh/bash/sh/dash/ksh/ash/mksh 等 POSIX 兼容
+  shell，非 POSIX 的 `$SHELL`（如 fish/csh/tcsh/nu）被跳过，避免
+  污染 PATH；忽略 MOTD/启动输出，过滤空项与相对项）；探测成功时其
+  路径排在最小 GUI 系统路径之前（避免
   `/usr/bin` 遮蔽 mise/Homebrew），并与确定性回退目录合并回进程 PATH；拉起的 `pi`/`agy`
   子进程通过 `withAgentEnv` 保留现有 PATH 在前并补充已解析可执行
   目录与回退目录，使 mise shim 及 `#!/usr/bin/env node` 后继查找
@@ -327,26 +330,32 @@ checkout 扰乱未跟踪目录内容。预检用 `git ls-files --stage -z`
 启动时 PTY master 通过 `File.SyscallConn().Control` 和
 `unix.SetNonblock` 进入非阻塞模式，避免 `File.Fd()`（它会把 Go
 文件切回阻塞模式）。启动随后调用 `SetReadDeadline(time.Time{})` 和
-`SetWriteDeadline(time.Time{})` 验证 Go 运行时轮询器截止时间支持并
-清除任何初始截止时间，失败时清理/回收子进程。之后绝不清除
-`O_NONBLOCK`。
+`SetWriteDeadline(time.Time{})` 验证 Go 运行时轮询器截止时间支持；
+Linux 可轮询 PTY 使用该截止时间，而 macOS PTY 返回
+`os.ErrNoDeadline`，此时自动回退到 `unix.Poll` 传输（共享
+`unixPTY`）：读写走非阻塞 `unix.Read`/`unix.Write`，遇 `EAGAIN` 时
+分别 poll `POLLIN`/`POLLOUT` 并同时监视独立唤醒管道；
+`cancelRead()`/`cancelWrite()` 通过关闭对应唤醒管道写端立即唤醒阻塞
+中的 poll，返回 `os.ErrDeadlineExceeded`。两种传输均在失败时清理/
+回收子进程，之后绝不清除 `O_NONBLOCK`；macOS 的 `EIO` 读按 EOF 处理。
 
 终端读循环（`drain`）是流终止的唯一所有者：它追加每次读取，把零
-字节成功读取视为 EOF，然后调用 `stream.Close()`，再关闭 PTY
-描述符。读取直接使用可轮询的 `os.File`。读或写截止时间只在取消
-期间过期：`cancelRead()` 调用 `SetReadDeadline(time.Now())`，即使
+字节成功读取或 macOS `EIO` 视为 EOF，然后调用 `stream.Close()`，
+再关闭 PTY 描述符。在 Linux 传输中 `cancelRead()` 调用
+`SetReadDeadline(time.Now())`；在 poll 传输中关闭读唤醒管道，即使
 后代仍持有 PTY 从端且没有数据到达，也会唤醒阻塞的 `Read`。
-`wait()` 回收子进程并等待 drain 完成；2s 宽限期后它使读截止时间
-过期并等待 drain 完成，因此 drain 未完成时绝不关闭 `done`。因此
-自然退出和终止都会在单个 Closed 块之前严格发出所有输出并释放
-PTY 描述符。`terminate` 对已启动进程不自行关闭流（drain 拥有它）；
-重复终止等待同一完成，而不是超时。终端关闭或不再存活后，输入和
-尺寸被拒绝。
+`wait()` 回收子进程并等待 drain 完成；2s 宽限期后它取消读并等待
+drain 完成，因此 drain 未完成时绝不关闭 `done`。因此自然退出和
+终止都会在单个 Closed 块之前严格发出所有输出并释放 PTY 描述符。
+`terminate` 对已启动进程不自行关闭流（drain 拥有它）；重复终止
+等待同一完成，而不是超时。终端关闭或不再存活后，输入和尺寸被拒绝。
 
 PTY 写由 `writeMu` 与生命周期互斥锁分开串行化，因此阻塞在满 PTY
-输入缓冲上的写绝不会阻塞 `Delete`/`CloseAll`；终止和子进程退出会
-使写截止时间过期（`SetWriteDeadline(time.Now())`），因此阻塞的写
-有界返回，不等待描述符关闭。终止向子进程发信号（SIGTERM），最多
+输入缓冲上的写绝不会阻塞 `Delete`/`CloseAll`；终止和子进程退出通过
+`cancelWrite()`（Linux 使写截止时间过期，macOS 关闭写唤醒管道）使
+阻塞的写有界返回，不等待描述符关闭；`Close` 在 poll 传输中先取消
+读写并等待在途操作退出，再关闭描述符和唤醒管道。终止向子进程
+发信号（SIGTERM），最多
 等待 3s（受上下文截止时间限制），然后 SIGKILL。生产尺寸调整在
 `unix.IoctlSetWinsize` 周围持有 `fdMu`，通过
 `SyscallConn().Control` 调用（绝不 `File.Fd()`），因此尺寸调整不能
@@ -367,9 +376,9 @@ PTY 写由 `writeMu` 与生命周期互斥锁分开串行化，因此阻塞在�
 挂接到真实 agy TUI。`agy` PTY 写也与其生命周期锁分开串行化，原因
 相同（非阻塞关闭），尺寸调整通过共享 fd 互斥锁与 PTY 描述符关闭
 同步，该锁覆盖截止时间更新、生产尺寸调整和关闭路径。其 master
-使用与独立终端相同的启动 `O_NONBLOCK` 建立、截止时间验证、可轮询
-`Read`/零字节 EOF 处理、通过 `SyscallConn().Control` 调整尺寸以及
-写截止时间取消阻塞写；测试尺寸探测直接使用
+使用与独立终端相同的共享 `unixPTY` 传输：启动 `O_NONBLOCK` 建立、
+Linux 截止时间或 macOS poll 读写与取消、零字节/`EIO` EOF 处理、
+通过 `SyscallConn().Control` 调整尺寸；测试尺寸探测直接使用
 `SyscallConn().Control` 而不使用 `File.Fd()`。对已启动的 agy 进程，
 只有 drain 循环追加最终 Closed 块并关闭 master；`Close` 终止/回收
 子进程，等待 drain 完成（若读取器停滞则使读截止时间过期），只有

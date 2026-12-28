@@ -198,6 +198,9 @@ type App struct {
 	settingsNotice   *ui.Signal[string]
 	hostTesting      *ui.Signal[string]
 	hostInfoBusy     *ui.Signal[bool]
+	// settingsDensityScroll centers the selected density choice after
+	// a live reflow so the control never jumps out of view on phones.
+	settingsDensityScroll bool
 	// onboardErr is the short human-readable connect failure shown
 	// inside the first-run card (never the sidebar).
 	onboardErr *ui.Signal[string]
@@ -411,6 +414,10 @@ func (a *App) applyDensity(density string) {
 	sc, _ := findThemeScheme(a.currentScheme)
 	if a.ctx != nil {
 		a.ctx.SetTheme(themeForScheme(sc, density))
+	}
+	if a.settingsOpen != nil && a.settingsTab != nil &&
+		a.settingsOpen.Peek() && a.settingsTab.Peek() == 1 {
+		a.settingsDensityScroll = true
 	}
 	if a.themeKey != nil {
 		a.themeKey.Set(a.themeKey.Peek() + 1)

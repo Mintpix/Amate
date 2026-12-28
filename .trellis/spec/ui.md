@@ -490,6 +490,13 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   资源静态验证，不等同于真机运行验证。APK 携带 `arm64-v8a`、
   `armeabi-v7a`、`x86_64` 三个 ABI，没有 libghostty-vt；Android 终端
   使用纯 Go `internal/termemu`。
+- **macOS**：原生 CI（`.github/workflows/macos-tests.yml`）执行
+  `go build ./...`、完整 `go test -count=1 ./...`、daemon race 测试，
+  并单独验证桌面最小 GUI PATH 的 zsh/mise 探测与 mise shim 启动。
+  Unix PTY 传输在 Linux 使用运行时截止时间，macOS 因 PTY 不支持
+  `SetReadDeadline` 自动回退到非阻塞 `unix.Poll` + 唤醒管道（独立
+  终端与 agy 共用同一 `unixPTY`）；Linux 测试直接构造 poll 路径覆盖
+  往返 I/O、resize、后代持有从端时取消读与满缓冲取消写。
 - **Windows**：agy 与独立 shell 终端共用纯 Go ConPTY（交互输入、
   Ctrl+C、resize、快照、hook 与 bounded 关闭）；原生 Windows CI 覆盖
   ConPTY 控制台成员/尺寸/输入、hook 清理、终端生命周期（含并发

@@ -5,6 +5,7 @@ package daemon
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -228,9 +229,34 @@ func TestResolveDesktopPathPrecedence(t *testing.T) {
 	}
 }
 
+func TestNonPOSIXShellDoesNotPoisonLoginPathProbe(t *testing.T) {
+	clearUnixPathEnv(t)
+	dir := t.TempDir()
+	fish := filepath.Join(dir, "fish")
+	poison := filepath.Join(dir, "fish-only-bin")
+	body := "#!/bin/sh\nprintf '\\n" + shellPathBeginMarker + "\\n'\n" +
+		"printf '%s\\n' '" + poison + "'\n" +
+		"printf '\\n" + shellPathEndMarker + "\\n'\n"
+	writeUnixExecutable(t, fish, body)
+	t.Setenv("SHELL", fish)
+	for _, candidate := range loginShellCandidates() {
+		if candidate == fish || !isPOSIXLoginShell(candidate) {
+			t.Fatalf("non-POSIX SHELL entered login candidates: %q", candidate)
+		}
+	}
+	if got := probeLoginShellPath(context.Background()); strings.Contains(got, poison) {
+		t.Fatalf("non-POSIX SHELL poisoned probed PATH: %q", got)
+	}
+}
+
 func TestZshLoginShellProbeFindsMiseActivatePath(t *testing.T) {
-	if !isExecutableFile("/bin/zsh") {
-		t.Skip("/bin/zsh not available on this host")
+	zsh := "/bin/zsh"
+	if !isExecutableFile(zsh) {
+		found, err := exec.LookPath("zsh")
+		if err != nil {
+			t.Skip("zsh not available on this host")
+		}
+		zsh = found
 	}
 	clearUnixPathEnv(t)
 	home, _ := os.UserHomeDir()
@@ -244,7 +270,7 @@ func TestZshLoginShellProbeFindsMiseActivatePath(t *testing.T) {
 	minimal := "/var/run/com.apple.security.cryptexd/codex.system/" +
 		"bootstrap/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 	t.Setenv("ZDOTDIR", home)
-	t.Setenv("SHELL", "/bin/zsh")
+	t.Setenv("SHELL", zsh)
 	t.Setenv("PATH", minimal)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

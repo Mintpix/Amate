@@ -41,6 +41,7 @@ func (a *App) openSettings(tab int) {
 func (a *App) closeSettings() {
 	a.clearHostForm()
 	a.resetArmed.Set(false)
+	a.settingsDensityScroll = false
 	a.settingsOpen.Set(false)
 }
 
@@ -459,11 +460,17 @@ func (a *App) settingsSidebar() {
 // labels stay reachable at large font sizes on phones while keeping
 // arrow-key navigation and assistive selection semantics.
 func (a *App) settingsChoices(selected *ui.Signal[int], group string, labels []string) ui.Element {
+	row, _ := a.settingsChoiceElements(selected, group, labels)
+	return row
+}
+
+func (a *App) settingsChoiceElements(selected *ui.Signal[int], group string, labels []string) (ui.Element, []ui.Element) {
 	seg := ui.SegmentedBase(selected)
+	items := make([]ui.Element, 0, len(labels))
 	seg.Group.Label(group).Style(s.Width(s.Fill), s.Gap(4), s.Wrap(true), s.Align(s.Center)).Children(func() {
 		for _, label := range labels {
 			name := label
-			seg.Segment().Label(name).Style(s.Of(
+			item := seg.Segment().Label(name).Style(s.Of(
 				s.MinHeight(32), s.Padding(5, 10), s.Radius(6), s.FontSize(13),
 				s.Background(raisedColor), s.TextColor(s.Palette.TextMuted),
 				s.BorderWidth(1), s.BorderColor(borderColor),
@@ -472,12 +479,14 @@ func (a *App) settingsChoices(selected *ui.Signal[int], group string, labels []s
 				s.Checked(s.Background(selectedColor), s.TextColor(s.Palette.Text),
 					s.BorderColor(s.Palette.Accent)),
 				microMotion(),
-			)).Children(func() {
+			))
+			item.Children(func() {
 				ui.Text(name).Style(s.SingleLine(true))
 			})
+			items = append(items, item)
 		}
 	})
-	return seg.Group
+	return seg.Group, items
 }
 
 // selectThemeIndex applies one of the five persisted schemes live.
@@ -530,7 +539,14 @@ func (a *App) settingsAppearance() {
 		ui.Text("Interface font size").Style(s.FontWeight(s.Semibold))
 		a.settingsChoices(a.fontSel, "Font size", []string{"12", "13", "14", "15", "16", "17", "18"})
 		ui.Text("Interface density").Style(s.FontWeight(s.Semibold))
-		a.settingsChoices(a.densitySel, "Density", []string{"Compact", "Comfortable", "Spacious"})
+		_, densityChoices := a.settingsChoiceElements(a.densitySel, "Density",
+			[]string{"Compact", "Comfortable", "Spacious"})
+		if a.settingsDensityScroll {
+			a.settingsDensityScroll = false
+			if sel := a.densitySel.Peek(); sel >= 0 && sel < len(densityChoices) {
+				densityChoices[sel].ScrollIntoView(ui.ScrollIntoViewOptions{Align: s.Center})
+			}
+		}
 		ui.Text("Spacing, row heights and control padding follow density across the whole workbench.").Style(smallMuted)
 		ui.Text("Terminal & code font size").Style(s.FontWeight(s.Semibold))
 		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {

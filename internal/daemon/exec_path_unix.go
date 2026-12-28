@@ -208,11 +208,19 @@ func enrichUnixPath(pathEnv string, res resolvedExec) string {
 	return mergeUnixPath(pathEnv, strings.Join(additions, sep))
 }
 
+func isPOSIXLoginShell(shell string) bool {
+	switch filepath.Base(shell) {
+	case "zsh", "bash", "sh", "dash", "ksh", "ash", "mksh":
+		return true
+	}
+	return false
+}
+
 func loginShellCandidates() []string {
 	seen := map[string]bool{}
 	var out []string
 	add := func(shell string) {
-		if shell == "" || !filepath.IsAbs(shell) || seen[shell] {
+		if shell == "" || !filepath.IsAbs(shell) || seen[shell] || !isPOSIXLoginShell(shell) {
 			return
 		}
 		if !isExecutableFile(shell) {
@@ -252,7 +260,7 @@ func probeShellPath(parent context.Context, shell string) string {
 	}
 	ctx, cancel := context.WithTimeout(parent, shellPerShellBudget)
 	defer cancel()
-	script := "printf '\\n" + shellPathBeginMarker + "\\n'; printenv PATH; printf '\\n" + shellPathEndMarker + "\\n'"
+	script := "printf '\\n" + shellPathBeginMarker + "\\n'; printf '%s\\n' \"$PATH\"; printf '\\n" + shellPathEndMarker + "\\n'"
 	cmd := exec.CommandContext(ctx, shell, "-l", "-i", "-c", script)
 	cmd.Stdin = nil
 	var out limitedBuffer

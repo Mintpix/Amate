@@ -6,8 +6,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -16,10 +18,96 @@ import (
 	"testing"
 	"time"
 
+	"github.com/creack/pty"
 	"golang.org/x/sys/unix"
 
 	"amate/internal/protocol"
 )
+
+type pollOutput struct {
+	chunks <-chan []byte
+	errs   <-chan error
+	seen   strings.Builder
+}
+
+func startPollReadLoop(p *unixPTY) *pollOutput {
+	chunks := make(chan []byte, 128)
+	errs := make(chan error, 1)
+	go func() {
+		defer close(chunks)
+		buf := make([]byte, 4096)
+		for {
+			n, err := p.Read(buf)
+			if n > 0 {
+				chunks <- append([]byte(nil), buf[:n]...)
+			}
+			if err != nil {
+				errs <- err
+				return
+			}
+		}
+	}()
+	return &pollOutput{chunks: chunks, errs: errs}
+}
+
+func (o *pollOutput) waitFor(t *testing.T, want string) {
+	t.Helper()
+	timer := time.NewTimer(10 * time.Second)
+	defer timer.Stop()
+	for !strings.Contains(o.seen.String(), want) {
+		select {
+		case b, ok := <-o.chunks:
+			if !ok {
+				t.Fatalf("poll read ended before %q; saw %q", want, o.seen.String())
+			}
+			o.seen.Write(b)
+		case <-timer.C:
+			t.Fatalf("timed out waiting for %q; saw %q", want, o.seen.String())
+		}
+	}
+}
+
+func (o *pollOutput) waitErr(t *testing.T) error {
+	t.Helper()
+	select {
+	case err := <-o.errs:
+		return err
+	case <-time.After(3 * time.Second):
+		t.Fatal("poll read did not wake after cancellation")
+		return nil
+	}
+}
+
+func startPollTestShell(t *testing.T, mode string, extraEnv ...string) (*unixPTY, *os.File, *exec.Cmd) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run", "TestHelperTerminalShell")
+	cmd.Env = append(os.Environ(), "GO_AMATE_FAKE_SHELL=1")
+	if mode != "" {
+		cmd.Env = append(cmd.Env, "GO_AMATE_FAKE_MODE="+mode)
+	}
+	cmd.Env = append(cmd.Env, extraEnv...)
+	f, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: 80, Rows: 24})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := newPollUnixPTY(f)
+	if err != nil {
+		_ = f.Close()
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = p.Close()
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+		_ = cmd.Wait()
+	})
+	return p, f, cmd
+}
 
 func waitPIDFile(t *testing.T, path string) int {
 	t.Helper()
@@ -165,6 +253,99 @@ func waitStreamClosed(t *testing.T, s *ptyStream) {
 		time.Sleep(15 * time.Millisecond)
 	}
 	t.Fatal("terminal stream never closed")
+}
+
+// The macOS PTY transport is exercised on Linux too by constructing the
+// poll(2) path directly: round-trip I/O, resize and descriptor flags.
+func TestPollPTYPipeRoundTripAndResize(t *testing.T) {
+	p, f, _ := startPollTestShell(t, "")
+	assertPTYNonblock(t, f)
+	out := startPollReadLoop(p)
+	out.waitFor(t, "shell ready")
+	n, err := p.Write([]byte("hello\r"))
+	if err != nil || n != 6 {
+		t.Fatalf("poll write = %d, %v; want 6, nil", n, err)
+	}
+	out.waitFor(t, "echo: hello")
+	if err := p.setSize(110, 33); err != nil {
+		t.Fatal(err)
+	}
+	cols, rows, err := ptyGetSize(f)
+	if err != nil || cols != 110 || rows != 33 {
+		t.Fatalf("poll pty size = %dx%d, %v; want 110x33", cols, rows, err)
+	}
+	if err := p.Close(); err != nil {
+		t.Fatalf("poll close: %v", err)
+	}
+	if _, err := p.Read(make([]byte, 1)); err == nil {
+		t.Fatal("read after close succeeded")
+	}
+}
+
+// A descendant holding the slave open must not stop cancelRead from
+// waking the blocked poll reader with a deadline error (macOS close path).
+func TestPollPTYPipeCancelReadWithLingeringSlave(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "child.pid")
+	p, _, _ := startPollTestShell(t, "linger", "GO_AMATE_FAKE_PIDFILE="+pidFile)
+	out := startPollReadLoop(p)
+	out.waitFor(t, "linger-parent")
+	pid := waitPIDFile(t, pidFile)
+	t.Cleanup(func() { cleanupPID(pid) })
+	time.Sleep(50 * time.Millisecond)
+	p.cancelRead()
+	err := out.waitErr(t)
+	if !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("cancelRead error = %v, want deadline exceeded", err)
+	}
+	if err := p.Close(); err != nil {
+		t.Fatalf("close after cancelRead: %v", err)
+	}
+}
+
+// A full write buffer must block in poll(POLLOUT) and unblock on
+// cancelWrite with a deadline error. A pipe gives deterministic
+// backpressure on every Unix host without depending on PTY discard
+// behavior.
+func TestPollPTYPipeCancelWriteWhenBlocked(t *testing.T) {
+	var fds [2]int
+	if err := unix.Pipe(fds[:]); err != nil {
+		t.Fatal(err)
+	}
+	unix.CloseOnExec(fds[0])
+	unix.CloseOnExec(fds[1])
+	readFile := os.NewFile(uintptr(fds[0]), "poll-wake-read")
+	writeFile := os.NewFile(uintptr(fds[1]), "poll-wake-write")
+	t.Cleanup(func() {
+		_ = readFile.Close()
+		_ = writeFile.Close()
+	})
+	p, err := newPollUnixPTY(writeFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writeDone := make(chan error, 1)
+	go func() {
+		_, werr := p.Write(bytes.Repeat([]byte("x"), 1<<20))
+		writeDone <- werr
+	}()
+	select {
+	case werr := <-writeDone:
+		t.Fatalf("large poll write returned before cancel: %v", werr)
+	case <-time.After(150 * time.Millisecond):
+	}
+	p.cancelWrite()
+	select {
+	case werr := <-writeDone:
+		if !errors.Is(werr, os.ErrDeadlineExceeded) {
+			t.Fatalf("cancelWrite error = %v, want deadline exceeded", werr)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("blocked poll write did not wake after cancelWrite")
+	}
+	if err := p.Close(); err != nil {
+		t.Fatalf("close after cancelWrite: %v", err)
+	}
 }
 
 func TestTerminalHubLifecycle(t *testing.T) {
