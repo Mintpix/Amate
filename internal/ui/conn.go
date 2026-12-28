@@ -247,6 +247,10 @@ func (a *App) beginWith(b Backend, req connectReq) {
 	if a.pendingOpenSession == "" {
 		a.pendingOpenHost = ""
 	}
+	if oldID := a.activeID.Peek(); oldID != "" {
+		a.persistActiveDraft()
+		a.saveReadingPosition(oldID)
+	}
 	// Switching (or attempting) a connection clears the previous host's
 	// workspace groups immediately; the target host key is published
 	// only after Health succeeds so an offline/unconnected window never

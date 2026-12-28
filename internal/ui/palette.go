@@ -131,6 +131,13 @@ func (a *App) paletteActions() []paletteItem {
 		paletteAction("past-conversations", "Past conversations",
 			"Browse and reopen stored sessions", "Action", "history stopped archived",
 			a.openHistory),
+		paletteAction("find-conversation", "Find in conversation",
+			"Search messages and tool output in the active chat", "Action", "search chat messages find",
+			func() {
+				if id := a.activeID.Peek(); id != "" {
+					a.openChatFind(id)
+				}
+			}),
 		paletteAction("toggle-theme", "Toggle light and dark theme",
 			"Switch the current color scheme", "Appearance", "dark light color",
 			func() {

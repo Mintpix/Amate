@@ -3,7 +3,6 @@
 package ui
 
 import (
-	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -53,17 +52,25 @@ func (a *App) chatBody() {
 		}
 		tv := a.threadView(id)
 		ui.Column().Style(fillStyle).Children(func() {
+			ui.Show(tv.FindOpen.Get, func() { a.chatFindBar(id) })
+			ui.Show(tv.HasEarlier.Get, func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(4, 10, 0, 10)).Children(func() {
+					ghostPillButton("Load earlier messages").
+						OnClick(func() { a.loadEarlierChat(id) })
+				})
+			})
 			ui.DynamicOn(a.autoScroll.Get, func(follow bool) {
 				scroll := ui.ScrollView().TrackScroll(tv.ChatScroll).Style(s.Grow(1))
 				if follow {
 					scroll = scroll.FollowEnd()
 				}
+				tv.chatScrollEl = scroll
 				scroll.Children(func() {
 					// Comfortable centered reading column, max 820 DIPs.
 					ui.Column().Style(s.Align(s.Center)).Children(func() {
 						ui.Column().Style(s.MaxWidth(780), s.Width(s.Fill), s.Padding(20, 24), s.Gap(14)).Children(func() {
 							ui.Show(func() bool {
-								return len(tv.Rows.Get()) == 0 && !a.threadRunning(id)
+								return len(tv.VisibleRows.Get()) == 0 && !a.threadRunning(id)
 							}, func() {
 								ui.Text(func() string {
 									if a.activeReadOnly() {
@@ -72,7 +79,7 @@ func (a *App) chatBody() {
 									return T("No messages yet. Send a prompt below.")
 								}).Style(muted)
 							}, func() {
-								ui.For(tv.Rows, func(r *ChatRow) string { return r.ID }, func(r *ChatRow) {
+								ui.For(tv.VisibleRows, func(r *ChatRow) string { return r.ID }, func(r *ChatRow) {
 									a.chatRow(r, id)
 								})
 							})
@@ -81,18 +88,34 @@ func (a *App) chatBody() {
 					})
 				})
 			})
-			// Long conversations show a jump-to-end control only while
-			// the reader is scrolled away from the newest message.
+			ui.Show(tv.HasLater.Get, func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(0, 10, 4, 10)).Children(func() {
+					ghostPillButton("Load newer messages").
+						OnClick(func() { a.loadNewerChat(id) })
+				})
+			})
+			// Long conversations show jump controls only while the
+			// reader is scrolled away from the newest message.
 			ui.Show(func() bool {
 				sc := tv.ChatScroll
 				return sc.MaxY()-sc.Y() > 12
 			}, func() {
-				ui.Column().Style(s.Align(s.Center), s.Width(s.Fill), s.Padding(4, 10, 0, 10)).Children(func() {
+				ui.Column().Style(s.Align(s.Center), s.Width(s.Fill), s.Padding(4, 10, 0, 10), s.Gap(4)).Children(func() {
+					ui.Show(func() bool { return tv.NewBelow.Get() > 0 }, func() {
+						ui.ButtonBase().Label(Tf("%d new messages", tv.NewBelow.Get())).Style(s.Of(ghostPillStyle,
+							s.Background(accentSoftColor), s.BorderWidth(1), s.BorderColor(s.Palette.Accent),
+							s.Shadow(shadowFloating), s.Radius(999), s.Padding(4, 10))).
+							Tooltip(T("Jump to first unread message")).
+							OnClick(func() { a.jumpToUnread(id) }).Children(func() {
+							ui.Icon(iconChevronDown).Style(s.Width(11), s.Height(11))
+							ui.Text(Tf("%d new messages", tv.NewBelow.Get())).Style(s.SingleLine(true), s.FontSize(11))
+						})
+					})
 					ui.ButtonBase().Label(T("Scroll to bottom")).Style(s.Of(ghostPillStyle,
 						s.Background(popoverColor), s.BorderWidth(1), s.BorderColor(borderColor),
 						s.Shadow(shadowFloating), s.Radius(999), s.Padding(4, 10))).
 						Tooltip("Jump to the newest message").
-						OnClick(func() { tv.ChatScroll.ScrollTo(0, math.MaxFloat32, ui.Smooth) }).Children(func() {
+						OnClick(func() { a.jumpToLatest(id) }).Children(func() {
 						ui.Icon(iconChevronDown).Style(s.Width(11), s.Height(11))
 						ui.Text(T("Scroll to bottom")).Style(s.SingleLine(true), s.FontSize(11))
 					})
@@ -108,7 +131,43 @@ func (a *App) chatBody() {
 	})
 }
 
+func (a *App) chatFindBar(id string) {
+	tv := a.threadView(id)
+	ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Padding(6, 12),
+		s.Background(chromeColor), s.BorderWidth(0, 0, 1, 0), s.BorderColor(borderColor)).Children(func() {
+		in := ui.TextInput(tv.FindQuery).Placeholder(T("Find in conversation"))
+		in.Label(T("Search this conversation"))
+		in.Style(s.Grow(1), s.MinWidth(0))
+		in.OnChange(func() { a.updateChatFind(id) })
+		in.OnSubmit(func() { a.findNextMatch(id, 1) })
+		ui.Show(func() bool { return tv.FindStatus.Get() != "" }, func() {
+			ui.Text(tv.FindStatus).Style(smallMuted)
+		})
+		ghostPillButton("Previous").Label(T("Previous match")).
+			OnClick(func() { a.findNextMatch(id, -1) })
+		ghostPillButton("Next").Label(T("Next match")).
+			OnClick(func() { a.findNextMatch(id, 1) })
+		ghostIconButton(iconClose, T("Close search")).OnClick(func() { a.closeChatFind(id) })
+	})
+}
+
+// chatRow wraps one row so its laid-out element can be scrolled into
+// view by find, unread jump, and restored reading positions.
 func (a *App) chatRow(r *ChatRow, sid string) {
+	tv := a.views[sid]
+	el := ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.NoShrink(true)).Children(func() {
+		a.chatRowBody(r, sid)
+	})
+	if tv != nil {
+		tv.rowEls[r.ID] = el
+		if tv.pendingScrollID == r.ID {
+			tv.pendingScrollID = ""
+			el.ScrollIntoView(ui.ScrollIntoViewOptions{Align: tv.pendingAlign})
+		}
+	}
+}
+
+func (a *App) chatRowBody(r *ChatRow, sid string) {
 	switch r.Kind {
 	case KindUser:
 		// Soft accent-tinted bubble with a hairline border, aligned right.

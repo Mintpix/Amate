@@ -206,6 +206,7 @@ func (a *App) selectSession(id string) {
 		if old != "" {
 			a.drafts[old] = a.composer.Peek()
 			a.persistDraft(old, a.composer.Peek())
+			a.saveReadingPosition(old)
 		}
 		a.sessionSeq++
 		a.clearActionError()
@@ -233,6 +234,12 @@ func (a *App) selectSession(id string) {
 		a.threads[id] = th
 	}
 	a.threadView(id)
+	if old != id {
+		if tv := a.views[id]; tv != nil {
+			tv.restorePending = true
+			tv.restoreSeq = a.storedReadSeq(id)
+		}
+	}
 	if tv := a.views[id]; tv != nil {
 		tv.Git.ConfirmDiscard.Set("")
 		tv.WorktreeConfirm.Set(false)
@@ -303,6 +310,7 @@ func (a *App) replayAndStream(gen int, b Backend, th *SessionThread, sctx contex
 				a.reconnecting.Set(false)
 				a.clearActionErrorScope("stream:" + sid)
 				a.syncThreadByID(sid)
+				a.restoreReadingPosition(sid)
 				a.threadsVer.Set(a.threadsVer.Peek() + 1)
 				return
 			}
@@ -362,7 +370,9 @@ func (a *App) streamLoop(gen int, b Backend, th *SessionThread, sid string, ctx 
 				if a.live(gen) && a.activeID.Peek() == sid && a.stream.seq == sseq && ctx.Err() == nil {
 					failures = 0
 					a.reconnecting.Set(false)
+					beforeItems := len(th.Items)
 					th.ApplyEvent(ev)
+					a.noteLiveEvent(sid, ev, beforeItems)
 					a.clearActionErrorScope("stream:" + sid)
 					a.syncThreadByID(sid)
 				}

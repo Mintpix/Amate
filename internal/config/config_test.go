@@ -419,3 +419,40 @@ func TestPreferenceCenterFieldsPersistAndReset(t *testing.T) {
 		t.Fatalf("DeleteHost dropped other host last cwd: %q", got)
 	}
 }
+
+func TestReadSeqPersistsPerHostSessionAndSurvivesReset(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	s := OpenPath(path)
+	if err := s.SetReadSeq("host:a", "s-1", 42); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetReadSeq("host:b", "s-1", 7); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetReadSeq("host:a", "s-2", 99); err != nil {
+		t.Fatal(err)
+	}
+	s2 := OpenPath(path)
+	if got := s2.ReadSeq("host:a", "s-1"); got != 42 {
+		t.Fatalf("host:a/s-1 read seq = %d, want 42", got)
+	}
+	if got := s2.ReadSeq("host:b", "s-1"); got != 7 {
+		t.Fatalf("host:b/s-1 read seq = %d, want 7", got)
+	}
+	if got := s2.ReadSeq("host:a", "s-2"); got != 99 {
+		t.Fatalf("host:a/s-2 read seq = %d, want 99", got)
+	}
+	if err := s2.ResetPreferences(); err != nil {
+		t.Fatal(err)
+	}
+	s3 := OpenPath(path)
+	if got := s3.ReadSeq("host:a", "s-1"); got != 42 {
+		t.Fatalf("reset dropped read seq: %d", got)
+	}
+	if err := s3.SetReadSeq("host:a", "s-1", 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := OpenPath(path).ReadSeq("host:a", "s-1"); got != 0 {
+		t.Fatalf("cleared read seq = %d, want 0", got)
+	}
+}

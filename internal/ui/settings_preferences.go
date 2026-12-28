@@ -111,6 +111,14 @@ func (a *App) registerShortcuts(c *ui.Context) {
 		}
 		a.openConnectDialog()
 	})
+	register("find-conversation", ui.Cmd, ui.KeyF, func() {
+		if a.modalOpen() || a.settingsOpen.Peek() {
+			return
+		}
+		if id := a.activeID.Peek(); id != "" {
+			a.openChatFind(id)
+		}
+	})
 	register("palette", ui.Cmd, ui.KeyK, a.paletteShortcut)
 	register("palette-alt", ui.Cmd|ui.Shift, ui.KeyP, a.paletteShortcut)
 	register("past-conversations", ui.Cmd|ui.Shift, ui.KeyO, func() {

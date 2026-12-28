@@ -673,4 +673,12 @@ var zhCN = map[string]string{
 	"Restore to sidebar":             "恢复到侧栏",
 	"Could not restore conversation": "无法恢复对话",
 	"Conversation history is still loading. Wait for the messages, then try the summary again.": "对话历史仍在加载，请等消息出现后再生成摘要。",
+	"Find in conversation":         "在对话中查找",
+	"Search this conversation":     "搜索当前对话",
+	"Close search":                 "关闭搜索",
+	"Load earlier messages":        "加载更早的消息",
+	"Load newer messages":          "加载更新的消息",
+	"%d new messages":              "%d 条新消息",
+	"Jump to first unread message": "跳到第一条未读消息",
+	"Jump to the newest message":   "跳到最新消息",
 }

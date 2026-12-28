@@ -3,8 +3,14 @@ package ui
 import (
 	"amate/internal/protocol"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+// chatWindowSize bounds how many chat rows are laid out at once; older
+// history is loaded in explicit chunks so long conversations stay fast.
+const chatWindowSize = 80
+const chatWindowContext = 20
 
 // ChatRow is the reactive view of one pure ChatItem. The pure reducer
 // owns ChatItem; this wrapper mirrors it into signals so a streaming
@@ -34,13 +40,20 @@ type ChatRow struct {
 type ThreadView struct {
 	Thread *SessionThread
 
-	Rows     *ui.Signal[[]*ChatRow]
-	Pending  *ui.Signal[[]*protocol.ApprovalRequest]
-	Snapshot *ui.Signal[string]
-	Diff     *ui.Signal[*protocol.WorkspaceDiff]
-	Brief    *ui.Signal[*protocol.Brief]
-	PaneErr  *ui.Signal[string]
-	SnapErr  *ui.Signal[string]
+	Rows        *ui.Signal[[]*ChatRow]
+	VisibleRows *ui.Signal[[]*ChatRow]
+	HasEarlier  *ui.Signal[bool]
+	HasLater    *ui.Signal[bool]
+	NewBelow    *ui.Signal[int]
+	FindOpen    *ui.Signal[bool]
+	FindQuery   *ui.Signal[string]
+	FindStatus  *ui.Signal[string]
+	Pending     *ui.Signal[[]*protocol.ApprovalRequest]
+	Snapshot    *ui.Signal[string]
+	Diff        *ui.Signal[*protocol.WorkspaceDiff]
+	Brief       *ui.Signal[*protocol.Brief]
+	PaneErr     *ui.Signal[string]
+	SnapErr     *ui.Signal[string]
 
 	WorktreeConfirm      *ui.Signal[bool]
 	WorktreeBusy         *ui.Signal[bool]
@@ -61,13 +74,36 @@ type ThreadView struct {
 	ChatScroll *ui.ScrollState
 
 	rowsByID    map[string]*ChatRow
+	rowEls      map[string]ui.Element
 	SnapshotSeq int64
+
+	chatScrollEl ui.Element
+	winInit      bool
+	winTail      bool
+	winStart     int
+	winEnd       int
+
+	restorePending  bool
+	restoreSeq      int64
+	pendingScrollID string
+	pendingAlign    s.Alignment
+
+	findMatches []int
+	findPos     int
+	firstUnread string
 }
 
 func newThreadView(th *SessionThread) *ThreadView {
 	tv := &ThreadView{
 		Thread:               th,
 		Rows:                 ui.NewSignalFunc([]*ChatRow(nil), nil),
+		VisibleRows:          ui.NewSignalFunc([]*ChatRow(nil), nil),
+		HasEarlier:           ui.NewSignal(false),
+		HasLater:             ui.NewSignal(false),
+		NewBelow:             ui.NewSignal(0),
+		FindOpen:             ui.NewSignal(false),
+		FindQuery:            ui.NewSignal(""),
+		FindStatus:           ui.NewSignal(""),
 		Pending:              ui.NewSignalFunc([]*protocol.ApprovalRequest(nil), nil),
 		Snapshot:             ui.NewSignal(""),
 		Diff:                 ui.NewSignal[*protocol.WorkspaceDiff](nil),
@@ -91,6 +127,7 @@ func newThreadView(th *SessionThread) *ThreadView {
 		BriefUI:              newBriefView(),
 		ChatScroll:           ui.NewScrollState(),
 		rowsByID:             map[string]*ChatRow{},
+		rowEls:               map[string]ui.Element{},
 	}
 	return tv
 }
@@ -151,6 +188,7 @@ func (a *App) syncThread(tv *ThreadView) {
 		r.Raw.Set(it.Raw)
 		r.Decision.Set(it.Decision)
 	}
+	a.publishChatWindow(tv)
 	tv.Pending.Set(append([]*protocol.ApprovalRequest(nil), st.Pending...))
 	// PTY snapshots come from pty.snapshot events and pane loads. The
 	// event seq orders them: a pane load captures the thread's

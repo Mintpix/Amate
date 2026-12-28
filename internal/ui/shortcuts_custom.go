@@ -20,6 +20,7 @@ var shortcutActions = []shortcutAction{
 	{"toggle-sidebar", "Toggle the sidebar", ui.Cmd, ui.KeyB, "Cmd+B"},
 	{"toggle-inspector", "Toggle the inspector", ui.Cmd, ui.KeyI, "Cmd+I"},
 	{"new-session", "Start a new session", ui.Cmd, ui.KeyN, "Cmd+N"},
+	{"find-conversation", "Find in conversation", ui.Cmd, ui.KeyF, "Cmd+F"},
 	{"palette", "Open the command palette", ui.Cmd, ui.KeyK, "Cmd+K"},
 	{"palette-alt", "Open the command palette (alternate)", ui.Cmd | ui.Shift, ui.KeyP, "Cmd+Shift+P"},
 	{"past-conversations", "Open past conversations", ui.Cmd | ui.Shift, ui.KeyO, "Cmd+Shift+O"},

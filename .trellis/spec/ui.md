@@ -247,9 +247,22 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   （避免平板窄栏换行裁切）与 `Stop`；发送
   失败必须在输入框上方持久显示错误（含实际原因、`Retry`、
   `Dismiss error`），恢复草稿而不是静默丢弃。
-- **长对话导航**：线程 `ScrollView` 绑定 `ChatScroll`；离底部超过
-  阈值时在消息区与审批/输入区之间显示 `Scroll to bottom` 按钮，
-  点击平滑滚动到最新消息。
+- **长对话导航**：线程 `ScrollView` 绑定 `ChatScroll`，长转录只按
+  `chatWindowSize=80` 项滑动窗口布局（`VisibleRows` + `rowEls`，模型仍保留
+  全部 `Rows`）；窗口顶部/底部提供固定的 `Load earlier messages` /
+  `Load newer messages` 控件，窗口大小不随翻页增长。离底部超过阈值时
+  才显示悬浮 `Scroll to bottom`；滚动上翻期间到达的实时输出不会拉动视口，
+  而是累计 `NewBelow` 显示 `N new messages` 按钮，点击跳到首条未读并清零。
+  每会话按 `hostKey + sessionID` 在 `config.json` 的 `read_seqs` 持久化当前
+  可见的最高事件 seq：切换主机/会话、关闭应用时写入，重开/切回时按该 seq
+  定位并恢复非底部阅读位置；跟随底部且未在平滑滚动时写入最新 seq；
+  `ResetPreferences` 保留阅读位置。
+- **对话内搜索**：标题栏搜索按钮、手机顶栏搜索按钮、命令面板
+  `Find in conversation` 与 `Cmd/Ctrl+F` 打开当前会话查找条；在已加载的
+  完整 `Rows` 文本/工具输出中不区分大小写匹配，显示 `1 of N` /
+  `No matches`，`Previous`/`Next`（Enter 为下一个）循环跳转，目标不在当前
+  窗口时移动有界窗口并 `ScrollIntoView` 定位，关闭查找清空状态并恢复焦点；
+  查找条与历史页脚控件在 390 DIP 窄屏自动换行。
 - **适配器链路**：pi 的 `extension_ui_request`
   `select`/`confirm`/`input`/`editor` 与响应 JSON（`value`、
   `confirmed`、`cancelled`）完整往返；`notify`/`setStatus` 进度不影响
@@ -553,7 +566,7 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   警告条），确认后调用 `Store.ResetPreferences` 重置主题、密度、
   字体、聊天/侧栏/代理偏好与路径覆写并显示 `Defaults restored`，
   保留已保存主机、工作区、当前激活主机、`LastSessions`（上次选中会话）
-  与 `LastCwds`；未发送草稿也在重置时保留。
+  与 `LastCwds`；未发送草稿与 `ReadSeqs` 阅读位置也在重置时保留。
 - **真实交互截图**：`AMATE_SCREENSHOT_DIR` 驱动
   `TestRenderScreenshots`、`TestRenderChatShotsV027`、
 	`TestRenderFullShots`、`TestRenderSettingsV0210Shots` 与
@@ -686,9 +699,9 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   并显示计数与 No matches；Split 并排显示前两个终端标签；Appearance 新增
   终端 shell、字体族、Option as Meta 与 copy-on-select，持久化到
   `internal/config` 并传给新终端/已打开桌面终端。
-- **可重绑定快捷键**：Shortcuts 页用 MyGo `ShortcutRecorder` 录制 7 个全局
-  动作，覆盖写入 `config.json` 的 `keybindings`（空字符串表示禁用）；
-  启动时读取并注册，改动通过 `shortcutRev` 重建快捷键注册立即生效。
+- **可重绑定快捷键**：Shortcuts 页用 MyGo `ShortcutRecorder` 录制 8 个全局
+  动作（含 `Cmd/Ctrl+F` 对话内查找），覆盖写入 `config.json` 的 `keybindings`
+  （空字符串表示禁用）；启动时读取并注册，改动通过 `shortcutRev` 重建快捷键注册立即生效。
 - **聊天图片**：pi 会话输入栏支持附加 PNG/JPEG/GIF/WebP（8 MiB 限制），
   待发送图片可移除；发送时经 `POST /api/v1/sessions/{id}/images` 校验并
   存储到 sessions/<id>/images，prompt 请求只携带附件 ID，daemon 转成 pi

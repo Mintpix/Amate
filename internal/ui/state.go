@@ -114,6 +114,9 @@ func NewSessionThread(info protocol.SessionInfo) *SessionThread {
 // LastSeq is the seq of the last applied event (replay/stream cursor).
 func (t *SessionThread) LastSeq() int64 { return t.seq.Load() }
 
+// MatchChatItems is the pure search matcher used by active-conversation
+// find; it returns indices into t.Items.
+
 // SetCursor sets the resume cursor directly (tests / restore paths).
 func (t *SessionThread) SetCursor(seq int64) { t.seq.Store(seq) }
 

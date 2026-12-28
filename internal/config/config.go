@@ -87,8 +87,12 @@ type Config struct {
 	LastSessions map[string]string `json:"last_sessions,omitempty"`
 	// Drafts keeps unsent composer text per host+conversation key
 	// (hostKey + "\x00" + session ID) across restarts and crashes.
-	Drafts            map[string]string `json:"drafts,omitempty"`
-	DisableAutoUpdate bool              `json:"disable_auto_update_check,omitempty"`
+	Drafts map[string]string `json:"drafts,omitempty"`
+	// ReadSeqs remembers the last visible event seq per host+conversation
+	// (hostKey + "\x00" + session ID) so reopening restores reading
+	// position instead of always jumping to the newest message.
+	ReadSeqs          map[string]int64 `json:"read_seqs,omitempty"`
+	DisableAutoUpdate bool             `json:"disable_auto_update_check,omitempty"`
 
 	TerminalShell      string            `json:"terminal_shell,omitempty"`
 	TerminalFontFamily string            `json:"terminal_font_family,omitempty"`
@@ -195,6 +199,7 @@ func cloneConfig(cfg Config) Config {
 	out.LastCwds = maps.Clone(cfg.LastCwds)
 	out.LastSessions = maps.Clone(cfg.LastSessions)
 	out.Drafts = maps.Clone(cfg.Drafts)
+	out.ReadSeqs = maps.Clone(cfg.ReadSeqs)
 	out.Editors = append([]EditorConfig(nil), cfg.Editors...)
 	out.Keybindings = maps.Clone(cfg.Keybindings)
 	return out
@@ -901,19 +906,56 @@ func (s *Store) DraftsFor(hostKey string) map[string]string {
 	return out
 }
 
+// ReadSeq returns the persisted last visible event sequence for one
+// conversation, or 0 when none was saved.
+func (s *Store) ReadSeq(hostKey, sessionID string) int64 {
+	if hostKey == "" || sessionID == "" {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cfg.ReadSeqs[draftStorageKey(hostKey, sessionID)]
+}
+
+// SetReadSeq persists the last visible event sequence for one
+// conversation; zero clears the entry.
+func (s *Store) SetReadSeq(hostKey, sessionID string, seq int64) error {
+	if hostKey == "" || sessionID == "" {
+		return nil
+	}
+	key := draftStorageKey(hostKey, sessionID)
+	s.mu.Lock()
+	if s.cfg.ReadSeqs[key] == seq {
+		s.mu.Unlock()
+		return nil
+	}
+	s.mu.Unlock()
+	return s.update(func(c *Config) {
+		if seq <= 0 {
+			delete(c.ReadSeqs, key)
+			return
+		}
+		if c.ReadSeqs == nil {
+			c.ReadSeqs = map[string]int64{}
+		}
+		c.ReadSeqs[key] = seq
+	})
+}
+
 // ResetPreferences restores default preferences while preserving user
 // data: saved connections, workspace folders, last-used directories,
-// remembered conversations and drafts.
+// remembered conversations, drafts and reading positions.
 func (s *Store) ResetPreferences() error {
 	return s.update(func(c *Config) {
 		last := c.LastCwds
 		lastSessions := c.LastSessions
 		drafts := c.Drafts
+		readSeqs := c.ReadSeqs
 		hosts := append([]HostConfig(nil), c.Hosts...)
 		workspaces := append([]WorkspaceConfig(nil), c.Workspaces...)
 		active := c.ActiveHostID
 		*c = Config{Hosts: hosts, Workspaces: workspaces, ActiveHostID: active,
-			LastCwds: last, LastSessions: lastSessions, Drafts: drafts}
+			LastCwds: last, LastSessions: lastSessions, Drafts: drafts, ReadSeqs: readSeqs}
 	})
 }
 

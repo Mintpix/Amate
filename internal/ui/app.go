@@ -838,6 +838,7 @@ func (a *App) Close() {
 	}
 	// Keep the unsent text of the visible conversation across a quit.
 	a.persistActiveDraft()
+	a.saveReadingPosition(a.activeID.Peek())
 	a.closed = true
 	a.connGen++
 	a.stopWork()
