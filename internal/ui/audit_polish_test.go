@@ -303,7 +303,7 @@ func TestNotificationRejectsOtherHostTarget(t *testing.T) {
 	waitUI(t, tt, func() bool {
 		return textsHave(tt, "This conversation belongs to another host. Switch to that host to open it.")
 	})
-	if a.activeID.Peek() != before || a.threads["h-shared"] != nil || a.pendingOpenSession != "" {
+	if a.activeID.Peek() != before || a.pendingOpenSession != "" {
 		t.Fatalf("other-host click opened active=%q pending=%q",
 			a.activeID.Peek(), a.pendingOpenSession)
 	}
@@ -345,7 +345,7 @@ func TestNotificationColdStartIgnoresOtherHostTarget(t *testing.T) {
 
 func TestNotificationLookupDroppedAfterNavigation(t *testing.T) {
 	a, m, _, _, tt := seedSettingsApp(t, func(_ *config.Store, mb *mockBackend) {
-		mb.history = []protocol.SessionInfo{{ID: "h-gate", Name: "Gated",
+		mb.lookupOnly = []protocol.SessionInfo{{ID: "h-gate", Name: "Gated",
 			Agent: protocol.AgentPi, Cwd: "/repo", Status: protocol.StatusStopped}}
 		mb.historyGate = make(chan struct{})
 		mb.historyEntered = make(chan struct{}, 1)
@@ -375,7 +375,7 @@ func TestNotificationLookupDroppedAfterNavigation(t *testing.T) {
 
 func TestPendingNotificationIgnoredWhileModalOpen(t *testing.T) {
 	a, _, _, _, tt := seedSettingsApp(t, func(_ *config.Store, mb *mockBackend) {
-		mb.history = []protocol.SessionInfo{{ID: "h-pending", Name: "Pending",
+		mb.lookupOnly = []protocol.SessionInfo{{ID: "h-pending", Name: "Pending",
 			Agent: protocol.AgentPi, Cwd: "/repo", Status: protocol.StatusStopped}}
 	})
 	a.pendingOpenSession = "h-pending"
@@ -421,7 +421,7 @@ func TestClosingStoppedHistoryClearsRetainedMark(t *testing.T) {
 
 func TestNotificationLookupDroppedByHostSwitch(t *testing.T) {
 	a, m, _, _, tt := seedSettingsApp(t, func(_ *config.Store, mb *mockBackend) {
-		mb.history = []protocol.SessionInfo{{ID: "h-switch", Name: "Switch",
+		mb.lookupOnly = []protocol.SessionInfo{{ID: "h-switch", Name: "Switch",
 			Agent: protocol.AgentPi, Cwd: "/repo", Status: protocol.StatusStopped}}
 		mb.historyGate = make(chan struct{})
 		mb.historyEntered = make(chan struct{}, 1)

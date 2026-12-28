@@ -105,6 +105,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/v1/sessions", s.createSession)
 	s.mux.HandleFunc("GET /api/v1/sessions/{id}", s.getSession)
 	s.mux.HandleFunc("DELETE /api/v1/sessions/{id}", s.deleteSession)
+	s.mux.HandleFunc("POST /api/v1/sessions/{id}/resume", s.resumeSession)
+	s.mux.HandleFunc("POST /api/v1/sessions/{id}/archive", s.archiveSession)
 	s.mux.HandleFunc("GET /api/v1/sessions/{id}/worktree", s.previewWorktree)
 	s.mux.HandleFunc("DELETE /api/v1/sessions/{id}/worktree", s.removeWorktree)
 	s.mux.HandleFunc("GET /api/v1/sessions/{id}/events", s.sessionEvents)
@@ -201,6 +203,33 @@ func (s *Server) installSkill(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, http.StatusOK, st)
 }
 
+func (s *Server) archiveSession(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Archived bool `json:"archived"`
+	}
+	if r.ContentLength != 0 {
+		if err := s.decode(r, &req); err != nil {
+			s.err(w, http.StatusBadRequest, "bad body: "+err.Error())
+			return
+		}
+	} else {
+		req.Archived = true
+	}
+	info, err := s.mgr.ArchiveSession(r.Context(), r.PathValue("id"), req.Archived)
+	if err != nil {
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			s.err(w, http.StatusNotFound, "session not found")
+		case errors.Is(err, ErrSessionLive):
+			s.err(w, http.StatusConflict, err.Error())
+		default:
+			s.err(w, http.StatusBadRequest, err.Error())
+		}
+		return
+	}
+	s.writeJSON(w, http.StatusOK, info)
+}
+
 func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 	sessions := s.mgr.ListSessions()
 	if r.URL.Query().Get("include_stopped") == "1" {
@@ -210,6 +239,16 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		sessions = mergeHistorySessions(sessions, stored)
+	}
+	if r.URL.Query().Get("include_archived") != "1" {
+		kept := sessions[:0]
+		for _, info := range sessions {
+			if info.Archived {
+				continue
+			}
+			kept = append(kept, info)
+		}
+		sessions = kept
 	}
 	q := r.URL.Query()
 	if query := strings.ToLower(strings.TrimSpace(q.Get("q"))); query != "" {
@@ -324,6 +363,22 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.err(w, http.StatusNotFound, "session not found")
+		return
+	}
+	s.writeJSON(w, http.StatusOK, info)
+}
+
+func (s *Server) resumeSession(w http.ResponseWriter, r *http.Request) {
+	info, err := s.mgr.ResumeSession(r.Context(), r.PathValue("id"))
+	if err != nil {
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			s.err(w, http.StatusNotFound, "session not found")
+		case errors.Is(err, ErrResumeUnsupported):
+			s.err(w, http.StatusConflict, err.Error())
+		default:
+			s.err(w, http.StatusBadRequest, err.Error())
+		}
 		return
 	}
 	s.writeJSON(w, http.StatusOK, info)

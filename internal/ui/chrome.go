@@ -147,7 +147,7 @@ func (a *App) titleBar() {
 		})
 		ui.Show(func() bool { return a.activeID.Get() != "" }, func() {
 			iconButton(iconClose, "✕").Tooltip(func() string { return a.activeDismissVerb() }).
-				OnClick(func() { a.deleteSession(a.activeID.Peek()) })
+				OnClick(a.dismissActive)
 		})
 	})
 }
@@ -318,6 +318,7 @@ func (a *App) View() {
 		a.workspaceOpenInDialog()
 		a.imagePreviewDialog()
 		a.quitDialog()
+		a.stopAgentDialog()
 	})
 }
 
@@ -433,7 +434,7 @@ func (a *App) narrowTopBar() {
 			OnClick(func() { a.openSheet(a.sheetPaneOr(paneGit)) })
 		ui.Show(func() bool { return a.activeID.Get() != "" }, func() {
 			narrowBarButton(iconClose, "✕").Tooltip(func() string { return a.activeDismissVerb() }).
-				OnClick(func() { a.deleteSession(a.activeID.Peek()) })
+				OnClick(a.dismissActive)
 		})
 	})
 }
@@ -451,6 +452,20 @@ func (a *App) sheetPaneOr(def inspectorPane) inspectorPane {
 		return p
 	}
 	return def
+}
+
+// reconnectStrip shows a quiet amber banner while the active
+// conversation stream is auto-retrying after a network interruption.
+func (a *App) reconnectStrip() {
+	ui.Show(func() bool { return a.reconnecting.Get() }, func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center),
+			s.Padding(4, 10), s.Background(warningSoftColor),
+			s.BorderWidth(0, 0, 1, 0), s.BorderColor(borderColor)).Children(func() {
+			ui.Icon(iconRefresh).Style(s.Width(11), s.Height(11), s.TextColor(warningColor))
+			ui.Text(T("Reconnecting…")).Style(s.FontSize(11), s.TextColor(s.Palette.Warning),
+				s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+		})
+	})
 }
 
 // actionErrorStrip renders the persistent core-operation error notice.

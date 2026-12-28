@@ -100,6 +100,7 @@ func (a *App) chatBody() {
 			ui.For(tv.Pending, func(req *protocol.ApprovalRequest) string { return req.ID }, func(req *protocol.ApprovalRequest) {
 				a.approvalBar(req)
 			})
+			a.reconnectStrip()
 			a.actionErrorStrip()
 			a.composerBar()
 		})
@@ -706,8 +707,28 @@ func (a *App) historyComposerFooter() {
 			ui.Icon(iconHistory).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 				ui.Text(T("Read-only history")).Style(s.FontSize(12), s.FontWeight(s.Semibold))
-				ui.Text(T("This session is stopped. Start a new session to continue working in this folder.")).
-					Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Wrap(true))
+				ui.Text(func() string {
+					th := a.activeThread()
+					if th != nil && th.Info.Interrupted && th.Info.Agent == protocol.AgentPi {
+						return T("The daemon restarted and this conversation was interrupted. Continue picks it up again in the same context on pi.")
+					}
+					if th != nil && th.Info.Agent == protocol.AgentPi {
+						return T("This session is stopped. Continue reopens the pi agent in the same conversation.")
+					}
+					return T("This session is stopped. Start a new session to continue working in this folder.")
+				}).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Wrap(true))
+			})
+			ui.Show(func() bool {
+				th := a.activeThread()
+				return th != nil && th.Info.Agent == protocol.AgentPi && a.connState.Get() == "online"
+			}, func() {
+				primaryButton("Continue conversation").OnClick(a.resumeActive)
+			})
+			ui.Show(func() bool {
+				th := a.activeThread()
+				return th != nil && th.Info.Archived
+			}, func() {
+				ghostPillButton("Restore to sidebar").OnClick(a.restoreActive)
 			})
 			ghostPillButton("New session here").OnClick(func() {
 				cwd := ""
@@ -716,6 +737,35 @@ func (a *App) historyComposerFooter() {
 				}
 				a.openNewSessionDialogAt(cwd)
 			})
+		})
+	})
+}
+
+// narrowViewport reports a phone-width window.
+func (a *App) narrowViewport() bool {
+	w := a.winSize.Peek().Width
+	return w > 0 && w < narrowBelow
+}
+
+// newlineButton gives touch keyboards an explicit newline control,
+// since phones have no Shift+Enter.
+func (a *App) newlineButton() {
+	ui.Show(a.narrowViewport, func() {
+		ui.ButtonBase().Label(T("New line")).Style(s.Of(
+			s.Padding(5, 8), s.Radius(8), s.FontSize(11),
+			s.Background(selectedColor), s.TextColor(s.Palette.TextMuted),
+			s.Hover(s.Background(hoverColor)), s.Align(s.Center), s.Justify(s.Center),
+			microMotion())).Tooltip(T("Insert a new line without sending")).OnClick(func() {
+			if el := a.composerEl; el != nil {
+				start, end := el.TextSelection()
+				el.ReplaceText(start, end, "\n")
+				el.SetTextSelection(start+1, start+1)
+				return
+			}
+			cur := a.composer.Peek()
+			a.composer.Set(cur + "\n")
+		}).Children(func() {
+			ui.Text(T("New line")).Style(s.FontSize(11), s.SingleLine(true))
 		})
 	})
 }
@@ -744,7 +794,11 @@ func (a *App) composerActive() {
 			s.FocusWithin(s.BorderColor(s.Palette.Focus),
 				s.Shadow(shadowCard))).Children(func() {
 			a.attachImageButton()
+			a.newlineButton()
 			in := ui.TextArea(a.composer).Placeholder(func() string {
+				if a.narrowViewport() {
+					return T("Message…")
+				}
 				if a.activeRunning() {
 					return T("Steer — interject while running…")
 				}
@@ -774,6 +828,7 @@ func (a *App) composerActive() {
 			})
 			in.OnSubmit(a.sendPrompt)
 			in.Lines(1, 8)
+			a.composerEl = in
 			in.Label(T("Message"))
 			// The rounded container owns the frame; the field itself is
 			// fully borderless so there is no double border, and

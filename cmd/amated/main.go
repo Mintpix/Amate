@@ -63,8 +63,9 @@ func run(ctx context.Context, args []string, stderr *log.Logger) error {
 		}
 	}
 	mgr := daemon.NewManager(store, daemon.ManagerOptions{
-		DaemonURL: daemonURL,
-		Token:     *token,
+		DaemonURL:            daemonURL,
+		Token:                *token,
+		ReconcileInterrupted: true,
 	})
 	srv := daemon.NewServer(mgr, *token)
 

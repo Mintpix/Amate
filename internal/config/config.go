@@ -82,6 +82,12 @@ type Config struct {
 	CwdStrategy       string            `json:"cwd_strategy,omitempty"` // home | last | custom
 	CustomCwd         string            `json:"custom_cwd,omitempty"`
 	LastCwds          map[string]string `json:"last_cwds,omitempty"`
+	// LastSessions remembers the selected conversation per host so a
+	// restart reopens where the user left off.
+	LastSessions map[string]string `json:"last_sessions,omitempty"`
+	// Drafts keeps unsent composer text per host+conversation key
+	// (hostKey + "\x00" + session ID) across restarts and crashes.
+	Drafts            map[string]string `json:"drafts,omitempty"`
 	DisableAutoUpdate bool              `json:"disable_auto_update_check,omitempty"`
 
 	TerminalShell      string            `json:"terminal_shell,omitempty"`
@@ -187,6 +193,8 @@ func cloneConfig(cfg Config) Config {
 	out.Hosts = append([]HostConfig(nil), cfg.Hosts...)
 	out.Workspaces = append([]WorkspaceConfig(nil), cfg.Workspaces...)
 	out.LastCwds = maps.Clone(cfg.LastCwds)
+	out.LastSessions = maps.Clone(cfg.LastSessions)
+	out.Drafts = maps.Clone(cfg.Drafts)
 	out.Editors = append([]EditorConfig(nil), cfg.Editors...)
 	out.Keybindings = maps.Clone(cfg.Keybindings)
 	return out
@@ -807,15 +815,105 @@ func (s *Store) SetLastCwd(hostKey, path string) error {
 	})
 }
 
+// LastSession returns the remembered conversation ID for hostKey.
+func (s *Store) LastSession(hostKey string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cfg.LastSessions[hostKey]
+}
+
+// SetLastSession remembers the selected conversation for hostKey; an
+// empty session ID clears the entry.
+func (s *Store) SetLastSession(hostKey, id string) error {
+	if hostKey == "" {
+		return nil
+	}
+	s.mu.Lock()
+	if s.cfg.LastSessions[hostKey] == id {
+		s.mu.Unlock()
+		return nil
+	}
+	s.mu.Unlock()
+	return s.update(func(c *Config) {
+		if id == "" {
+			delete(c.LastSessions, hostKey)
+			return
+		}
+		if c.LastSessions == nil {
+			c.LastSessions = map[string]string{}
+		}
+		c.LastSessions[hostKey] = id
+	})
+}
+
+func draftStorageKey(hostKey, sessionID string) string {
+	return hostKey + "\x00" + sessionID
+}
+
+// Draft returns the persisted unsent draft for one conversation.
+func (s *Store) Draft(hostKey, sessionID string) string {
+	if hostKey == "" || sessionID == "" {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cfg.Drafts[draftStorageKey(hostKey, sessionID)]
+}
+
+// SetDraft persists (or clears, when text is empty) the unsent draft.
+func (s *Store) SetDraft(hostKey, sessionID, text string) error {
+	if hostKey == "" || sessionID == "" {
+		return nil
+	}
+	key := draftStorageKey(hostKey, sessionID)
+	s.mu.Lock()
+	if s.cfg.Drafts[key] == text {
+		s.mu.Unlock()
+		return nil
+	}
+	s.mu.Unlock()
+	return s.update(func(c *Config) {
+		if text == "" {
+			delete(c.Drafts, key)
+			return
+		}
+		if c.Drafts == nil {
+			c.Drafts = map[string]string{}
+		}
+		c.Drafts[key] = text
+	})
+}
+
+// DraftsFor lists the persisted drafts of one host keyed by session ID.
+func (s *Store) DraftsFor(hostKey string) map[string]string {
+	out := map[string]string{}
+	if hostKey == "" {
+		return out
+	}
+	prefix := hostKey + "\x00"
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key, text := range s.cfg.Drafts {
+		if sid, ok := strings.CutPrefix(key, prefix); ok && sid != "" {
+			out[sid] = text
+		}
+	}
+	return out
+}
+
 // ResetPreferences restores default preferences while preserving user
-// data: saved connections, workspace folders and last-used directories.
+// data: saved connections, workspace folders, last-used directories,
+// remembered conversations and drafts.
 func (s *Store) ResetPreferences() error {
 	return s.update(func(c *Config) {
 		last := c.LastCwds
+		lastSessions := c.LastSessions
+		drafts := c.Drafts
 		hosts := append([]HostConfig(nil), c.Hosts...)
 		workspaces := append([]WorkspaceConfig(nil), c.Workspaces...)
 		active := c.ActiveHostID
-		*c = Config{Hosts: hosts, Workspaces: workspaces, ActiveHostID: active, LastCwds: last}
+		*c = Config{Hosts: hosts, Workspaces: workspaces, ActiveHostID: active,
+			LastCwds: last, LastSessions: lastSessions, Drafts: drafts}
 	})
 }
 

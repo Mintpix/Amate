@@ -42,6 +42,8 @@ type Manager struct {
 	hub      *TerminalHub
 	idSeq    int
 	closed   bool
+	// leaseRelease drops this manager's data-directory lease on Close.
+	leaseRelease func()
 }
 
 // ManagerOptions configures session construction.
@@ -61,6 +63,12 @@ type ManagerOptions struct {
 	// paths). Empty falls back to AMATE_PI_BIN / AMATE_AGY_BIN, then PATH.
 	PiPath  string
 	AgyPath string
+	// ReconcileInterrupted lets the startup owner of the data directory
+	// mark stored sessions that were left non-stopped by a previous
+	// process as interrupted + stopped. Production entry points set it;
+	// tests and secondary managers leave it false so they never rewrite
+	// another live instance's metadata.
+	ReconcileInterrupted bool
 }
 
 type managedSession struct {
@@ -85,12 +93,43 @@ func (ms *managedSession) closeDone() {
 }
 
 func NewManager(store *Store, opts ManagerOptions) *Manager {
-	return &Manager{
+	m := &Manager{
 		store:    store,
 		opts:     opts,
 		sessions: map[string]*managedSession{},
 		subs:     map[string]map[*Subscription]struct{}{},
 		hub:      NewTerminalHub(),
+	}
+	if opts.ReconcileInterrupted {
+		owned, release := acquireStoreLease(store.Dir())
+		if owned {
+			m.leaseRelease = release
+			m.reconcileInterruptedSessions()
+		}
+	}
+	return m
+}
+
+// reconcileInterruptedSessions rewrites stored sessions that a previous
+// process left non-stopped. Called only while this process holds the
+// data-directory lease, so no live instance can lose its metadata.
+func (m *Manager) reconcileInterruptedSessions() {
+	sessions, err := m.store.LoadSessionsStrict()
+	if err != nil {
+		log.Printf("amated: reconcile sessions: %v", err)
+		return
+	}
+	for _, info := range sessions {
+		if info.Status == protocol.StatusStopped {
+			continue
+		}
+		info.Status = protocol.StatusStopped
+		info.NeedsYouReason = ""
+		info.Interrupted = true
+		info.UpdatedAt = time.Now()
+		if err := m.store.SaveSession(info); err != nil {
+			log.Printf("amated: reconcile session %s: %v", info.ID, err)
+		}
 	}
 }
 
@@ -432,6 +471,7 @@ func (m *Manager) newSessionRuntime(id string, req protocol.CreateSessionRequest
 		}
 		return newRt(id, PiConfig{
 			Binary: piOverride,
+			Args:   piSessionArgs(id),
 			Cwd:    cwd,
 			Env: []string{
 				"AMATE_DAEMON_URL=" + m.opts.DaemonURL,
@@ -454,6 +494,108 @@ func (m *Manager) newSessionRuntime(id string, req protocol.CreateSessionRequest
 		RegisterHooks: true,
 		HookCommand:   m.opts.AgyHookCommand,
 	}, sink)
+}
+
+// piSessionArgs launches pi's native RPC mode bound to the Amate
+// session ID, so the agent's own conversation store can be reopened
+// later with the same ID.
+func piSessionArgs(id string) []string {
+	return []string{"--mode", "rpc", "--session-id", id}
+}
+
+// ErrSessionLive reports an operation that needs the agent stopped.
+var ErrSessionLive = errors.New("session is still live")
+
+// ArchiveSession hides (or restores) a finished conversation in the
+// default list. The transcript and metadata are kept.
+func (m *Manager) ArchiveSession(ctx context.Context, id string, archived bool) (protocol.SessionInfo, error) {
+	if ms := m.session(id); ms != nil {
+		return protocol.SessionInfo{}, fmt.Errorf("%w: stop the agent before archiving it", ErrSessionLive)
+	}
+	info, err := m.store.LoadSession(id)
+	if err != nil {
+		return protocol.SessionInfo{}, err
+	}
+	if info.Archived == archived {
+		return info, nil
+	}
+	info.Archived = archived
+	info.UpdatedAt = time.Now()
+	if err := m.store.SaveSession(info); err != nil {
+		return protocol.SessionInfo{}, err
+	}
+	return info, nil
+}
+
+// ErrResumeUnsupported reports a conversation whose agent has no
+// built-in resume path from Amate.
+var ErrResumeUnsupported = errors.New("conversation cannot be resumed")
+
+// ResumeSession reopens a stored conversation in place: it starts a
+// fresh agent runtime bound to the saved agent session identity and
+// keeps the conversation ID, transcript, and event sequence. Live
+// sessions are returned unchanged (idempotent).
+func (m *Manager) ResumeSession(ctx context.Context, id string) (protocol.SessionInfo, error) {
+	if ms := m.session(id); ms != nil {
+		return ms.info, nil
+	}
+	info, err := m.store.LoadSession(id)
+	if err != nil {
+		return protocol.SessionInfo{}, err
+	}
+	if info.Agent != protocol.AgentPi {
+		return protocol.SessionInfo{}, fmt.Errorf("%w: %s conversations stay read-only", ErrResumeUnsupported, info.Agent)
+	}
+	if info.Cwd == "" {
+		return protocol.SessionInfo{}, errors.New("conversation has no working directory")
+	}
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return protocol.SessionInfo{}, errors.New("manager closed")
+	}
+	if live := m.sessions[id]; live != nil {
+		m.mu.Unlock()
+		return live.info, nil
+	}
+	m.mu.Unlock()
+
+	info.Status = protocol.StatusIdle
+	info.NeedsYouReason = ""
+	info.Interrupted = false
+	info.UpdatedAt = time.Now()
+	ms := &managedSession{
+		info:     info,
+		pending:  map[string]*protocol.ApprovalRequest{},
+		waitCh:   make(chan struct{}),
+		notifyCh: make(chan struct{}),
+		doneCh:   make(chan struct{}),
+	}
+	sink := func(ev protocol.Event) { m.broadcast(id, ev) }
+	req := protocol.CreateSessionRequest{Agent: info.Agent, Cwd: info.Cwd, ApprovalMode: info.ApprovalMode}
+	rt := m.newSessionRuntime(id, req, info.Cwd, info.ApprovalMode, sink)
+	ms.runtime = rt
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		_ = rt.Close(ctx)
+		return protocol.SessionInfo{}, errors.New("manager closed")
+	}
+	if live := m.sessions[id]; live != nil {
+		m.mu.Unlock()
+		_ = rt.Close(ctx)
+		return live.info, nil
+	}
+	m.sessions[id] = ms
+	m.mu.Unlock()
+	if err := m.startManagedSession(ctx, id, ms); err != nil {
+		return protocol.SessionInfo{}, err
+	}
+	if err := m.store.SaveSession(info); err != nil {
+		return protocol.SessionInfo{}, err
+	}
+	m.broadcast(id, protocol.Event{Type: protocol.EventStatusChanged, Status: protocol.StatusIdle})
+	return info, nil
 }
 
 func (m *Manager) startManagedSession(ctx context.Context, id string, ms *managedSession) error {
@@ -947,6 +1089,9 @@ func (m *Manager) Close(ctx context.Context) {
 	m.sessions = map[string]*managedSession{}
 	m.subs = map[string]map[*Subscription]struct{}{}
 	m.mu.Unlock()
+	if m.leaseRelease != nil {
+		defer m.leaseRelease()
+	}
 
 	m.hub.CloseAll(ctx)
 	var wg sync.WaitGroup

@@ -104,8 +104,9 @@ func (a *App) paletteItems() []paletteItem {
 
 func (a *App) paletteActions() []paletteItem {
 	active := a.activeID.Peek()
-	dismissTitle, dismissDesc := "Stop active session", "Stop the active live session runtime"
-	if a.activeReadOnly() {
+	dismissTitle, dismissDesc := "Stop agent", "Stop the active agent; the conversation stays in history"
+	readOnly := a.activeReadOnly()
+	if readOnly {
 		dismissTitle, dismissDesc = "Close history", "Dismiss this read-only conversation from the view"
 	}
 	items := []paletteItem{
@@ -156,10 +157,16 @@ func (a *App) paletteActions() []paletteItem {
 	if active != "" {
 		items = append(items,
 			paletteAction("close-session", dismissTitle, dismissDesc,
-				"Session", "stop delete", func() {
-					if id := a.activeID.Peek(); id != "" {
-						a.deleteSession(id)
+				"Session", "stop delete archive", func() {
+					id := a.activeID.Peek()
+					if id == "" {
+						return
 					}
+					if readOnly {
+						a.closeReadOnly(id)
+						return
+					}
+					a.requestStopAgent(id)
 				}),
 			paletteAction("new-session-here", "New session in this folder",
 				"Start in the active session's working directory", "Session", "cwd same",

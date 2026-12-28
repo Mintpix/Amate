@@ -108,9 +108,11 @@ func TestWorkspaceGroupsCollapseAndRemove(t *testing.T) {
 
 // Session close button lives on every row and deletes only that row.
 func TestSidebarSessionRowCloseButton(t *testing.T) {
-	_, _, _, tt := seedWorkspaceApp(t)
-	waitUI(t, tt, func() bool { return textsHave(tt, "Stop session: Repo one") })
-	click(t, tt, "Stop session: Repo one")
+	a, _, _, tt := seedWorkspaceApp(t)
+	waitUI(t, tt, func() bool { return textsHave(tt, "Stop agent: Repo one") })
+	click(t, tt, "Stop agent: Repo one")
+	waitUI(t, tt, func() bool { return a.stopConfirm.Peek() })
+	click(t, tt, "Stop agent")
 	waitUI(t, tt, func() bool {
 		return !textsHave(tt, "Session: Repo one") && textsHave(tt, "Session: Repo two") &&
 			!hasTextPrefix(tt, "Sessions (")

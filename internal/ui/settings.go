@@ -65,7 +65,7 @@ func (a *App) firstRunCard() {
 					ui.Column().Style(s.Gap(3), s.Grow(1), s.MinWidth(0)).Children(func() {
 						ui.Text(T("Connect to amated")).Style(s.FontSize(20), s.FontWeight(s.Bold),
 							s.LetterSpacing(-0.2))
-						ui.Text(T("Enter your LAN daemon address (e.g. http://192.168.1.10:7777). No QR pairing required.")).
+						ui.Text(T("On the host run amated --addr 0.0.0.0:7777 --token <secret>, then enter that address and token here.")).
 							Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Wrap(true))
 					})
 				})

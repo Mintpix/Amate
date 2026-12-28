@@ -128,7 +128,9 @@ func TestWorkspaceNewSessionCwdAndCloseInactive(t *testing.T) {
 	}
 	click(t, tt, "Session: Repo one")
 	waitUI(t, tt, func() bool { return a.activeID.Peek() == "s-1" })
-	click(t, tt, "Stop session: Repo two")
+	click(t, tt, "Stop agent: Repo two")
+	waitUI(t, tt, func() bool { return a.stopConfirm.Peek() })
+	click(t, tt, "Stop agent")
 	waitUI(t, tt, func() bool { return !textsHave(tt, "Session: Repo two") && len(a.sessions.Peek()) == 3 })
 	m.mu.Lock()
 	deleted := append([]string(nil), m.deleted...)
@@ -165,8 +167,8 @@ func TestNode2NarrowAnd720Geometry(t *testing.T) {
 		}
 	}
 	openPhoneDrawer(t, tt)
-	waitUI(t, tt, func() bool { return textsHave(tt, "Stop session: Repo one") })
-	rectInside(t, tt, "Stop session: Repo one", 390, 844)
+	waitUI(t, tt, func() bool { return textsHave(tt, "Stop agent: Repo one") })
+	rectInside(t, tt, "Stop agent: Repo one", 390, 844)
 	click(t, tt, "Settings")
 	settlePhone()
 	waitUI(t, tt, func() bool { return a.settingsOpen.Peek() && !a.drawerOpen.Peek() })

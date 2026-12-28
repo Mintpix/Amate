@@ -64,7 +64,9 @@ func TestDeleteSessionFailurePersistsAndRetry(t *testing.T) {
 	m.mu.Lock()
 	m.deleteErr = errors.New("daemon busy")
 	m.mu.Unlock()
-	click(t, tt, "Stop session: Repo two")
+	click(t, tt, "Stop agent: Repo two")
+	waitUI(t, tt, func() bool { return a.stopConfirm.Peek() })
+	click(t, tt, "Stop agent")
 	waitUI(t, tt, func() bool {
 		return a.actionErr.Peek() != "" &&
 			textsHave(tt, "Could not delete session: daemon busy") &&
@@ -283,6 +285,7 @@ func TestTerminalDeleteFailurePersistsAndRetries(t *testing.T) {
 
 func TestStreamFailureVisibleAndRetryClears(t *testing.T) {
 	a, m, _, tt := seedWorkspaceApp(t)
+	a.reconnectGrace = 0
 	a.async = true
 	m.mu.Lock()
 	m.sseErr = errors.New("sse down")

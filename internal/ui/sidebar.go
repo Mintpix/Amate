@@ -581,7 +581,7 @@ func (a *App) sessionRow(si protocol.SessionInfo) {
 		ui.Row().Style(s.Gap(2), s.Align(s.Center), s.Dynamic(groupActionsStyle)).Children(func() {
 			verb := sessionDismissVerb(info)
 			iconButton(iconClose, verb+": "+title).
-				Tooltip(verb).OnClick(func() { a.deleteSession(si.ID) })
+				Tooltip(verb).OnClick(func() { a.requestStopAgent(si.ID) })
 		})
 	})
 }

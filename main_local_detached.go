@@ -139,11 +139,12 @@ func runDetachedLocalDaemon() int {
 	}
 	daemonURL := "http://" + ln.Addr().String()
 	mgr := daemon.NewManager(store, daemon.ManagerOptions{
-		DaemonURL:      daemonURL,
-		Token:          token,
-		PiPath:         os.Getenv("AMATE_DETACHED_PI"),
-		AgyPath:        os.Getenv("AMATE_DETACHED_AGY"),
-		AgyHookCommand: localAgyHookCommand(),
+		DaemonURL:            daemonURL,
+		Token:                token,
+		PiPath:               os.Getenv("AMATE_DETACHED_PI"),
+		AgyPath:              os.Getenv("AMATE_DETACHED_AGY"),
+		AgyHookCommand:       localAgyHookCommand(),
+		ReconcileInterrupted: true,
 	})
 	srv := daemon.NewServer(mgr, token)
 	httpSrv := &http.Server{

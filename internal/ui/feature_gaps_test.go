@@ -127,9 +127,9 @@ func TestStoppedHistoryReplayFailureRetryAsync(t *testing.T) {
 	t.Cleanup(a.Close)
 	tt := newTester(t, a.View, 1280, 800)
 	tt.Frame()
-	waitUI(t, tt, func() bool { return a.online.Peek() && len(a.sessions.Peek()) == 1 })
+	waitUI(t, tt, func() bool { return a.online.Peek() && len(a.sessions.Peek()) == 2 })
 	click(t, tt, "Past conversations")
-	waitUI(t, tt, func() bool { return textsHave(tt, "Stopped async") })
+	waitUI(t, tt, func() bool { return textsHave(tt, "Open conversation: Stopped async") })
 	click(t, tt, "Open conversation: Stopped async")
 	waitUI(t, tt, func() bool {
 		return a.activeID.Peek() == "h-1" &&
@@ -203,9 +203,9 @@ func TestStoppedHistorySessionDoesNotStreamAsync(t *testing.T) {
 	t.Cleanup(a.Close)
 	tt := newTester(t, a.View, 1280, 800)
 	tt.Frame()
-	waitUI(t, tt, func() bool { return a.online.Peek() && len(a.sessions.Peek()) == 1 })
+	waitUI(t, tt, func() bool { return a.online.Peek() && len(a.sessions.Peek()) == 2 })
 	click(t, tt, "Past conversations")
-	waitUI(t, tt, func() bool { return textsHave(tt, "Stopped async") })
+	waitUI(t, tt, func() bool { return textsHave(tt, "Open conversation: Stopped async") })
 	click(t, tt, "Open conversation: Stopped async")
 	waitUI(t, tt, func() bool {
 		return a.activeID.Peek() == "h-1" && textsHave(tt, "old async answer")
@@ -246,7 +246,7 @@ func TestPastConversationsSearchAndReadOnlyOpen(t *testing.T) {
 	focus(t, tt, "Search past conversations")
 	tt.Type("legacy")
 	waitUI(t, tt, func() bool {
-		return textsHave(tt, "Old bug") && !textsHave(tt, "Docs rewrite")
+		return textsHave(tt, "Open conversation: Old bug") && !textsHave(tt, "Open conversation: Docs rewrite")
 	})
 	click(t, tt, "Open conversation: Old bug")
 	waitUI(t, tt, func() bool {

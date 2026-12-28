@@ -62,11 +62,12 @@ func startLocalDaemonManaged(ctx context.Context, piPath, agyPath string) (url, 
 	daemonURL := "http://" + ln.Addr().String()
 
 	mgr := daemon.NewManager(store, daemon.ManagerOptions{
-		DaemonURL:      daemonURL,
-		Token:          token,
-		PiPath:         piPath,
-		AgyPath:        agyPath,
-		AgyHookCommand: localAgyHookCommand(),
+		DaemonURL:            daemonURL,
+		Token:                token,
+		PiPath:               piPath,
+		AgyPath:              agyPath,
+		AgyHookCommand:       localAgyHookCommand(),
+		ReconcileInterrupted: true,
 	})
 	srv := daemon.NewServer(mgr, token)
 	httpSrv := &http.Server{

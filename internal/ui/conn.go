@@ -5,6 +5,7 @@ package ui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/url"
 	"os"
@@ -153,16 +154,32 @@ func (a *App) connectAs(req connectReq) {
 	a.beginWith(client.New(req.url, req.token), req)
 }
 
-// connSummary renders a short human-readable reason for a failed
-// dial: "Cannot reach host:port" — never the raw Go socket text.
-func connSummary(rawurl string) string {
-	return "Cannot reach " + connHost(rawurl)
+// connFailure classifies a dial failure into a summary and a detail
+// line without ever echoing credentials. Auth and HTTP failures are
+// named explicitly so a wrong token never looks like an unreachable
+// host.
+func connFailure(rawurl string, err error) (summary, detail string) {
+	host := connHost(rawurl)
+	if err != nil {
+		if he, ok := errors.AsType[*client.HTTPError](err); ok {
+			if he.IsUnauthorized() {
+				return "Token rejected by " + host,
+					fmt.Sprintf("host answered HTTP %d — the bearer token is missing or wrong", he.Status)
+			}
+			return fmt.Sprintf("Host %s answered HTTP %d", host, he.Status),
+				"the daemon refused the request; check its logs"
+		}
+	}
+	return "Cannot reach " + host, safeDetail(err)
 }
 
 // safeDetail returns a short dial-failure reason safe to display —
 // never the raw error string, which can echo the URL (with userinfo)
 // or the token.
 func safeDetail(err error) string {
+	if err == nil {
+		return "dial failed"
+	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return "dial timed out"
 	}
@@ -311,9 +328,9 @@ func (a *App) beginWith(b Backend, req connectReq) {
 			if err != nil {
 				// Short summary for the UI; the raw error stays in the
 				// expandable detail — never as a red wall in the sidebar.
-				summary := connSummary(req.url)
+				summary, detail := connFailure(req.url, err)
 				a.connErr.Set(summary)
-				a.connDetail.Set(safeDetail(err))
+				a.connDetail.Set(detail)
 				// A never-configured app on mobile stays in setup: the
 				// first-run card shows the failure inside the form. An app
 				// with a saved host, or a desktop remote dial failing while

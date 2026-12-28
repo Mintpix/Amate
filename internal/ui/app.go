@@ -59,10 +59,13 @@ type App struct {
 	workCancel context.CancelFunc
 
 	// Signals the view binds.
-	daemonURLIn    *ui.Signal[string]
-	tokenIn        *ui.Signal[string]
-	cwdIn          *ui.Signal[string]
-	composer       *ui.Signal[string]
+	daemonURLIn *ui.Signal[string]
+	tokenIn     *ui.Signal[string]
+	cwdIn       *ui.Signal[string]
+	composer    *ui.Signal[string]
+	// composerEl is the live text area of the active composer, used to
+	// insert a newline at the caret from the touch New line button.
+	composerEl     *ui.TextAreaElement
 	approvalIn     map[string]*ui.Signal[string]
 	agentSel       *ui.Signal[int]
 	manualAppr     *ui.Signal[bool]
@@ -144,6 +147,9 @@ type App struct {
 	wsDialogOpen       *ui.Signal[bool]
 	quitPrompt         *ui.Signal[bool]
 	quitReason         *ui.Signal[string]
+	stopConfirm        *ui.Signal[bool]
+	stopConfirmID      *ui.Signal[string]
+	stopConfirmName    *ui.Signal[string]
 	onQuit             func()
 	wsCloneURL         *ui.Signal[string]
 	wsCloneParent      *ui.Signal[string]
@@ -271,6 +277,14 @@ type App struct {
 	pendingOpenHost    string
 	notifySeq          int
 	notifyLookupQueued chan struct{}
+	// restoredFor is the connection generation whose last-conversation
+	// restore already ran.
+	restoredFor int
+	// reconnecting drives a quiet banner while the active stream is
+	// auto-retrying; reconnectGrace is how many failed attempts pass
+	// before an actionable error card replaces the banner.
+	reconnecting   *ui.Signal[bool]
+	reconnectGrace int
 	// fontSizeSel is the persisted content zoom choice (12..18); the
 	// view applies it as a zoom factor.
 	fontSizeSel *ui.Signal[float32]
@@ -383,6 +397,9 @@ func NewApp() *App {
 		wsDialogOpen:       ui.NewSignal(false),
 		quitPrompt:         ui.NewSignal(false),
 		quitReason:         ui.NewSignal(""),
+		stopConfirm:        ui.NewSignal(false),
+		stopConfirmID:      ui.NewSignal(""),
+		stopConfirmName:    ui.NewSignal(""),
 		wsCloneURL:         ui.NewSignal(""),
 		wsCloneParent:      ui.NewSignal(""),
 		wsMkdirName:        ui.NewSignal(""),
@@ -454,6 +471,8 @@ func NewApp() *App {
 		agyPathIn:          ui.NewSignal(""),
 		fontSizeSel:        ui.NewSignal(float32(14)),
 		onboardErr:         ui.NewSignal(""),
+		reconnecting:       ui.NewSignal(false),
+		reconnectGrace:     5,
 		threads:            map[string]*SessionThread{},
 		views:              map[string]*ThreadView{},
 		drafts:             map[string]string{},
@@ -811,6 +830,8 @@ func (a *App) Close() {
 	if a.closed {
 		return
 	}
+	// Keep the unsent text of the visible conversation across a quit.
+	a.persistActiveDraft()
 	a.closed = true
 	a.connGen++
 	a.stopWork()

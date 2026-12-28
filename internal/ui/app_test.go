@@ -118,6 +118,11 @@ type mockBackend struct {
 	createEntered         chan struct{}
 	listErr               error
 	deleted               []string
+	resumed               []string
+	resumeErr             error
+	archived              []string
+	archiveErr            error
+	lookupOnly            []protocol.SessionInfo
 	removeWorktreeCalls   []string
 	removeWorktreeErr     error
 	removeWorktreeGate    chan struct{}
@@ -349,6 +354,21 @@ func (m *mockBackend) OpenPath(ctx context.Context, req protocol.OpenPathRequest
 	return m.openPathErr
 }
 
+func (m *mockBackend) ListConversations(ctx context.Context) ([]protocol.SessionInfo, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.listErr != nil {
+		return nil, m.listErr
+	}
+	out := append([]protocol.SessionInfo(nil), m.sessions...)
+	for _, si := range m.history {
+		if !si.Archived {
+			out = append(out, si)
+		}
+	}
+	return out, nil
+}
+
 func (m *mockBackend) ListSessionsWithStopped(ctx context.Context) ([]protocol.SessionInfo, error) {
 	m.mu.Lock()
 	gate := m.historyGate
@@ -371,9 +391,16 @@ func (m *mockBackend) ListSessionsWithStopped(ctx context.Context) ([]protocol.S
 	defer m.mu.Unlock()
 	out := append([]protocol.SessionInfo(nil), m.sessions...)
 	out = append(out, m.history...)
+	out = append(out, m.lookupOnly...)
 	return out, nil
 }
 func (m *mockBackend) SearchSessions(ctx context.Context, query string, limit, offset int) (protocol.SessionsResponse, error) {
+	m.mu.Lock()
+	listErr := m.listErr
+	m.mu.Unlock()
+	if listErr != nil {
+		return protocol.SessionsResponse{}, listErr
+	}
 	all, err := m.ListSessionsWithStopped(ctx)
 	if err != nil {
 		return protocol.SessionsResponse{}, err
@@ -454,6 +481,48 @@ func (m *mockBackend) DeleteSession(ctx context.Context, id string) error {
 	m.sessions = out
 	return nil
 }
+func (m *mockBackend) ResumeSession(ctx context.Context, id string) (protocol.SessionInfo, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.resumed = append(m.resumed, id)
+	if m.resumeErr != nil {
+		return protocol.SessionInfo{}, m.resumeErr
+	}
+	for i, si := range m.history {
+		if si.ID != id {
+			continue
+		}
+		si.Status = protocol.StatusIdle
+		si.Interrupted = false
+		m.history = append(m.history[:i:i], m.history[i+1:]...)
+		m.sessions = append(m.sessions, si)
+		return si, nil
+	}
+	for _, si := range m.sessions {
+		if si.ID == id {
+			return si, nil
+		}
+	}
+	return protocol.SessionInfo{}, os.ErrNotExist
+}
+
+func (m *mockBackend) ArchiveSession(ctx context.Context, id string, archived bool) (protocol.SessionInfo, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.archived = append(m.archived, id)
+	if m.archiveErr != nil {
+		return protocol.SessionInfo{}, m.archiveErr
+	}
+	for i, si := range m.history {
+		if si.ID == id {
+			si.Archived = archived
+			m.history[i] = si
+			return si, nil
+		}
+	}
+	return protocol.SessionInfo{}, os.ErrNotExist
+}
+
 func (m *mockBackend) Events(ctx context.Context, id string, afterSeq int64) (protocol.EventsResponse, error) {
 	m.mu.Lock()
 	m.eventsAfter = append(m.eventsAfter, afterSeq)
@@ -510,6 +579,10 @@ func (m *mockBackend) Events(ctx context.Context, id string, afterSeq int64) (pr
 	return protocol.EventsResponse{Events: out}, nil
 }
 func (m *mockBackend) StreamEvents(ctx context.Context, id string, afterSeq int64, onEvent func(protocol.Event)) (int64, error) {
+	return m.StreamEventsOpen(ctx, id, afterSeq, nil, onEvent)
+}
+
+func (m *mockBackend) StreamEventsOpen(ctx context.Context, id string, afterSeq int64, onOpen func(), onEvent func(protocol.Event)) (int64, error) {
 	m.mu.Lock()
 	m.streamAfter = append(m.streamAfter, afterSeq)
 	m.streamCtxs = append(m.streamCtxs, ctx)
@@ -525,6 +598,9 @@ func (m *mockBackend) StreamEvents(ctx context.Context, id string, afterSeq int6
 	streamErr := m.streamErr
 	live := m.streamLive[id]
 	m.mu.Unlock()
+	if onOpen != nil {
+		onOpen()
+	}
 	last := afterSeq
 	for _, e := range src {
 		if e.Seq > afterSeq {

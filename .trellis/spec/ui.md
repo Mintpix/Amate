@@ -459,8 +459,9 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   `Reset split widths`（重置为 248/320）均即时生效、落盘并更新
   几何；宽度记忆仍走原有 `PaneWidths`。
 - **历史会话、命令面板与通知**：侧栏底部 `Past conversations` 或
-  `Ctrl/Cmd+Shift+O` 打开已停止会话列表，支持按标题/代理/目录/ID/
-  状态/branch 实时过滤、根据 `ListSessionsWithStopped` 刷新与失败重试；
+  `Ctrl/Cmd+Shift+O` 打开全部持久会话列表（含 `archived`，由
+  `SearchSessions` 请求 `include_archived=1`），支持按标题/代理/目录/ID/
+  状态/branch 实时过滤、刷新与失败重试；
 	打开停止会话时以只读历史呈现（保留在 `retainedHistory`，不被定时
   刷新驱逐）：重放结束时强制 `status = stopped`、清空进度与待处理
   审批、落定所有流式项，历史重放中的 `approval.requested` 不会弹出
@@ -469,7 +470,7 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   Chat/Terminal 模式切换、PTY 入口以及错误卡片上的 Retry/Open
   Terminal。关闭只读历史只在本地取消流并移除线程，不发送
   `DELETE /api/v1/sessions/{id}`；此时会话关闭控件/命令面板使用
-  `Close history` 文案，live 运行时使用 `Stop session`，运行中回合的
+  `Close history` 文案，live 运行时使用 `Stop agent`（先确认），运行中回合的
   `Stop` 只中断当前回合（`Abort`），不停止会话运行时。历史对话框正在加载或加载失败时
   不显示“没有历史”空态，只呈现错误与 Retry。`Ctrl/Cmd+K` 与
   `Ctrl/Cmd+Shift+P` 打开命令面板，过滤并执行动作、设置分区/setting
@@ -530,7 +531,7 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   launch` 默认开启，关闭后写入 `disable_auto_update_check` 并在
   下次启动跳过自动检查；自动检查失败保持静默，手动检查失败
   显示错误并允许重试。
-- **About**：显示 `Amate 0.2.13`（与 CLI/MCP 共享
+- **About**：显示 `Amate 0.2.14`（与 CLI/MCP 共享
   `internal/version.Number` 常量）、主机 OS/arch、home、daemon
   workspace root、经 `connHost` 脱敏的 `Daemon: host:port — healthy`
   状态、连接模式、当前偏好摘要与项目链接
@@ -538,7 +539,8 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   `Restore defaults` 为二次确认（先出现 `Confirm reset` / `Cancel`
   警告条），确认后调用 `Store.ResetPreferences` 重置主题、密度、
   字体、聊天/侧栏/代理偏好与路径覆写并显示 `Defaults restored`，
-  保留已保存主机、工作区、当前激活主机与 `LastCwds`。
+  保留已保存主机、工作区、当前激活主机、`LastSessions`（上次选中会话）
+  与 `LastCwds`；未发送草稿也在重置时保留。
 - **真实交互截图**：`AMATE_SCREENSHOT_DIR` 驱动
   `TestRenderScreenshots`、`TestRenderChatShotsV027`、
 	`TestRenderFullShots`、`TestRenderSettingsV0210Shots` 与
@@ -697,6 +699,37 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
 `client.New(url, token)` 规范化 `host:port`→`http://…`；
 `StreamEvents` 重放 `seq>afterSeq` 后实时流，去重不回退；畸形
 或 >16 MiB 数据帧中止流；`ctx` 取消以 `ctx.Err()` 结束。
+`StreamEventsOpen` 在连接建立后立即调 `onOpen`（即使没有新事件），
+供 UI 清除重连提示。非 2xx 错误返回 `*HTTPError`（保留方法、路径、
+状态码、响应体），`IsUnauthorized()` 识别 401/403 以便把错误令牌
+与主机不可达分开提示。`ListConversations` 以 200 为页、最多翻到
+offset 20000（`include_stopped=1`、不含 `archived`）拉取全部会话，
+避免服务端默认 50 条分页截断侧栏；`SearchSessions`（历史搜索）
+额外带 `include_archived=1`；另有 `ResumeSession("id")` 与
+`ArchiveSession(id, archived)`。
+- **对话生命周期与恢复（v0.2.14）**：侧栏默认列表来自
+`ListConversations`，重启后的已停止会话仍显示并可直接点击打开为
+只读历史（不依赖 Past conversations）；`interrupted` 的 pi 会话在
+只读页脚展示重启说明并提供 `Continue conversation` 调用
+`ResumeSession` 原地恢复（agy 仅提示新建会话，不显示继续）；
+已归档会话只在 `Past conversations` 可见，打开后可
+`Restore to sidebar`。已停止行关闭按钮为 `Archive conversation`
+（隐藏而不 DELETE，失败可 Retry），live 行为 `Stop agent` 并先弹
+`Stop agent?` 确认框（Cancel 不发送请求）；运行中回合的 `Stop`
+仍只 `Abort` 当前回合。上次选中的会话按主机持久化并在每次连接
+刷新后恢复，未发送草稿按主机/会话持久化（切会话、发送失败回填、
+5 秒轮询与 `Close` 时写盘）并在重开客户端后自动回填。
+- **连接失败分类与重连宽限（v0.2.14）**：`connFailure` 将 HTTP 401/403
+显示为 `Token rejected by <host>`，其他 HTTP 错误显示状态码，网络
+错误才显示 `Cannot reach <host>`；详情不泄露令牌或完整 URL。活动
+会话流在 `reconnectGrace`（默认 5 次尝试）内只显示温和的
+`Reconnecting…` 横幅而不出现红色错误卡；SSE 连接重新建立即清除
+横幅（不依赖新事件到达），超过宽限才显示可 Retry 的
+`Session stream disconnected`。
+- **手机输入与首启：**窄视口输入栏提供 `New line` 按钮，在当前光标
+位置插入换行且不发送（无 Shift+Enter 也可多行）；首启卡文案直接
+给出宿主机 `amated --addr 0.0.0.0:7777 --token <secret>` 启动提示
+与地址/令牌填入位置（保持无二维码约束）。
 
 ## 平台构建验证
 

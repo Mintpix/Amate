@@ -67,6 +67,29 @@ func (c *Client) endpoint(path string) string {
 	return normalizeURL(c.BaseURL) + path
 }
 
+// HTTPError is a non-2xx daemon response with the status code kept
+// intact, so callers can tell an auth rejection from an unreachable
+// host instead of collapsing every failure into one message.
+type HTTPError struct {
+	Method string
+	Path   string
+	Status int
+	Body   string
+}
+
+func (e *HTTPError) Error() string {
+	msg := strings.TrimSpace(e.Body)
+	if msg == "" {
+		msg = http.StatusText(e.Status)
+	}
+	return fmt.Sprintf("%s %s: %d: %s", e.Method, e.Path, e.Status, msg)
+}
+
+// IsUnauthorized reports a rejected token (401/403).
+func (e *HTTPError) IsUnauthorized() bool {
+	return e.Status == http.StatusUnauthorized || e.Status == http.StatusForbidden
+}
+
 func (c *Client) doJSON(ctx context.Context, method, path string, reqBody, out any) error {
 	var bodyReader io.Reader
 	if reqBody != nil {
@@ -96,9 +119,9 @@ func (c *Client) doJSON(ctx context.Context, method, path string, reqBody, out a
 		var er protocol.ErrorResponse
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
 		if json.Unmarshal(raw, &er) == nil && er.Error != "" {
-			return fmt.Errorf("%s %s: %d: %s", method, path, resp.StatusCode, er.Error)
+			return &HTTPError{Method: method, Path: path, Status: resp.StatusCode, Body: er.Error}
 		}
-		return fmt.Errorf("%s %s: %d: %s", method, path, resp.StatusCode, strings.TrimSpace(string(raw)))
+		return &HTTPError{Method: method, Path: path, Status: resp.StatusCode, Body: string(raw)}
 	}
 	if out == nil || resp.StatusCode == http.StatusNoContent {
 		_, _ = io.Copy(io.Discard, resp.Body)
@@ -152,10 +175,38 @@ func (c *Client) ListSessionsWithStopped(ctx context.Context) ([]protocol.Sessio
 	return res.Sessions, nil
 }
 
-// SearchSessions queries live plus stored history with pagination.
+// ListConversations returns every active conversation (live plus
+// stored, non-archived) page by page, so the list never loses rows to
+// the server's default page cap.
+func (c *Client) ListConversations(ctx context.Context) ([]protocol.SessionInfo, error) {
+	var out []protocol.SessionInfo
+	for offset := 0; offset < 20000; {
+		q := url.Values{}
+		q.Set("include_stopped", "1")
+		q.Set("limit", "200")
+		if offset > 0 {
+			q.Set("offset", strconv.Itoa(offset))
+		}
+		var res protocol.SessionsResponse
+		if err := c.doJSON(ctx, http.MethodGet, "/api/v1/sessions?"+q.Encode(), nil, &res); err != nil {
+			return nil, err
+		}
+		out = append(out, res.Sessions...)
+		if !res.HasMore || len(res.Sessions) == 0 {
+			break
+		}
+		offset += len(res.Sessions)
+	}
+	return out, nil
+}
+
+// SearchSessions queries live plus stored history with pagination,
+// including archived conversations so they stay reachable from the
+// history browser.
 func (c *Client) SearchSessions(ctx context.Context, query string, limit, offset int) (protocol.SessionsResponse, error) {
 	q := url.Values{}
 	q.Set("include_stopped", "1")
+	q.Set("include_archived", "1")
 	if strings.TrimSpace(query) != "" {
 		q.Set("q", query)
 	}
@@ -176,6 +227,25 @@ func (c *Client) SearchSessions(ctx context.Context, query string, limit, offset
 func (c *Client) CreateSession(ctx context.Context, req protocol.CreateSessionRequest) (protocol.SessionInfo, error) {
 	var info protocol.SessionInfo
 	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/sessions", req, &info); err != nil {
+		return protocol.SessionInfo{}, err
+	}
+	return info, nil
+}
+
+// ResumeSession reopens a stored conversation in place on the daemon.
+func (c *Client) ResumeSession(ctx context.Context, id string) (protocol.SessionInfo, error) {
+	var info protocol.SessionInfo
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/sessions/"+url.PathEscape(id)+"/resume", nil, &info); err != nil {
+		return protocol.SessionInfo{}, err
+	}
+	return info, nil
+}
+
+// ArchiveSession hides or restores a finished conversation.
+func (c *Client) ArchiveSession(ctx context.Context, id string, archived bool) (protocol.SessionInfo, error) {
+	var info protocol.SessionInfo
+	body := map[string]bool{"archived": archived}
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/sessions/"+url.PathEscape(id)+"/archive", body, &info); err != nil {
 		return protocol.SessionInfo{}, err
 	}
 	return info, nil
@@ -370,6 +440,12 @@ func (c *Client) GetBrief(ctx context.Context, id string) (protocol.Brief, error
 // afterSeq and invokes onEvent for each decoded protocol.Event until
 // the stream ends or ctx is cancelled. It returns the last seen Seq.
 func (c *Client) StreamEvents(ctx context.Context, id string, afterSeq int64, onEvent func(protocol.Event)) (int64, error) {
+	return c.StreamEventsOpen(ctx, id, afterSeq, nil, onEvent)
+}
+
+// StreamEventsOpen streams events and reports when the connection is
+// established through onOpen, before any event is read.
+func (c *Client) StreamEventsOpen(ctx context.Context, id string, afterSeq int64, onOpen func(), onEvent func(protocol.Event)) (int64, error) {
 	path := fmt.Sprintf("/api/v1/sessions/%s/stream?after_seq=%d", url.PathEscape(id), afterSeq)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoint(path), nil)
 	if err != nil {
@@ -388,6 +464,9 @@ func (c *Client) StreamEvents(ctx context.Context, id string, afterSeq int64, on
 	if resp.StatusCode >= 400 {
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return afterSeq, fmt.Errorf("GET %s: %d: %s", path, resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	if onOpen != nil {
+		onOpen()
 	}
 
 	lastSeq := afterSeq

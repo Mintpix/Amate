@@ -95,8 +95,26 @@ Store 串行化 seq 分配 + 文件追加，因此 `events.jsonl` 顺序始终�
   重开停止会话使用；非 live 持久化条目在列表与
   `GET /api/v1/sessions/{id}` 回退中都规范化为 `status: stopped` 并
   清空 `needs_you_reason`（即使最后磁盘快照仍是 `running`）。这是
-  只读历史投影：Store 未提供独占生命周期锁，多个 Manager 可能打开同一
-  Store，因此读取/启动不得改写磁盘元数据。
+  只读历史投影：非 lease 持有者（如测试或第二个 Manager）打开同一
+  Store 时，读取/启动不得改写磁盘元数据。
+- 会话目录 lease 与启动恢复：`ReconcileInterrupted` 的守护进程入口
+  （`cmd/amated`、桌面进程内 daemon、detached 后台 daemon）在启动时
+  独占 `<dataDir>/daemon.lease`（记录 pid；另一存活进程持有时不争抢，
+  仅删除/退出时由持有者清理；死进程的陈旧 lease 被原子替换）。只有
+  lease 持有者把磁盘上非 `stopped` 的会话改写为 `stopped`、清空
+  `needs_you_reason`、置 `interrupted=true` 并更新时间，避免重启后的
+  残留 running 元数据阻塞 worktree 清理；同进程的第二个 Manager 也
+  必须无法同时持有同一目录 lease。
+- `SessionInfo` 持久字段：`interrupted`（上次进程退出/重启打断）、
+  `archived`（从默认会话列表隐藏、仍在历史搜索/详情中可见）。
+- `POST /api/v1/sessions/{id}/resume`——原地恢复已停止会话：仅 pi
+  支持，以保存的会话 ID 启动新的 pi 运行时（`--mode rpc --session-id
+  <id>`），保留会话 ID、转录与事件 seq，状态置 `idle` 并清
+  `interrupted`；live 会话幂等返回原 info；agy/缺失会话分别返回
+  409/404。
+- `POST /api/v1/sessions/{id}/archive`——body `{"archived":bool}`，
+  隐藏/恢复已停止会话（不删除转录）；live 会话返回 409；默认列表与
+  搜索隐藏 `archived`，`?include_archived=1` 显式包含。
 - `POST /api/v1/sessions`——创建会话（`agent`、`cwd`、`name`、
   `approval_mode`、`worktree_branch`、`base_ref`、`brief_id`、
   `parent_session_id`）。
@@ -187,6 +205,9 @@ Store 串行化 seq 分配 + 文件追加，因此 `events.jsonl` 顺序始终�
   `Store.LoadSessionsStrict`（任一会话元数据损坏/不可读即失败）在
   枚举失败时 fail closed。历史视图中的 stopped 规范化不会授权清理。限制：`checkoutMu` 只序列化单个 Manager 进程内
   的操作，无法跨进程串行化；跨进程保护依赖持久化非 stopped 会话检查。
+  启动时 lease 持有者的 reconcile 会把崩溃遗留的非 stopped 会话标为
+  `stopped` + `interrupted`，因此重启后不会卡在“停止已不存在的守护进程
+  会话”的死路。
 - `GET /api/v1/host/info` —— 返回 `HostInfo`：`os`、`arch`、
   `home_dir`、`default_root`、`pi_path`/`pi_found`/`pi_is_shim`、
   `agy_path`/`agy_found`/`agy_is_shim`（含 `pi_shim_resolved`/

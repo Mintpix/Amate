@@ -21,7 +21,7 @@ func (a *App) refreshSessions(gen int, b Backend) {
 	var list []protocol.SessionInfo
 	var err error
 	a.guarded(gen, func() {
-		list, err = b.ListSessions(ctx)
+		list, err = b.ListConversations(ctx)
 	}, func() bool { return seq == a.sessionsSeq }, func() {
 		if err != nil {
 			if ctx.Err() == nil {
@@ -63,7 +63,63 @@ func (a *App) refreshSessions(gen int, b Backend) {
 		a.threadsVer.Set(a.threadsVer.Peek() + 1)
 		a.sessionsVer.Set(a.sessionsVer.Peek() + 1)
 		a.consumePendingOpenSession()
+		a.restoreLastSession()
 	})
+}
+
+// restoreLastSession reopens the conversation the user was last
+// reading on this host once per connection, when nothing else was
+// selected (a notification target still wins).
+func (a *App) restoreLastSession() {
+	if a.activeID.Peek() != "" || a.restoredFor == a.connGen || a.pendingOpenSession != "" {
+		return
+	}
+	a.restoredFor = a.connGen
+	store := a.cfg()
+	if store == nil {
+		return
+	}
+	id := store.LastSession(a.hostKey.Peek())
+	if id == "" {
+		return
+	}
+	for _, info := range a.sessions.Peek() {
+		if info.ID == id {
+			a.selectSession(id)
+			return
+		}
+	}
+}
+
+// storedDraft reads the persisted unsent draft for one conversation.
+func (a *App) storedDraft(sessionID string) string {
+	store := a.cfg()
+	if store == nil || sessionID == "" {
+		return ""
+	}
+	return store.Draft(a.hostKey.Peek(), sessionID)
+}
+
+// persistDraft stores one conversation's unsent composer text so a
+// restart or crash never loses it.
+func (a *App) persistDraft(sessionID, text string) {
+	if sessionID == "" {
+		return
+	}
+	store := a.cfg()
+	if store == nil {
+		return
+	}
+	_ = store.SetDraft(a.hostKey.Peek(), sessionID, text)
+}
+
+// persistActiveDraft flushes the visible composer into the store.
+func (a *App) persistActiveDraft() {
+	id := a.activeID.Peek()
+	if id == "" || a.sessionReadOnly(id) {
+		return
+	}
+	a.persistDraft(id, a.composer.Peek())
 }
 
 func (a *App) refreshNeedsYou(gen int, b Backend) {
@@ -120,6 +176,7 @@ func (a *App) startPoll(gen int, b Backend) {
 			case <-tick.C:
 				a.post(func() {
 					if a.live(gen) {
+						a.persistActiveDraft()
 						a.refreshSessions(gen, b)
 						a.refreshNeedsYou(gen, b)
 					}
@@ -130,6 +187,9 @@ func (a *App) startPoll(gen int, b Backend) {
 }
 
 func (a *App) activeThread() *SessionThread {
+	// Depend on threadsVer so reactive callers refresh when thread
+	// metadata changes (resume, archive, restore).
+	a.threadsVer.Get()
 	return a.threads[a.activeID.Get()]
 }
 
@@ -145,12 +205,19 @@ func (a *App) selectSession(id string) {
 	if old != id {
 		if old != "" {
 			a.drafts[old] = a.composer.Peek()
+			a.persistDraft(old, a.composer.Peek())
 		}
 		a.sessionSeq++
 		a.clearActionError()
 		a.activeID.Set(id)
+		if _, ok := a.drafts[id]; !ok {
+			a.drafts[id] = a.storedDraft(id)
+		}
 		a.composer.Set(a.drafts[id])
 		a.pendingImages.Set(nil)
+		if store := a.cfg(); store != nil {
+			_ = store.SetLastSession(a.hostKey.Peek(), id)
+		}
 	}
 	a.drawerOpen.Set(false)
 	a.sheetOpen.Set(false)
@@ -204,6 +271,7 @@ func (a *App) startStream(gen int, b Backend, th *SessionThread) {
 	seq := a.streamSeq
 	a.stream = streamCtl{ctx: ctx, cancel: cancel, sid: th.Info.ID, seq: seq,
 		replayDone: make(chan struct{})}
+	a.reconnecting.Set(false)
 	follow := th.Info.Status != protocol.StatusStopped && !a.sessionReadOnly(th.Info.ID)
 	a.replayAndStream(gen, b, th, ctx, seq, follow)
 }
@@ -229,6 +297,7 @@ func (a *App) replayAndStream(gen int, b Backend, th *SessionThread, sctx contex
 					th.Pending = nil
 					th.finalizeStreaming()
 				}
+				a.reconnecting.Set(false)
 				a.clearActionErrorScope("stream:" + sid)
 				a.syncThreadByID(sid)
 				return
@@ -272,10 +341,21 @@ func (a *App) retryStreamReplay(gen int, b Backend, sid string, expected int, fo
 
 func (a *App) streamLoop(gen int, b Backend, th *SessionThread, sid string, ctx context.Context, sseq int) {
 	backoff := 200 * time.Millisecond
+	failures := 0
 	for {
-		_, err := b.StreamEvents(ctx, sid, th.LastSeq(), func(ev protocol.Event) {
+		_, err := b.StreamEventsOpen(ctx, sid, th.LastSeq(), func() {
 			a.post(func() {
 				if a.live(gen) && a.activeID.Peek() == sid && a.stream.seq == sseq && ctx.Err() == nil {
+					failures = 0
+					a.reconnecting.Set(false)
+					a.clearActionErrorScope("stream:" + sid)
+				}
+			})
+		}, func(ev protocol.Event) {
+			a.post(func() {
+				if a.live(gen) && a.activeID.Peek() == sid && a.stream.seq == sseq && ctx.Err() == nil {
+					failures = 0
+					a.reconnecting.Set(false)
 					th.ApplyEvent(ev)
 					a.clearActionErrorScope("stream:" + sid)
 					a.syncThreadByID(sid)
@@ -285,20 +365,30 @@ func (a *App) streamLoop(gen int, b Backend, th *SessionThread, sid string, ctx 
 		if ctx.Err() != nil {
 			return
 		}
+		failures++
+		attempt := failures
 		a.post(func() {
-			if err != nil && ctx.Err() == nil && a.live(gen) && a.activeID.Peek() == sid && a.stream.seq == sseq {
-				scope := "stream:" + sid
-				if a.actionErr.Peek() != "" && a.actionScope != scope {
+			if ctx.Err() != nil || !a.live(gen) || a.activeID.Peek() != sid || a.stream.seq != sseq {
+				return
+			}
+			scope := "stream:" + sid
+			if attempt <= a.reconnectGrace {
+				// The loop is already retrying: a quiet banner says so
+				// instead of a red error card the user would "retry".
+				a.reconnecting.Set(true)
+				return
+			}
+			a.reconnecting.Set(false)
+			if a.actionErr.Peek() != "" && a.actionScope != scope {
+				return
+			}
+			sidCopy, genCopy, bCopy := sid, gen, b
+			a.showActionError("Session stream disconnected: "+err.Error(), scope, func() {
+				if !a.live(genCopy) || a.activeID.Peek() != sidCopy || a.threads[sidCopy] == nil {
 					return
 				}
-				sidCopy, genCopy, bCopy := sid, gen, b
-				a.showActionError("Session stream disconnected: "+err.Error(), scope, func() {
-					if !a.live(genCopy) || a.activeID.Peek() != sidCopy || a.threads[sidCopy] == nil {
-						return
-					}
-					a.startStream(genCopy, bCopy, a.threads[sidCopy])
-				})
-			}
+				a.startStream(genCopy, bCopy, a.threads[sidCopy])
+			})
 		})
 		select {
 		case <-ctx.Done():
@@ -440,16 +530,199 @@ func (a *App) rememberCreatedCwd(hostKey string, req protocol.CreateSessionReque
 
 func sessionDismissVerb(info protocol.SessionInfo) string {
 	if info.Status == protocol.StatusStopped {
-		return "Close history"
+		return "Archive conversation"
 	}
-	return "Stop session"
+	return "Stop agent"
+}
+
+// requestStopAgent asks before ending a live agent runtime; a stopped
+// conversation row archives instead of touching the daemon runtime.
+func (a *App) requestStopAgent(id string) {
+	if id == "" {
+		return
+	}
+	if a.sessionReadOnly(id) {
+		a.archiveSession(id)
+		return
+	}
+	name := id
+	for _, si := range a.sessions.Peek() {
+		if si.ID == id {
+			name = sessionTitle(si)
+			break
+		}
+	}
+	a.stopConfirmID.Set(id)
+	a.stopConfirmName.Set(name)
+	a.stopConfirm.Set(true)
+}
+
+// closeReadOnly dismisses a read-only conversation view without
+// archiving or deleting anything on the daemon.
+func (a *App) closeReadOnly(id string) {
+	if a.stream.sid == id && a.stream.cancel != nil {
+		a.stream.cancel()
+		a.stream = streamCtl{}
+	}
+	a.forgetSession(id)
+	a.threadsVer.Set(a.threadsVer.Peek() + 1)
+	a.sessionsVer.Set(a.sessionsVer.Peek() + 1)
+}
+
+// archiveSession hides a finished conversation from the default list.
+func (a *App) archiveSession(id string) {
+	b := a.backend
+	if b == nil || id == "" {
+		return
+	}
+	gen := a.connGen
+	scope := "archive:" + id
+	retry := func() {
+		if a.live(gen) {
+			a.archiveSession(id)
+		}
+	}
+	onSuccess := func() {
+		if a.activeID.Peek() == id {
+			a.closeReadOnly(id)
+		}
+		list := a.sessions.Peek()
+		out := make([]protocol.SessionInfo, 0, len(list))
+		for _, si := range list {
+			if si.ID != id {
+				out = append(out, si)
+			}
+		}
+		a.sessionsSeq++
+		a.sessions.Set(out)
+		a.threadsVer.Set(a.threadsVer.Peek() + 1)
+		a.sessionsVer.Set(a.sessionsVer.Peek() + 1)
+	}
+	a.callError(gen, "Could not archive conversation", scope, nil, func(ctx context.Context) error {
+		_, err := b.ArchiveSession(ctx, id, true)
+		return err
+	}, retry, onSuccess, nil)
+}
+
+// restoreActive puts an archived conversation back in the default list.
+func (a *App) restoreActive() {
+	id := a.activeID.Peek()
+	b := a.backend
+	if id == "" || b == nil {
+		return
+	}
+	gen := a.connGen
+	scope := "restore:" + id
+	var restored protocol.SessionInfo
+	retry := func() {
+		if a.live(gen) {
+			a.restoreActive()
+		}
+	}
+	onSuccess := func() {
+		if th := a.threads[id]; th != nil {
+			th.Info.Archived = false
+		}
+		list := a.sessions.Peek()
+		found := false
+		for i := range list {
+			if list[i].ID == id {
+				list[i] = restored
+				found = true
+			}
+		}
+		if !found {
+			list = append([]protocol.SessionInfo{restored}, list...)
+		}
+		a.sessionsSeq++
+		a.sessions.Set(list)
+		a.threadsVer.Set(a.threadsVer.Peek() + 1)
+		a.sessionsVer.Set(a.sessionsVer.Peek() + 1)
+	}
+	a.callError(gen, "Could not restore conversation", scope, nil, func(ctx context.Context) error {
+		info, err := b.ArchiveSession(ctx, id, false)
+		if err != nil {
+			return err
+		}
+		restored = info
+		return nil
+	}, retry, onSuccess, nil)
+}
+
+// resumeActive reopens the active stopped pi conversation in place so
+// the agent continues with its own saved context.
+func (a *App) resumeActive() {
+	id := a.activeID.Peek()
+	b := a.backend
+	if id == "" || b == nil || a.connState.Peek() != "online" {
+		return
+	}
+	th := a.threads[id]
+	if th == nil || th.Info.Agent != protocol.AgentPi {
+		return
+	}
+	gen := a.connGen
+	scope := "resume:" + id
+	var resumed protocol.SessionInfo
+	valid := func() bool { return a.activeID.Peek() == id }
+	retry := func() {
+		if a.live(gen) && valid() {
+			a.resumeActive()
+		}
+	}
+	onSuccess := func() {
+		delete(a.retainedHistory, id)
+		if th := a.threads[id]; th != nil {
+			th.Info = resumed
+		}
+		list := a.sessions.Peek()
+		found := false
+		for i := range list {
+			if list[i].ID == id {
+				list[i] = resumed
+				found = true
+			}
+		}
+		if !found {
+			list = append([]protocol.SessionInfo{resumed}, list...)
+		}
+		a.sessionsSeq++
+		a.sessions.Set(list)
+		a.threadsVer.Set(a.threadsVer.Peek() + 1)
+		a.sessionsVer.Set(a.sessionsVer.Peek() + 1)
+		if th := a.threads[id]; th != nil {
+			a.startStream(a.connGen, b, th)
+		}
+	}
+	a.callError(gen, "Could not continue conversation", scope, valid, func(ctx context.Context) error {
+		info, err := b.ResumeSession(ctx, id)
+		if err != nil {
+			return err
+		}
+		resumed = info
+		return nil
+	}, retry, onSuccess, nil)
 }
 
 func (a *App) activeDismissVerb() string {
 	if a.activeReadOnly() {
 		return "Close history"
 	}
-	return "Stop session"
+	return "Stop agent"
+}
+
+// dismissActive closes the visible conversation: read-only history is
+// only dismissed locally, a live agent asks before being stopped.
+func (a *App) dismissActive() {
+	id := a.activeID.Peek()
+	if id == "" {
+		return
+	}
+	if a.activeReadOnly() {
+		a.closeReadOnly(id)
+		return
+	}
+	a.requestStopAgent(id)
 }
 
 func (a *App) deleteSession(id string) {
@@ -533,6 +806,7 @@ func (a *App) sendPrompt() {
 	}
 	a.composer.Set("")
 	a.drafts[id] = ""
+	a.persistDraft(id, "")
 	a.pendingImages.Set(nil)
 	a.sendPromptToImages(id, text, running, pending)
 }
@@ -568,6 +842,7 @@ func (a *App) sendPromptToImages(id, text string, running bool, images []protoco
 		if a.composer.Peek() == text {
 			a.composer.Set("")
 			a.drafts[id] = ""
+			a.persistDraft(id, "")
 		}
 		a.sendPromptToImages(id, text, running, images)
 	}
@@ -575,6 +850,7 @@ func (a *App) sendPromptToImages(id, text string, running bool, images []protoco
 		if a.activeID.Peek() == id && a.composer.Peek() == "" {
 			a.composer.Set(text)
 			a.drafts[id] = text
+			a.persistDraft(id, text)
 		}
 		if a.activeID.Peek() == id && len(a.pendingImages.Peek()) == 0 && len(images) > 0 {
 			a.pendingImages.Set(images)

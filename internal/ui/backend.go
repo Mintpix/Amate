@@ -15,9 +15,12 @@ import (
 type Backend interface {
 	Health(ctx context.Context) (map[string]any, error)
 	ListSessions(ctx context.Context) ([]protocol.SessionInfo, error)
+	ListConversations(ctx context.Context) ([]protocol.SessionInfo, error)
 	ListSessionsWithStopped(ctx context.Context) ([]protocol.SessionInfo, error)
 	SearchSessions(ctx context.Context, query string, limit, offset int) (protocol.SessionsResponse, error)
 	CreateSession(ctx context.Context, req protocol.CreateSessionRequest) (protocol.SessionInfo, error)
+	ResumeSession(ctx context.Context, id string) (protocol.SessionInfo, error)
+	ArchiveSession(ctx context.Context, id string, archived bool) (protocol.SessionInfo, error)
 	DeleteSession(ctx context.Context, id string) error
 	RemoveWorktree(ctx context.Context, id string) (protocol.SessionInfo, error)
 	RemoveWorktreeOptions(ctx context.Context, id string, force, deleteBranch, skipTeardown bool) (protocol.SessionInfo, error)
@@ -29,6 +32,10 @@ type Backend interface {
 	// ones until the connection ends or ctx is cancelled. Returns the
 	// last seq delivered (the resume cursor).
 	StreamEvents(ctx context.Context, id string, afterSeq int64, onEvent func(protocol.Event)) (int64, error)
+	// StreamEventsOpen behaves like StreamEvents but calls onOpen as
+	// soon as the stream is established, so a reconnecting UI can clear
+	// its banner even when no new event arrives.
+	StreamEventsOpen(ctx context.Context, id string, afterSeq int64, onOpen func(), onEvent func(protocol.Event)) (int64, error)
 	SendPrompt(ctx context.Context, id, message string, steer bool) error
 	SendPromptImages(ctx context.Context, id, message string, steer bool, images []protocol.ImageAttachment) error
 	UploadImage(ctx context.Context, id, name, mimeType, data string) (protocol.ImageAttachment, error)

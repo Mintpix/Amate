@@ -115,9 +115,15 @@ type SessionInfo struct {
 	ApprovalMode    ApprovalMode  `json:"approval_mode"`
 	Status          SessionStatus `json:"status"`
 	NeedsYouReason  string        `json:"needs_you_reason,omitempty"`
-	LastSeq         int64         `json:"last_seq"`
-	CreatedAt       time.Time     `json:"created_at"`
-	UpdatedAt       time.Time     `json:"updated_at"`
+	// Interrupted marks a conversation whose agent stopped without a
+	// clean shutdown (daemon restart or crash). Resuming clears it.
+	Interrupted bool `json:"interrupted,omitempty"`
+	// Archived hides a finished conversation from the default list until
+	// the user explicitly opens history for it again.
+	Archived  bool      `json:"archived,omitempty"`
+	LastSeq   int64     `json:"last_seq"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // ApprovalRequestKind names the interaction shape an agent asked for.
