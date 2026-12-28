@@ -261,6 +261,24 @@ func (s *Store) SaveSession(info protocol.SessionInfo) error {
 	return writeFileAtomicMode(dir, "meta.json", data, 0o600)
 }
 
+// CreateSession reserves a fresh session directory and writes its
+// initial meta.json. It refuses to reuse an existing directory, so a
+// generated ID collision can never overwrite an older conversation.
+func (s *Store) CreateSession(info protocol.SessionInfo) error {
+	dir, err := s.sessionDir(info.ID)
+	if err != nil {
+		return err
+	}
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		return err
+	}
+	if err := s.SaveSession(info); err != nil {
+		_ = os.RemoveAll(dir)
+		return err
+	}
+	return nil
+}
+
 // LoadSession reads one session's meta.json. It returns
 // os.ErrNotExist-wrapped error when the session is unknown.
 func (s *Store) LoadSession(id string) (protocol.SessionInfo, error) {
@@ -297,6 +315,32 @@ func (s *Store) LoadSessions() ([]protocol.SessionInfo, error) {
 		out = append(out, info)
 	}
 	return out, nil
+}
+
+// LoadSessionsChecked lists readable stored sessions and reports
+// whether any session directory had unreadable/malformed metadata.
+// Callers that treat absence as deletion must fail closed when
+// incomplete is true instead of assuming missing rows were deleted.
+func (s *Store) LoadSessionsChecked() (sessions []protocol.SessionInfo, incomplete bool, err error) {
+	ents, err := os.ReadDir(filepath.Join(s.dir, "sessions"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	for _, e := range ents {
+		if !e.IsDir() {
+			continue
+		}
+		info, err := s.LoadSession(e.Name())
+		if err != nil {
+			incomplete = true
+			continue
+		}
+		sessions = append(sessions, info)
+	}
+	return sessions, incomplete, nil
 }
 
 // LoadSessionsStrict is like LoadSessions but fails on malformed or

@@ -69,6 +69,13 @@ func startLocalDaemonManaged(ctx context.Context, piPath, agyPath string) (url, 
 		AgyHookCommand:       localAgyHookCommand(),
 		ReconcileInterrupted: true,
 	})
+	if err := mgr.LeaseError(); err != nil {
+		_ = ln.Close()
+		if tempRoot != "" {
+			_ = os.RemoveAll(tempRoot)
+		}
+		return "", "", nil, nil, err
+	}
 	srv := daemon.NewServer(mgr, token)
 	httpSrv := &http.Server{
 		Handler:           srv.Handler(),
@@ -76,7 +83,6 @@ func startLocalDaemonManaged(ctx context.Context, piPath, agyPath string) (url, 
 		IdleTimeout:       30 * time.Second,
 	}
 	serveDone := make(chan error, 1)
-	go func() { serveDone <- httpSrv.Serve(ln) }()
 
 	var stopOnce sync.Once
 	stopped := make(chan struct{})
@@ -97,6 +103,15 @@ func startLocalDaemonManaged(ctx context.Context, piPath, agyPath string) (url, 
 			}
 		})
 	}
+	go func() {
+		err := httpSrv.Serve(ln)
+		serveDone <- err
+		if err != nil && err != http.ErrServerClosed {
+			// Serve failed before the window closed: reclaim the lease,
+			// temp root and listener instead of stranding them.
+			stop()
+		}
+	}()
 	// Honor the caller's context: cancellation shuts the daemon down
 	// with the same idempotent stop path.
 	if ctx != nil {

@@ -527,6 +527,10 @@ type SessionsResponse struct {
 	Sessions []SessionInfo `json:"sessions"`
 	Total    int           `json:"total,omitempty"`
 	HasMore  bool          `json:"has_more,omitempty"`
+	// Incomplete is true when stored session metadata on the daemon
+	// could not all be read; callers must not treat missing rows as
+	// deletions based on an incomplete listing.
+	Incomplete bool `json:"incomplete,omitempty"`
 }
 
 // EventsResponse returns persisted events after a cursor.

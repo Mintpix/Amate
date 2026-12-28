@@ -67,6 +67,15 @@ func run(ctx context.Context, args []string, stderr *log.Logger) error {
 		Token:                *token,
 		ReconcileInterrupted: true,
 	})
+	if err := mgr.LeaseError(); err != nil {
+		_ = ln.Close()
+		return err
+	}
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		mgr.Close(shutdownCtx)
+	}()
 	srv := daemon.NewServer(mgr, *token)
 
 	httpSrv := &http.Server{

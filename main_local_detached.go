@@ -146,6 +146,10 @@ func runDetachedLocalDaemon() int {
 		AgyHookCommand:       localAgyHookCommand(),
 		ReconcileInterrupted: true,
 	})
+	if err := mgr.LeaseError(); err != nil {
+		_ = ln.Close()
+		return 1
+	}
 	srv := daemon.NewServer(mgr, token)
 	httpSrv := &http.Server{
 		Handler:           srv.Handler(),
@@ -154,6 +158,14 @@ func runDetachedLocalDaemon() int {
 	}
 	serveDone := make(chan error, 1)
 	go func() { serveDone <- httpSrv.Serve(ln) }()
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		mgr.Close(ctx)
+		if err := httpSrv.Shutdown(ctx); err != nil {
+			_ = httpSrv.Close()
+		}
+	}()
 	if err := writeDetachedEndpoint(detachedEndpoint{URL: daemonURL, Token: token, PID: os.Getpid()}); err != nil {
 		return 1
 	}
@@ -164,12 +176,6 @@ func runDetachedLocalDaemon() int {
 	case <-sig:
 	case err := <-serveDone:
 		_ = err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	mgr.Close(ctx)
-	if err := httpSrv.Shutdown(ctx); err != nil {
-		_ = httpSrv.Close()
 	}
 	return 0
 }

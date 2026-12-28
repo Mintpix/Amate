@@ -3,7 +3,10 @@
 package daemon
 
 import (
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -208,5 +211,50 @@ func TestStoreRejectsBadIDs(t *testing.T) {
 		if err := s.SaveBrief(protocol.Brief{ID: id}); err == nil {
 			t.Errorf("SaveBrief(%q) accepted", id)
 		}
+	}
+}
+
+func TestStoreCreateSessionRefusesExistingID(t *testing.T) {
+	s, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := protocol.SessionInfo{ID: "s-dup", Name: "Original", Agent: protocol.AgentPi,
+		Status: protocol.StatusStopped}
+	if err := s.CreateSession(orig); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateSession(protocol.SessionInfo{ID: "s-dup", Name: "Overwrite"}); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("second CreateSession err = %v, want os.ErrExist", err)
+	}
+	got, err := s.LoadSession("s-dup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Name != "Original" {
+		t.Fatalf("existing session overwritten: %+v", got)
+	}
+}
+
+func TestStoreLoadSessionsCheckedReportsCorruptEntry(t *testing.T) {
+	s, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveSession(protocol.SessionInfo{ID: "s-ok", Name: "ok", Agent: protocol.AgentPi}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(s.Dir(), "sessions", "s-bad"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.Dir(), "sessions", "s-bad", "meta.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rows, incomplete, err := s.LoadSessionsChecked()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !incomplete || len(rows) != 1 || rows[0].ID != "s-ok" {
+		t.Fatalf("checked load = rows %+v incomplete %v", rows, incomplete)
 	}
 }

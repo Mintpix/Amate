@@ -9,7 +9,10 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -166,14 +169,14 @@ func TestLifecycleRestartPreservesConversation(t *testing.T) {
 	// interrupted again once it was shut down cleanly.
 	ts2.Close()
 	mgr2.Close(ctx)
-	if _, err := os.Stat(leasePath(dir)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("lease not released on Close: %v", err)
-	}
 	ts3, mgr3 := lifecycleManager(t, dir, true, nil)
 	defer func() {
 		ts3.Close()
 		mgr3.Close(context.Background())
 	}()
+	if err := mgr3.LeaseError(); err != nil {
+		t.Fatalf("lease not released on Close: %v", err)
+	}
 	cli3 := client.New(ts3.URL, "")
 	got3, err := cli3.GetSession(ctx, info.ID)
 	if err != nil {
@@ -206,10 +209,13 @@ func TestLifecycleSecondManagerRespectsLiveLease(t *testing.T) {
 	if err := store.SaveSession(live); err != nil {
 		t.Fatal(err)
 	}
-	// A second daemon in this process must observe the held lease and
-	// leave the first daemon's running metadata untouched.
+	// A second daemon in this process must observe the held lease,
+	// refuse ownership, and leave the first daemon's metadata untouched.
 	ts2, mgr2 := lifecycleManager(t, dir, true, nil)
 	defer ts2.Close()
+	if err := mgr2.LeaseError(); err == nil {
+		t.Fatal("second manager acquired a live lease")
+	}
 	kept, err := store.LoadSession(live.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -217,14 +223,37 @@ func TestLifecycleSecondManagerRespectsLiveLease(t *testing.T) {
 	if kept.Status != protocol.StatusRunning || kept.Interrupted {
 		t.Fatalf("second manager rewrote first manager's session: %+v", kept)
 	}
+	if _, err := mgr2.CreateSession(context.Background(), protocol.CreateSessionRequest{
+		Agent: protocol.AgentPi, Cwd: dir,
+	}); err == nil || !strings.Contains(err.Error(), "does not own") {
+		t.Fatalf("second manager accepted CreateSession: %v", err)
+	}
+	if err := mgr2.SaveBrief(protocol.Brief{ID: "b-noowner", Title: "nope"}); err == nil ||
+		!strings.Contains(err.Error(), "does not own") {
+		t.Fatalf("second manager accepted SaveBrief: %v", err)
+	}
+	if _, err := store.GetBrief("b-noowner"); err == nil {
+		t.Fatal("second manager wrote a brief without owning the data directory")
+	}
 	mgr2.Close(context.Background())
 	raw, err := os.ReadFile(leasePath(dir))
 	if err != nil {
 		t.Fatalf("second manager removed the live lease: %v", err)
 	}
 	var lease storeLease
-	if err := json.Unmarshal(raw, &lease); err != nil || lease.Pid <= 0 {
+	if err := json.Unmarshal(raw, &lease); err != nil || lease.Pid != os.Getpid() {
 		t.Fatalf("lease file corrupted: %q (%v)", raw, err)
+	}
+	// Closing the owner must release the lock so a later manager can
+	// claim the same directory.
+	mgr1.Close(context.Background())
+	ts3, mgr3 := lifecycleManager(t, dir, true, nil)
+	defer func() {
+		ts3.Close()
+		mgr3.Close(context.Background())
+	}()
+	if err := mgr3.LeaseError(); err != nil {
+		t.Fatalf("lease not released after owner close: %v", err)
 	}
 }
 
@@ -237,9 +266,6 @@ func TestLifecycleStaleLeaseIsReplaced(t *testing.T) {
 		t.Fatal(err)
 	}
 	deadPid := 1 << 30
-	if processAlive(deadPid) {
-		t.Skipf("pid %d unexpectedly alive", deadPid)
-	}
 	stale := protocol.SessionInfo{
 		ID: "s-stale-1", Name: "Left running",
 		Agent: protocol.AgentPi, Cwd: dir,
@@ -264,7 +290,7 @@ func TestLifecycleStaleLeaseIsReplaced(t *testing.T) {
 	if got.Status != protocol.StatusStopped || !got.Interrupted {
 		t.Fatalf("stale lease blocked reconcile: %+v", got)
 	}
-	// The new lease is owned by this process and cleared on Close.
+	// The new lease is owned by this process and kept on disk.
 	raw, err := os.ReadFile(leasePath(dir))
 	if err != nil {
 		t.Fatalf("replacement lease missing: %v", err)
@@ -428,4 +454,427 @@ func TestListConversationsPaginatesPastServerCap(t *testing.T) {
 		}
 		seen[c.ID] = true
 	}
+}
+
+// A restart within the same second must not reuse an old session ID
+// or overwrite its metadata; both conversations survive.
+func TestLifecycleCreateAfterRestartDoesNotOverwrite(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	ts1, mgr1 := lifecycleManager(t, dir, true, nil)
+	cli1 := client.New(ts1.URL, "")
+	first, err := cli1.CreateSession(ctx, protocol.CreateSessionRequest{
+		Agent: protocol.AgentPi, Cwd: dir, Name: "First",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts1.Close()
+	mgr1.Close(ctx)
+	ts2, mgr2 := lifecycleManager(t, dir, true, nil)
+	defer func() {
+		ts2.Close()
+		mgr2.Close(context.Background())
+	}()
+	cli2 := client.New(ts2.URL, "")
+	second, err := cli2.CreateSession(ctx, protocol.CreateSessionRequest{
+		Agent: protocol.AgentPi, Cwd: dir, Name: "Second",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.ID == second.ID {
+		t.Fatalf("session id reused across restart: %s", first.ID)
+	}
+	store, _ := NewStore(dir)
+	old, err := store.LoadSession(first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old.Name != "First" {
+		t.Fatalf("old session metadata overwritten: %+v", old)
+	}
+	if _, err := store.LoadSession(second.ID); err != nil {
+		t.Fatalf("new session missing: %v", err)
+	}
+}
+
+// A corrupt stored meta.json marks the listing incomplete over HTTP
+// while a validly started daemon owns the store, so clients keep their
+// prior snapshot instead of deleting missing rows.
+func TestListConversationsReportsIncompleteStore(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	store, err := NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveSession(protocol.SessionInfo{ID: "s-ok", Name: "OK", Agent: protocol.AgentPi,
+		Status: protocol.StatusStopped, UpdatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	ts, mgr := lifecycleManager(t, dir, true, nil)
+	defer func() {
+		ts.Close()
+		mgr.Close(context.Background())
+	}()
+	if err := mgr.LeaseError(); err != nil {
+		t.Fatalf("manager did not acquire clean store lease: %v", err)
+	}
+	badDir := filepath.Join(dir, "sessions", "s-bad")
+	if err := os.MkdirAll(badDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(badDir, "meta.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cli := client.New(ts.URL, "")
+	if _, err := cli.ListConversations(ctx); err == nil || !strings.Contains(err.Error(), "incomplete") {
+		t.Fatalf("incomplete store err = %v, want incomplete error", err)
+	}
+}
+
+// Corrupt metadata at startup makes reconcile fail, releases the lease,
+// and prevents the resulting manager from mutating the store.
+func TestLifecycleStartupRefusesCorruptStore(t *testing.T) {
+	dir := t.TempDir()
+	badDir := filepath.Join(dir, "sessions", "s-bad")
+	if err := os.MkdirAll(badDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(badDir, "meta.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewManager(store, ManagerOptions{ReconcileInterrupted: true})
+	if mgr.LeaseError() == nil {
+		t.Fatal("manager accepted a corrupt store during startup reconcile")
+	}
+	if err := mgr.SaveBrief(protocol.Brief{ID: "b-corrupt", Title: "nope"}); err == nil ||
+		!strings.Contains(err.Error(), "does not own") {
+		t.Fatalf("failed-start manager accepted SaveBrief: %v", err)
+	}
+	if _, err := store.GetBrief("b-corrupt"); err == nil {
+		t.Fatal("failed-start manager wrote a brief")
+	}
+	// Failed reconcile must release the OS lock so a repaired store can start.
+	if err := os.RemoveAll(badDir); err != nil {
+		t.Fatal(err)
+	}
+	next := NewManager(store, ManagerOptions{ReconcileInterrupted: true})
+	defer next.Close(context.Background())
+	if err := next.LeaseError(); err != nil {
+		t.Fatalf("failed reconcile stranded the lease: %v", err)
+	}
+}
+
+// Close waits for a held write guard to finish before releasing the
+// lease, and once closed the old manager rejects new mutations.
+func TestManagerCloseWaitsForWriteGuard(t *testing.T) {
+	dir := t.TempDir()
+	store, err := NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewManager(store, ManagerOptions{ReconcileInterrupted: true})
+	release, err := mgr.beginWrite()
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		mgr.Close(context.Background())
+		close(done)
+	}()
+	select {
+	case <-done:
+		t.Fatal("Close returned while an operation still held the write guard")
+	case <-time.After(50 * time.Millisecond):
+	}
+	release()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Close did not finish after write guard released")
+	}
+	if _, err := mgr.CreateSession(context.Background(), protocol.CreateSessionRequest{
+		Agent: protocol.AgentPi, Cwd: dir,
+	}); err == nil {
+		t.Fatal("closed manager still accepted CreateSession")
+	}
+	next := NewManager(store, ManagerOptions{ReconcileInterrupted: true})
+	defer next.Close(context.Background())
+	if err := next.LeaseError(); err != nil {
+		t.Fatalf("lease not released after Close: %v", err)
+	}
+}
+
+// Same-timestamp conversations must order by ID stably across pages.
+func TestListConversationsEqualTimestampStableOrder(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	store, err := NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stamp := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	for _, id := range []string{"s-a", "s-b", "s-c"} {
+		if err := store.SaveSession(protocol.SessionInfo{ID: id, Name: id, Agent: protocol.AgentPi,
+			Status: protocol.StatusStopped, CreatedAt: stamp, UpdatedAt: stamp}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ts, mgr := lifecycleManager(t, dir, true, nil)
+	defer func() {
+		ts.Close()
+		mgr.Close(context.Background())
+	}()
+	cli := client.New(ts.URL, "")
+	list, err := cli.ListConversations(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := ""
+	for _, c := range list {
+		got += c.ID
+	}
+	if got != "s-cs-bs-a" {
+		t.Fatalf("equal-timestamp order = %q, want descending IDs c,b,a", got)
+	}
+	page, err := cli.SearchSessions(ctx, "", 2, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Total != 3 || len(page.Sessions) != 2 ||
+		page.Sessions[0].ID != "s-b" || page.Sessions[1].ID != "s-a" {
+		t.Fatalf("equal-timestamp page = %+v", page)
+	}
+}
+
+// A pending manual approval must not make Close wait for the user: the
+// hook is cancelled, Close returns promptly, and the lease is freed.
+func TestCloseUnblocksPendingApprovalAndReleasesLease(t *testing.T) {
+	dir := t.TempDir()
+	ts, mgr := lifecycleManager(t, dir, true, nil)
+	defer ts.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cli := client.New(ts.URL, "")
+	info, err := cli.CreateSession(ctx, protocol.CreateSessionRequest{
+		Agent: protocol.AgentAgy, Cwd: t.TempDir(), Name: "Pending approval",
+		ApprovalMode: protocol.ApprovalManual,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	type hookOutcome struct {
+		res any
+		err error
+	}
+	hookDone := make(chan hookOutcome, 1)
+	go func() {
+		res, err := mgr.HandleAgyHook(context.Background(), info.ID, "PreToolUse", []byte(
+			`{"hookEventName":"PreToolUse","toolCall":{"id":"t1","name":"run_command","args":{"CommandLine":"ls"}}}`))
+		hookDone <- hookOutcome{res: res, err: err}
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if items := mgr.NeedsYou(); len(items) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("approval request was not recorded")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	closed := make(chan struct{})
+	go func() {
+		mgr.Close(context.Background())
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Close hung on a pending approval")
+	}
+	select {
+	case out := <-hookDone:
+		if out.err != nil {
+			t.Fatalf("hook error on close: %v", out.err)
+		}
+		m, ok := out.res.(map[string]any)
+		if !ok || m["decision"] != "deny" {
+			t.Fatalf("hook result after close = %#v, want deny", out.res)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("pending hook did not unblock after close")
+	}
+	store, err := NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := NewManager(store, ManagerOptions{ReconcileInterrupted: true})
+	defer next.Close(context.Background())
+	if err := next.LeaseError(); err != nil {
+		t.Fatalf("lease not released after approval close: %v", err)
+	}
+}
+
+// startEmitStub emits an event during Start so resume must not later
+// overwrite the runtime's newer metadata snapshot with a stale copy.
+type startEmitStub struct {
+	*stubRuntime
+}
+
+func (s *startEmitStub) Start(ctx context.Context) error {
+	s.started = true
+	s.sink(protocol.Event{Type: protocol.EventTextDelta, Delta: "runtime-start"})
+	return nil
+}
+
+func TestResumeKeepsRuntimeEventsAndIsIdempotentConcurrently(t *testing.T) {
+	dir := t.TempDir()
+	cwd := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	store, err := NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	info := protocol.SessionInfo{ID: "s-resume-concurrent", Name: "Stored",
+		Agent: protocol.AgentPi, Cwd: cwd, ApprovalMode: protocol.ApprovalAuto,
+		Status: protocol.StatusStopped, Interrupted: true, CreatedAt: now, UpdatedAt: now}
+	if err := store.SaveSession(info); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	mgr := NewManager(store, ManagerOptions{
+		NewPiRuntime: func(sid string, cfg PiConfig, sink EventSink) SessionRuntime {
+			calls.Add(1)
+			return &startEmitStub{stubRuntime: &stubRuntime{sink: sink}}
+		},
+	})
+	defer mgr.Close(context.Background())
+	const n = 8
+	var wg sync.WaitGroup
+	errs := make(chan error, n)
+	for range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			got, err := mgr.ResumeSession(ctx, info.ID)
+			if err != nil {
+				errs <- err
+				return
+			}
+			if got.ID != info.ID || got.Status != protocol.StatusIdle {
+				errs <- fmt.Errorf("resume returned %+v", got)
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("resume started %d runtimes, want 1", got)
+	}
+	stored, err := store.LoadSession(info.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.LastSeq == 0 {
+		t.Fatal("resume overwrote the runtime's event snapshot with a stale local copy")
+	}
+	evs, err := store.ReadEventsSince(info.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, ev := range evs {
+		if ev.Type == protocol.EventTextDelta && ev.Delta == "runtime-start" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("runtime Start event missing from store: %+v", evs)
+	}
+}
+
+func TestResumeAndArchiveSerialize(t *testing.T) {
+	dir := t.TempDir()
+	cwd := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	store, err := NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	info := protocol.SessionInfo{ID: "s-resume-archive", Name: "Stored",
+		Agent: protocol.AgentPi, Cwd: cwd, ApprovalMode: protocol.ApprovalAuto,
+		Status: protocol.StatusStopped, CreatedAt: now, UpdatedAt: now}
+	if err := store.SaveSession(info); err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewManager(store, ManagerOptions{
+		NewPiRuntime: func(sid string, cfg PiConfig, sink EventSink) SessionRuntime {
+			return &startEmitStub{stubRuntime: &stubRuntime{sink: sink}}
+		},
+	})
+	defer mgr.Close(context.Background())
+	var wg sync.WaitGroup
+	var resumeErr, archiveErr error
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		_, resumeErr = mgr.ResumeSession(ctx, info.ID)
+	}()
+	go func() {
+		defer wg.Done()
+		_, archiveErr = mgr.ArchiveSession(ctx, info.ID, true)
+	}()
+	wg.Wait()
+	if resumeErr != nil {
+		t.Fatalf("resume failed: %v", resumeErr)
+	}
+	stored, err := store.LoadSession(info.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if archiveErr == nil {
+		if !stored.Archived {
+			t.Fatal("archive succeeded before resume but archived flag was overwritten")
+		}
+	} else if !errors.Is(archiveErr, ErrSessionLive) {
+		t.Fatalf("archive result = %v, want nil or ErrSessionLive", archiveErr)
+	}
+}
+
+func TestStartupCorruptStoreRefusedByEntry(t *testing.T) {
+	dir := t.TempDir()
+	badDir := filepath.Join(dir, "sessions", "s-bad")
+	if err := os.MkdirAll(badDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(badDir, "meta.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewManager(store, ManagerOptions{ReconcileInterrupted: true})
+	if mgr.LeaseError() == nil {
+		t.Fatal("corrupt store did not fail startup reconcile")
+	}
+	defer mgr.Close(context.Background())
 }

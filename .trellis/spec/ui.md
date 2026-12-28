@@ -702,11 +702,12 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
 `StreamEventsOpen` 在连接建立后立即调 `onOpen`（即使没有新事件），
 供 UI 清除重连提示。非 2xx 错误返回 `*HTTPError`（保留方法、路径、
 状态码、响应体），`IsUnauthorized()` 识别 401/403 以便把错误令牌
-与主机不可达分开提示。`ListConversations` 以 200 为页、最多翻到
-offset 20000（`include_stopped=1`、不含 `archived`）拉取全部会话，
-避免服务端默认 50 条分页截断侧栏；`SearchSessions`（历史搜索）
-额外带 `include_archived=1`；另有 `ResumeSession("id")` 与
-`ArchiveSession(id, archived)`。
+与主机不可达分开提示。`ListConversations` 以 200 为页持续翻页
+（`include_stopped=1`、不含 `archived`）拉取完整一致快照（无
+20000 条截断；期间变化则重试，仍不稳定则报错），避免服务端默认
+50 条分页截断侧栏；失败/不完整刷新不会驱逐现有会话行。
+`SearchSessions`（历史搜索）额外带 `include_archived=1`；另有
+`ResumeSession("id")` 与 `ArchiveSession(id, archived)`。
 - **对话生命周期与恢复（v0.2.14）**：侧栏默认列表来自
 `ListConversations`，重启后的已停止会话仍显示并可直接点击打开为
 只读历史（不依赖 Past conversations）；`interrupted` 的 pi 会话在

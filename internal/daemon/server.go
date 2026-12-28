@@ -232,12 +232,14 @@ func (s *Server) archiveSession(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 	sessions := s.mgr.ListSessions()
+	incomplete := false
 	if r.URL.Query().Get("include_stopped") == "1" {
-		stored, err := s.mgr.Store().LoadSessions()
+		stored, bad, err := s.mgr.Store().LoadSessionsChecked()
 		if err != nil {
 			s.err(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		incomplete = bad
 		sessions = mergeHistorySessions(sessions, stored)
 	}
 	if r.URL.Query().Get("include_archived") != "1" {
@@ -295,7 +297,7 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 		sessions = []protocol.SessionInfo{}
 	}
 	s.writeJSON(w, http.StatusOK, protocol.SessionsResponse{
-		Sessions: sessions, Total: total, HasMore: end < total,
+		Sessions: sessions, Total: total, HasMore: end < total, Incomplete: incomplete,
 	})
 }
 
@@ -720,7 +722,7 @@ func (s *Server) saveBrief(w http.ResponseWriter, r *http.Request) {
 	if prev, err := s.mgr.Store().GetBrief(id); err == nil {
 		b.CreatedAt = prev.CreatedAt
 	}
-	if err := s.mgr.Store().SaveBrief(b); err != nil {
+	if err := s.mgr.SaveBrief(b); err != nil {
 		s.err(w, http.StatusInternalServerError, err.Error())
 		return
 	}

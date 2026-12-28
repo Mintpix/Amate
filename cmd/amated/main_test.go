@@ -10,6 +10,9 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -57,6 +60,81 @@ func waitHealthy(t *testing.T, addr string, tokens ...string) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("daemon did not come up within 5s")
+}
+
+func TestDaemonRefusesCorruptDataDir(t *testing.T) {
+	dir := t.TempDir()
+	badDir := filepath.Join(dir, "sessions", "s-bad")
+	if err := os.MkdirAll(badDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(badDir, "meta.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	_ = ln.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- run(ctx, []string{"--addr", addr, "--data-dir", dir}, log.New(io.Discard, "", 0))
+	}()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "load session") {
+			t.Fatalf("corrupt startup err = %v, want load session error", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("daemon kept serving despite corrupt startup metadata")
+	}
+}
+
+func TestSecondDaemonSameDataDirRefused(t *testing.T) {
+	dir := t.TempDir()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr1 := ln.Addr().String()
+	_ = ln.Close()
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	done1 := make(chan error, 1)
+	go func() {
+		done1 <- run(ctx1, []string{"--addr", addr1, "--data-dir", dir}, log.New(io.Discard, "", 0))
+	}()
+	defer func() {
+		cancel1()
+		select {
+		case <-done1:
+		case <-time.After(10 * time.Second):
+		}
+	}()
+	waitHealthy(t, addr1)
+
+	ln2, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr2 := ln2.Addr().String()
+	_ = ln2.Close()
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	defer cancel2()
+	done2 := make(chan error, 1)
+	go func() {
+		done2 <- run(ctx2, []string{"--addr", addr2, "--data-dir", dir}, log.New(io.Discard, "", 0))
+	}()
+	select {
+	case err := <-done2:
+		if err == nil || !strings.Contains(err.Error(), "already owned") {
+			t.Fatalf("second daemon err = %v, want lease ownership error", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("second daemon did not refuse the occupied data directory")
+	}
 }
 
 func TestHealthzContract(t *testing.T) {

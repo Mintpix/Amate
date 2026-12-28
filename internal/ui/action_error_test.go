@@ -150,6 +150,34 @@ func TestSessionRefreshErrorShowsDetailAndClears(t *testing.T) {
 	})
 }
 
+// A failed conversation refresh must not evict the open conversation
+// or its unsent draft while the daemon list is unavailable/incomplete.
+func TestSessionRefreshErrorKeepsActiveConversationAndDraft(t *testing.T) {
+	a, m, _, tt := seedWorkspaceApp(t)
+	click(t, tt, "Session: Repo one")
+	waitUI(t, tt, func() bool { return a.activeID.Peek() == "s-1" })
+	typeInto(t, tt, "Message", "keep this draft")
+	m.mu.Lock()
+	m.listErr = errors.New("daemon session store is incomplete")
+	m.mu.Unlock()
+	click(t, tt, "Refresh")
+	waitUI(t, tt, func() bool {
+		return strings.Contains(a.sessionsErr.Peek(), "incomplete")
+	})
+	if a.activeID.Peek() != "s-1" {
+		t.Fatalf("active conversation cleared by failed refresh: %q", a.activeID.Peek())
+	}
+	if got := a.composer.Peek(); got != "keep this draft" {
+		t.Fatalf("draft lost by failed refresh: %q", got)
+	}
+	if !textsHave(tt, "Session: Repo one") {
+		t.Fatal("session row evicted by failed refresh")
+	}
+	if _, ok := a.threads["s-1"]; !ok {
+		t.Fatal("thread evicted by failed refresh")
+	}
+}
+
 // A late failure from a switched-away session is dropped, and a Retry
 // left from the old session cannot reappear or replay on the new one.
 func TestPromptRetryScopedAcrossSessionSwitch(t *testing.T) {

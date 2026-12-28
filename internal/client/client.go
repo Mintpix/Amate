@@ -177,27 +177,87 @@ func (c *Client) ListSessionsWithStopped(ctx context.Context) ([]protocol.Sessio
 
 // ListConversations returns every active conversation (live plus
 // stored, non-archived) page by page, so the list never loses rows to
-// the server's default page cap.
+// the server's default page cap. Success requires the final page to
+// report no more rows and the deduplicated count to match total. If
+// the server's total changes, a duplicate appears, or a page makes no
+// progress (a concurrent create/delete shifted offsets), paging
+// retries from the start; an incomplete store (corrupt metadata)
+// returns an error immediately without retry. Any failure returns an
+// error instead of a truncated slice, so callers never treat missing
+// rows as deleted conversations.
 func (c *Client) ListConversations(ctx context.Context) ([]protocol.SessionInfo, error) {
-	var out []protocol.SessionInfo
-	for offset := 0; offset < 20000; {
-		q := url.Values{}
-		q.Set("include_stopped", "1")
-		q.Set("limit", "200")
-		if offset > 0 {
-			q.Set("offset", strconv.Itoa(offset))
-		}
-		var res protocol.SessionsResponse
-		if err := c.doJSON(ctx, http.MethodGet, "/api/v1/sessions?"+q.Encode(), nil, &res); err != nil {
+	const (
+		pageSize   = 200
+		maxPages   = 10000
+		maxRetries = 3
+	)
+	var lastErr error
+	for range maxRetries {
+		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		out = append(out, res.Sessions...)
-		if !res.HasMore || len(res.Sessions) == 0 {
-			break
+		out := make([]protocol.SessionInfo, 0)
+		seen := make(map[string]bool)
+		total := -1
+		offset := 0
+		completed := false
+		for range maxPages {
+			q := url.Values{}
+			q.Set("include_stopped", "1")
+			q.Set("limit", strconv.Itoa(pageSize))
+			if offset > 0 {
+				q.Set("offset", strconv.Itoa(offset))
+			}
+			var res protocol.SessionsResponse
+			if err := c.doJSON(ctx, http.MethodGet, "/api/v1/sessions?"+q.Encode(), nil, &res); err != nil {
+				return nil, err
+			}
+			if res.Incomplete {
+				return nil, errors.New("daemon session store is incomplete")
+			}
+			if total < 0 {
+				total = res.Total
+			} else if res.Total != total {
+				break
+			}
+			duplicate := false
+			for _, info := range res.Sessions {
+				if info.ID == "" {
+					continue
+				}
+				if seen[info.ID] {
+					duplicate = true
+					continue
+				}
+				seen[info.ID] = true
+				out = append(out, info)
+			}
+			if duplicate {
+				break
+			}
+			if len(res.Sessions) == 0 {
+				if !res.HasMore && len(out) == total {
+					completed = true
+				}
+				break
+			}
+			offset += len(res.Sessions)
+			if !res.HasMore {
+				if len(out) == total {
+					completed = true
+				}
+				break
+			}
 		}
-		offset += len(res.Sessions)
+		if completed {
+			return out, nil
+		}
+		lastErr = errors.New("conversation list changed while paging; retry")
 	}
-	return out, nil
+	if lastErr == nil {
+		lastErr = errors.New("conversation list changed while paging; retry")
+	}
+	return nil, lastErr
 }
 
 // SearchSessions queries live plus stored history with pagination,
@@ -219,6 +279,9 @@ func (c *Client) SearchSessions(ctx context.Context, query string, limit, offset
 	var res protocol.SessionsResponse
 	if err := c.doJSON(ctx, http.MethodGet, "/api/v1/sessions?"+q.Encode(), nil, &res); err != nil {
 		return protocol.SessionsResponse{}, err
+	}
+	if res.Incomplete {
+		return protocol.SessionsResponse{}, errors.New("daemon session store is incomplete")
 	}
 	return res, nil
 }

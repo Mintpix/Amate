@@ -4,6 +4,8 @@ package daemon
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
@@ -40,10 +42,30 @@ type Manager struct {
 	sessions map[string]*managedSession
 	subs     map[string]map[*Subscription]struct{}
 	hub      *TerminalHub
-	idSeq    int
 	closed   bool
+	// opsMu/opsCond coordinate Close with in-flight mutations: each
+	// mutating method increments inFlight via beginWrite; Close marks
+	// closed, cancels in-flight operations, waits for inFlight to reach
+	// zero, then shuts runtimes down and drops the lease.
+	opsMu       sync.Mutex
+	opsCond     *sync.Cond
+	opsInFlight int
+	closeDone   chan struct{}
+	// closeCtx is cancelled when Close starts so blocking operations
+	// (hook approvals, runtime calls, git worktree commands) unwind
+	// instead of pinning Close past the lease handoff.
+	closeCtx    context.Context
+	closeCancel context.CancelFunc
+	// persistMu lets Close wait for an in-flight runtime broadcast
+	// store write before releasing the lease. Broadcasts take RLock
+	// and check the closed/session state under mu; Close marks closed,
+	// clears live sessions, then briefly takes Lock to drain them.
+	persistMu sync.RWMutex
 	// leaseRelease drops this manager's data-directory lease on Close.
 	leaseRelease func()
+	// leaseErr records a failed startup lease claim; production
+	// entry points refuse to serve a store they do not own.
+	leaseErr error
 }
 
 // ManagerOptions configures session construction.
@@ -100,11 +122,24 @@ func NewManager(store *Store, opts ManagerOptions) *Manager {
 		subs:     map[string]map[*Subscription]struct{}{},
 		hub:      NewTerminalHub(),
 	}
+	m.opsCond = sync.NewCond(&m.opsMu)
+	m.closeCtx, m.closeCancel = context.WithCancel(context.Background())
 	if opts.ReconcileInterrupted {
-		owned, release := acquireStoreLease(store.Dir())
-		if owned {
+		owned, release, err := acquireStoreLease(store.Dir())
+		switch {
+		case err != nil:
+			m.leaseErr = err
+			log.Printf("amated: acquire data-directory lease: %v", err)
+		case owned:
 			m.leaseRelease = release
-			m.reconcileInterruptedSessions()
+			if err := m.reconcileInterruptedSessions(); err != nil {
+				release()
+				m.leaseRelease = nil
+				m.leaseErr = err
+				log.Printf("amated: reconcile sessions: %v", err)
+			}
+		default:
+			m.leaseErr = leaseBusyError(store.Dir())
 		}
 	}
 	return m
@@ -113,11 +148,10 @@ func NewManager(store *Store, opts ManagerOptions) *Manager {
 // reconcileInterruptedSessions rewrites stored sessions that a previous
 // process left non-stopped. Called only while this process holds the
 // data-directory lease, so no live instance can lose its metadata.
-func (m *Manager) reconcileInterruptedSessions() {
+func (m *Manager) reconcileInterruptedSessions() error {
 	sessions, err := m.store.LoadSessionsStrict()
 	if err != nil {
-		log.Printf("amated: reconcile sessions: %v", err)
-		return
+		return err
 	}
 	for _, info := range sessions {
 		if info.Status == protocol.StatusStopped {
@@ -128,9 +162,10 @@ func (m *Manager) reconcileInterruptedSessions() {
 		info.Interrupted = true
 		info.UpdatedAt = time.Now()
 		if err := m.store.SaveSession(info); err != nil {
-			log.Printf("amated: reconcile session %s: %v", info.ID, err)
+			return err
 		}
 	}
+	return nil
 }
 
 // Store exposes the underlying store (read paths for the server).
@@ -206,28 +241,53 @@ func (m *Manager) SessionPTYStream(id string) (*ptyStream, error) {
 
 // SessionPTYInput writes raw bytes to a session's live PTY.
 func (m *Manager) SessionPTYInput(id string, data []byte) error {
+	release, err := m.beginWrite()
+	if err != nil {
+		return err
+	}
 	ms := m.session(id)
 	if ms == nil {
+		release()
 		return os.ErrNotExist
 	}
 	pa, ok := ms.runtime.(ptyAttachable)
 	if !ok {
+		release()
 		return ErrUnsupported
 	}
+	release()
 	return pa.WriteRawPTY(data)
 }
 
 // SessionPTYResize resizes a session's live PTY.
 func (m *Manager) SessionPTYResize(id string, cols, rows int) error {
+	release, err := m.beginWrite()
+	if err != nil {
+		return err
+	}
 	ms := m.session(id)
 	if ms == nil {
+		release()
 		return os.ErrNotExist
 	}
 	pa, ok := ms.runtime.(ptyAttachable)
 	if !ok {
+		release()
 		return ErrUnsupported
 	}
+	release()
 	return pa.ResizePTY(cols, rows)
+}
+
+// SaveBrief is the guarded write path for briefs so a manager that
+// does not own the data directory (or is closing) cannot mutate it.
+func (m *Manager) SaveBrief(b protocol.Brief) error {
+	release, err := m.beginWrite()
+	if err != nil {
+		return err
+	}
+	defer release()
+	return m.store.SaveBrief(b)
 }
 
 // broadcast persists ev, fans a wakeup to subscribers, then updates
@@ -239,6 +299,8 @@ func (m *Manager) SessionPTYResize(id string, cols, rows int) error {
 // events are append-only truth, so a stale "running" must not be
 // persisted at all.
 func (m *Manager) broadcast(sid string, ev protocol.Event) {
+	m.persistMu.RLock()
+	defer m.persistMu.RUnlock()
 	ev.SessionID = sid
 	ms := m.session(sid)
 	if ms == nil {
@@ -340,17 +402,65 @@ func (m *Manager) notifyWaitersLocked(ms *managedSession) {
 	ms.waitCh = make(chan struct{})
 }
 
+// beginWrite pins the manager open for one mutating operation. Close
+// waits for every such guard to release before it drops the store
+// lease, so an old manager can never write after a successor owns the
+// data directory.
+func (m *Manager) beginWrite() (func(), error) {
+	m.opsMu.Lock()
+	m.mu.Lock()
+	closed := m.closed
+	leaseErr := m.leaseErr
+	if !closed && leaseErr == nil {
+		m.opsInFlight++
+	}
+	m.mu.Unlock()
+	m.opsMu.Unlock()
+	if closed {
+		return nil, errors.New("manager closed")
+	}
+	if leaseErr != nil {
+		return nil, fmt.Errorf("manager does not own the data directory: %w", leaseErr)
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			m.opsMu.Lock()
+			m.opsInFlight--
+			if m.opsInFlight == 0 {
+				m.opsCond.Broadcast()
+			}
+			m.opsMu.Unlock()
+		})
+	}, nil
+}
+
+// operationContext returns a context that is also cancelled when the
+// manager closes, so long-running mutations cannot pin Close.
+func (m *Manager) operationContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	opCtx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(m.closeCtx, cancel)
+	return opCtx, func() {
+		stop()
+		cancel()
+	}
+}
+
 // CreateSession registers and starts a session from req.
 func (m *Manager) CreateSession(ctx context.Context, req protocol.CreateSessionRequest) (protocol.SessionInfo, error) {
+	release, err := m.beginWrite()
+	if err != nil {
+		return protocol.SessionInfo{}, err
+	}
+	defer release()
+	ctx, cancelOp := m.operationContext(ctx)
+	defer cancelOp()
 	if req.Agent != protocol.AgentPi && req.Agent != protocol.AgentAgy {
 		return protocol.SessionInfo{}, fmt.Errorf("unknown agent %q", req.Agent)
 	}
-	m.mu.Lock()
-	if m.closed {
-		m.mu.Unlock()
-		return protocol.SessionInfo{}, errors.New("manager closed")
-	}
-	m.mu.Unlock()
 
 	cwd := req.Cwd
 	if cwd == "" {
@@ -368,11 +478,6 @@ func (m *Manager) CreateSession(ctx context.Context, req protocol.CreateSessionR
 		}
 	}()
 
-	m.mu.Lock()
-	m.idSeq++
-	id := fmt.Sprintf("s-%d-%d", time.Now().Unix(), m.idSeq)
-	m.mu.Unlock()
-
 	cwd, worktreePath, branch, err := m.prepareSessionCheckout(ctx, cwd, req)
 	if err != nil {
 		return protocol.SessionInfo{}, err
@@ -388,7 +493,6 @@ func (m *Manager) CreateSession(ctx context.Context, req protocol.CreateSessionR
 	}
 
 	info := protocol.SessionInfo{
-		ID:              id,
 		Name:            name,
 		Agent:           req.Agent,
 		Cwd:             cwd,
@@ -401,8 +505,24 @@ func (m *Manager) CreateSession(ctx context.Context, req protocol.CreateSessionR
 		CreatedAt:       time.Now(),
 		UpdatedAt:       time.Now(),
 	}
-	if err := m.store.SaveSession(info); err != nil {
-		return protocol.SessionInfo{}, err
+	var id string
+	for range 5 {
+		id, err = newSessionID()
+		if err != nil {
+			return protocol.SessionInfo{}, err
+		}
+		info.ID = id
+		err = m.store.CreateSession(info)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return protocol.SessionInfo{}, err
+		}
+		id = ""
+	}
+	if id == "" {
+		return protocol.SessionInfo{}, errors.New("could not reserve a unique session id")
 	}
 
 	ms := &managedSession{
@@ -440,6 +560,19 @@ func (m *Manager) CreateSession(ctx context.Context, req protocol.CreateSessionR
 	return info, nil
 }
 
+// newSessionID uses a random suffix so a restart within the same
+// second can never reuse an existing ID and overwrite its meta.json
+// or splice into its event log.
+func newSessionID() (string, error) {
+	b := make([]byte, 12)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("session id: %w", err)
+	}
+	return fmt.Sprintf("s-%d-%s", time.Now().Unix(), hex.EncodeToString(b)), nil
+}
+
+// prepareSessionCheckout validates the working directory and creates a
+// managed worktree when requested.
 func (m *Manager) prepareSessionCheckout(ctx context.Context, cwd string, req protocol.CreateSessionRequest) (string, string, string, error) {
 	info, err := os.Stat(cwd)
 	if err != nil {
@@ -509,6 +642,13 @@ var ErrSessionLive = errors.New("session is still live")
 // ArchiveSession hides (or restores) a finished conversation in the
 // default list. The transcript and metadata are kept.
 func (m *Manager) ArchiveSession(ctx context.Context, id string, archived bool) (protocol.SessionInfo, error) {
+	release, rerr := m.beginWrite()
+	if rerr != nil {
+		return protocol.SessionInfo{}, rerr
+	}
+	defer release()
+	m.checkoutMu.Lock()
+	defer m.checkoutMu.Unlock()
 	if ms := m.session(id); ms != nil {
 		return protocol.SessionInfo{}, fmt.Errorf("%w: stop the agent before archiving it", ErrSessionLive)
 	}
@@ -536,9 +676,22 @@ var ErrResumeUnsupported = errors.New("conversation cannot be resumed")
 // keeps the conversation ID, transcript, and event sequence. Live
 // sessions are returned unchanged (idempotent).
 func (m *Manager) ResumeSession(ctx context.Context, id string) (protocol.SessionInfo, error) {
-	if ms := m.session(id); ms != nil {
-		return ms.info, nil
+	release, rerr := m.beginWrite()
+	if rerr != nil {
+		return protocol.SessionInfo{}, rerr
 	}
+	defer release()
+	ctx, cancelOp := m.operationContext(ctx)
+	defer cancelOp()
+	m.checkoutMu.Lock()
+	defer m.checkoutMu.Unlock()
+	m.mu.Lock()
+	if live := m.sessions[id]; live != nil {
+		liveInfo := live.info
+		m.mu.Unlock()
+		return liveInfo, nil
+	}
+	m.mu.Unlock()
 	info, err := m.store.LoadSession(id)
 	if err != nil {
 		return protocol.SessionInfo{}, err
@@ -555,8 +708,9 @@ func (m *Manager) ResumeSession(ctx context.Context, id string) (protocol.Sessio
 		return protocol.SessionInfo{}, errors.New("manager closed")
 	}
 	if live := m.sessions[id]; live != nil {
+		liveInfo := live.info
 		m.mu.Unlock()
-		return live.info, nil
+		return liveInfo, nil
 	}
 	m.mu.Unlock()
 
@@ -582,20 +736,24 @@ func (m *Manager) ResumeSession(ctx context.Context, id string) (protocol.Sessio
 		return protocol.SessionInfo{}, errors.New("manager closed")
 	}
 	if live := m.sessions[id]; live != nil {
+		liveInfo := live.info
 		m.mu.Unlock()
 		_ = rt.Close(ctx)
-		return live.info, nil
+		return liveInfo, nil
 	}
 	m.sessions[id] = ms
 	m.mu.Unlock()
 	if err := m.startManagedSession(ctx, id, ms); err != nil {
 		return protocol.SessionInfo{}, err
 	}
-	if err := m.store.SaveSession(info); err != nil {
-		return protocol.SessionInfo{}, err
-	}
 	m.broadcast(id, protocol.Event{Type: protocol.EventStatusChanged, Status: protocol.StatusIdle})
-	return info, nil
+	m.mu.Lock()
+	out := ms.info
+	if live := m.sessions[id]; live != nil {
+		out = live.info
+	}
+	m.mu.Unlock()
+	return out, nil
 }
 
 func (m *Manager) startManagedSession(ctx context.Context, id string, ms *managedSession) error {
@@ -651,14 +809,21 @@ func (m *Manager) GetSession(id string) (protocol.SessionInfo, bool) {
 // stored history remains readable. It wakes waiters and SSE streams
 // only after the persisted status is `stopped`.
 func (m *Manager) DeleteSession(ctx context.Context, id string) error {
+	release, err := m.beginWrite()
+	if err != nil {
+		return err
+	}
+	defer release()
+	ctx, cancelOp := m.operationContext(ctx)
+	defer cancelOp()
+	m.checkoutMu.Lock()
+	defer m.checkoutMu.Unlock()
 	ms := m.session(id)
 	if ms == nil {
 		return os.ErrNotExist
 	}
-	err := ms.runtime.Close(ctx)
-	m.checkoutMu.Lock()
+	err = ms.runtime.Close(ctx)
 	finalized, saveErr := m.finalizeStoppedSession(id, ms)
-	m.checkoutMu.Unlock()
 	if saveErr != nil && err == nil {
 		err = saveErr
 	}
@@ -781,6 +946,13 @@ func (m *Manager) RemoveWorktree(ctx context.Context, id string) (protocol.Sessi
 // RemoveWorktreeOptions removes a managed worktree, optionally forcing
 // it past local changes and deleting its clean merged branch.
 func (m *Manager) RemoveWorktreeOptions(ctx context.Context, id string, opts WorktreeRemoveOptions) (protocol.SessionInfo, error) {
+	release, rerr := m.beginWrite()
+	if rerr != nil {
+		return protocol.SessionInfo{}, rerr
+	}
+	defer release()
+	ctx, cancelOp := m.operationContext(ctx)
+	defer cancelOp()
 	m.checkoutMu.Lock()
 	defer m.checkoutMu.Unlock()
 	if ms := m.session(id); ms != nil {
@@ -854,30 +1026,50 @@ func (m *Manager) SendPrompt(ctx context.Context, id, message string, steer bool
 // SendPromptImages stores referenced attachment metadata onto the user
 // event and forwards image blocks to runtimes that support them.
 func (m *Manager) SendPromptImages(ctx context.Context, id, message string, steer bool, images []protocol.ImageAttachment) error {
+	release, rerr := m.beginWrite()
+	if rerr != nil {
+		return rerr
+	}
+	ctx, cancelOp := m.operationContext(ctx)
+	defer cancelOp()
 	ms := m.session(id)
 	if ms == nil {
+		release()
 		return os.ErrNotExist
 	}
 	if len(images) == 0 {
+		release()
 		return ms.runtime.SendPrompt(ctx, message, steer)
 	}
 	payload := make([]protocol.ImageAttachment, 0, len(images))
 	for _, im := range images {
 		p, err := m.store.imagePayload(id, im)
 		if err != nil {
+			release()
 			return err
 		}
 		payload = append(payload, p)
 	}
 	ir, ok := ms.runtime.(ImagePromptRuntime)
 	if !ok {
+		release()
 		return ErrUnsupported
 	}
+	// Release before the runtime call: Close can then cancel the
+	// operation via ctx and shut the runtime down without waiting for
+	// a potentially blocked PTY/RPC write. Event persistence remains
+	// guarded by broadcast/closed.
+	release()
 	return ir.SendPromptImages(ctx, message, steer, payload)
 }
 
 // UploadImage validates and stores one image for the session.
 func (m *Manager) UploadImage(id, name, mimeType, data string) (protocol.ImageAttachment, error) {
+	release, rerr := m.beginWrite()
+	if rerr != nil {
+		return protocol.ImageAttachment{}, rerr
+	}
+	defer release()
 	if m.session(id) == nil {
 		if _, err := m.store.LoadSession(id); err != nil {
 			return protocol.ImageAttachment{}, os.ErrNotExist
@@ -893,19 +1085,35 @@ func (m *Manager) LoadImage(id, imageID string) (protocol.ImageAttachment, []byt
 
 // Abort interrupts the session.
 func (m *Manager) Abort(ctx context.Context, id string) error {
+	release, rerr := m.beginWrite()
+	if rerr != nil {
+		return rerr
+	}
+	ctx, cancelOp := m.operationContext(ctx)
+	defer cancelOp()
 	ms := m.session(id)
 	if ms == nil {
+		release()
 		return os.ErrNotExist
 	}
+	release()
 	return ms.runtime.Abort(ctx)
 }
 
 // SendKeys forwards keystrokes.
 func (m *Manager) SendKeys(ctx context.Context, id, keys string) error {
+	release, rerr := m.beginWrite()
+	if rerr != nil {
+		return rerr
+	}
+	ctx, cancelOp := m.operationContext(ctx)
+	defer cancelOp()
 	ms := m.session(id)
 	if ms == nil {
+		release()
 		return os.ErrNotExist
 	}
+	release()
 	return ms.runtime.SendKeys(ctx, keys)
 }
 
@@ -920,6 +1128,12 @@ func (m *Manager) Snapshot(id string) (string, error) {
 
 // ResolveApproval routes a decision into the runtime.
 func (m *Manager) ResolveApproval(ctx context.Context, requestID string, req protocol.ResolveApprovalRequest) error {
+	release, rerr := m.beginWrite()
+	if rerr != nil {
+		return rerr
+	}
+	ctx, cancelOp := m.operationContext(ctx)
+	defer cancelOp()
 	m.mu.Lock()
 	var target *managedSession
 	for _, ms := range m.sessions {
@@ -929,6 +1143,7 @@ func (m *Manager) ResolveApproval(ctx context.Context, requestID string, req pro
 		}
 	}
 	m.mu.Unlock()
+	release()
 	if target == nil {
 		return ErrNoPendingApproval
 	}
@@ -1070,28 +1285,57 @@ func (m *Manager) Subscribe(id string) *Subscription {
 
 // HandleAgyHook routes a hook event to the agy runtime of sessionID.
 func (m *Manager) HandleAgyHook(ctx context.Context, sessionID, event string, payload []byte) (any, error) {
+	release, rerr := m.beginWrite()
+	if rerr != nil {
+		return nil, rerr
+	}
+	ctx, cancelOp := m.operationContext(ctx)
+	defer cancelOp()
 	ms := m.session(sessionID)
 	if ms == nil || ms.hookAgent == nil {
+		release()
 		return nil, os.ErrNotExist
 	}
-	return ms.hookAgent.HandleHook(ctx, event, payload)
+	hookAgent := ms.hookAgent
+	release()
+	return hookAgent.HandleHook(ctx, event, payload)
 }
 
 // Close shuts every runtime down and wakes waiters.
 func (m *Manager) Close(ctx context.Context) {
+	m.opsMu.Lock()
 	m.mu.Lock()
 	if m.closed {
+		done := m.closeDone
 		m.mu.Unlock()
+		m.opsMu.Unlock()
+		if done != nil {
+			select {
+			case <-done:
+			case <-ctx.Done():
+			}
+		}
 		return
 	}
 	m.closed = true
+	m.closeCancel()
+	m.closeDone = make(chan struct{})
+	done := m.closeDone
+	m.mu.Unlock()
+	for m.opsInFlight > 0 {
+		m.opsCond.Wait()
+	}
+	m.opsMu.Unlock()
+	// Taking the persist write lock waits for any broadcast already
+	// writing; live sessions were already cleared/closed-marked, so
+	// later broadcasts return without touching the store.
+	m.persistMu.Lock()
+	m.mu.Lock()
 	sessions := m.sessions
 	m.sessions = map[string]*managedSession{}
 	m.subs = map[string]map[*Subscription]struct{}{}
 	m.mu.Unlock()
-	if m.leaseRelease != nil {
-		defer m.leaseRelease()
-	}
+	m.persistMu.Unlock()
 
 	m.hub.CloseAll(ctx)
 	var wg sync.WaitGroup
@@ -1118,4 +1362,9 @@ func (m *Manager) Close(ctx context.Context) {
 		}(ms)
 	}
 	wg.Wait()
+	if m.leaseRelease != nil {
+		m.leaseRelease()
+		m.leaseRelease = nil
+	}
+	close(done)
 }

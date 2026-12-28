@@ -67,6 +67,10 @@
    - 会话与终端空 cwd 默认到经验证的用户主目录（`os.UserHomeDir()`），
      不使用进程 cwd；`pi` 适配器捕获有限 stderr 尾部，在秒退/启动失败
      时把解析路径、argv、退出码与真实 stderr 透传到事件与 Chatbox。
+   - 持久化会话目录由永久 OS 文件锁 `daemon.lock` 独占（元数据记录在
+     `daemon.lease`）；生产入口拒绝在未获得独占权时启动，持有者启动时
+     reconcile 崩溃遗留会话，关闭时先等待在途写入再释放 lease，避免
+     多守护进程互相覆盖元数据；详情见 `.trellis/spec/protocol.md`。
    - `agy` 通过会话 PTY 路由挂接其现有实时 PTY；`pi` 使用由
      `session_id` 关联的独立 shell 终端。客户端按会话呈现聊天/终端，
      在桌面/平板和手机抽屉上提供完整 Git 与工作区文件检查器。

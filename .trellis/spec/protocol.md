@@ -99,12 +99,33 @@ Store 串行化 seq 分配 + 文件追加，因此 `events.jsonl` 顺序始终�
   Store 时，读取/启动不得改写磁盘元数据。
 - 会话目录 lease 与启动恢复：`ReconcileInterrupted` 的守护进程入口
   （`cmd/amated`、桌面进程内 daemon、detached 后台 daemon）在启动时
-  独占 `<dataDir>/daemon.lease`（记录 pid；另一存活进程持有时不争抢，
-  仅删除/退出时由持有者清理；死进程的陈旧 lease 被原子替换）。只有
-  lease 持有者把磁盘上非 `stopped` 的会话改写为 `stopped`、清空
-  `needs_you_reason`、置 `interrupted=true` 并更新时间，避免重启后的
-  残留 running 元数据阻塞 worktree 清理；同进程的第二个 Manager 也
-  必须无法同时持有同一目录 lease。
+  通过永久锁文件 `<dataDir>/daemon.lock` 的 OS 层级独占锁独占目录
+  （Unix `flock`，Windows `LockFileEx`，进程退出包括 SIGKILL 自动
+  释放；锁文件不写入也不删除，避免 inode 竞争）。`<dataDir>/daemon.lease`
+  只保存 pid/时间的元数据，由原子替换维护，正常关闭时在仍持有锁的
+  情况下移除；兼容仍使用 `daemon.lease` 的旧守护进程：若其中记录的
+  PID 仍存活则拒绝启动。锁路径或 lease 路径为符号链接时 fail closed。
+  同进程的第二个 Manager 也无法同时持有；未获得锁的 Manager 记录
+  `LeaseError()`，三个生产入口均拒绝启动（不对外提供写入）。
+  只有 lease 持有者把磁盘上非 `stopped` 的会话改写为 `stopped`、清空
+  `needs_you_reason`、置 `interrupted=true` 并更新时间；若严格读取或
+  写入元数据失败则释放 lease 并报告启动错误。关闭流程先拒绝新写入、
+  取消在途操作的 context 以唤醒挂起的审批/命令，再等待在途变更与
+  runtime broadcast 持久化完成，然后保存 stopped 状态并最后释放 lease；
+  入口在 Serve 失败返回时也必须执行清理。这避免重启后的残留 running
+  元数据阻塞 worktree 清理，同时防止两个守护进程互相覆盖。
+- 客户端完整列表分页：`GET /api/v1/sessions` 默认 50 条、最大
+  `limit=200`；`client.ListConversations` 以 200 为页持续翻页直到
+  `has_more=false`（不再于固定 offset 截断），按 ID 去重，校验每页
+  `total` 与最终行数一致；翻页期间 `total` 变化（并发增删导致偏移移动）或
+  出现重复/重叠页时从第一页整轮重试（最多 3 轮），仍不稳定或空
+  `has_more` 页则返回错误；响应带 `incomplete=true` 时立即返回错误
+  （不重试），因为损坏记录在同一次启动内不会自愈。任何失败都不会
+  截断返回列表，因此 UI 刷新失败时保留旧会话、活动对话与草稿，不会
+  把缺失行误判为删除。daemon 的 `LoadSessionsChecked` 对损坏或不可读的
+  会话记录返回 `incomplete=true`，而不是静默省略。分页排序按
+  `updated_at`（零值回退 `created_at`）降序，时间相同时按 ID 降序决胜，
+  保证同时间戳跨页顺序稳定。
 - `SessionInfo` 持久字段：`interrupted`（上次进程退出/重启打断）、
   `archived`（从默认会话列表隐藏、仍在历史搜索/详情中可见）。
 - `POST /api/v1/sessions/{id}/resume`——原地恢复已停止会话：仅 pi
