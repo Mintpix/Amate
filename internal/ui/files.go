@@ -408,7 +408,7 @@ func fileEditorStateAt(f *protocol.FileReadResponse, size float32) *editor.State
 	buf.SetLanguage(editor.LanguageFor(f.Path))
 	return &editor.State{
 		Buffer: buf, ReadOnly: true, LineNumbers: editor.LineNumbersOn,
-		Font: editor.Font{Size: size},
+		SoftWrap: true, Font: editor.Font{Size: size},
 	}
 }
 

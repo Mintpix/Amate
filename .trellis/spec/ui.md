@@ -209,7 +209,8 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   JSON）；展开后的参数与输出在限高滚动容器内，保留 `Raw`
   切换。
 - **回复与错误**：Assistant 回复完成后提供 `Copy` 按钮与 `Copied`
-  反馈，过滤空占位行；Markdown 代码块使用 MyGo 内置复制按钮；错误
+  反馈，过滤空占位行；Markdown 代码块使用 MyGo 内置复制按钮并
+  自动换行长行（`WrapCode`），不会在窄屏/检查器内裁切；错误
   卡片显示可读原因（运行时错误含解析路径、argv、退出码与 stderr），
   并在适用时提供 `Retry` 与 agy 的 `Open Terminal`。
 - **Composer 与发送失败**：Composer 为增长受限的多行 `TextArea`
@@ -417,7 +418,8 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   （无匹配显示 Clear filter）+ 目录/文件图标行；查看器头部提供
   `Copy path`/`Copied path` 反馈，Markdown 默认渲染预览并可
   `Show source`/`Preview Markdown` 切换；代码源为只读
-  `editor.View`（`LanguageFor` + `LineNumbersOn`），二进制/截断/
+  `editor.View`（`LanguageFor` + `LineNumbersOn` + `SoftWrap`，
+  长行自动换行而不被右缘裁切），二进制/截断/
   空目录提示完整，读取错误带 `Retry`。
 - **Patch/Diff**：`patchView` 共用——`editor.ParsePatch` 逐文件
   出 hunks 时挂 `editor.DiffView`（unified，多文件各自挂标题），
@@ -426,7 +428,7 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   走 `POST /api/v1/briefs`，本地校验标题必填，保存成功更新列表、
   选中项并显示 `Saved brief …`，失败保留草稿并显示带 `Retry` 的
   错误；只读视图渲染 Markdown Plan 与 Acceptance 清单。**PTY** 为
-  深色等宽快照 + 紧凑软键条。
+  深色等宽快照 + 可横向滚动的 ≥30 DIP 软键条。
 
 ## 状态机与异步所有权（不变量）
 
@@ -455,11 +457,13 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   会话 `Cwd`。
 - **上下文工具栏**：活动标签下显示上下文条，区分 `agy session PTY`
   与 `Workspace Shell`、等宽 cwd、`Copy`/`Copied`、`Paste`、
-  `Clear`、`Restart`（仅 Workspace Shell）；纯 Go 渲染器下
+  `Clear`、`Restart`（仅 Workspace Shell）；操作按钮触控目标
+  ≥30 DIP 且工具栏可横向滚动；纯 Go 渲染器下
   Copy/Paste 通过 emulator 文本与剪贴板工作，桌面渲染器调用
   Terminal 插件 `Text()`/`Paste()`。
-- 标签条复用 28 DIP `pane_header_bar`：活跃标签 raised 芯片+绿点，
-  `Shell`/`Shell #N` 命名，`×` 带 `Close <名>` 标签。
+- 标签条复用 `pane_header_bar` 样式并增高到 36 DIP 以容纳手机触控：
+  活跃标签 raised 芯片+绿点，`Shell`/`Shell #N` 命名，标签按钮和
+  `×`（`Close <名>`）与 `+ Shell` 均为 ≥30 DIP 目标。
 - 纯 Go 渲染器（termemu）用于 Android/iOS/无头；桌面仅在
   `SetLiveWindow(true)` 且插件可用时挂 libghostty-vt，否则回退。
   桥接 Conn 带 `Resize`；输入 FIFO 单协程、尺寸最新值通道、
@@ -467,6 +471,10 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   stream）隔离，其他输出或另一操作成功不会清除当前错误，只有同
   类型操作成功才清除；关闭终端时丢弃所有排队回调。标签 `×` 删除
   终端失败通过带 Retry 的持久 `actionErr` 显示，不静默吞错。
+  软键条（`Esc`/`Tab`/`Ctrl-C`/方向键/`Enter`/`Ctrl-L`）保持
+  ≥30 DIP 触控高度并支持横向滚动，回归测试
+  `TestPhoneTerminalControlsHaveComfortableTargets` 与
+  `TestCodeSurfacesWrapLongLines` 覆盖手机终端目标与代码换行。
 
 ## `internal/client` 契约
 
@@ -503,5 +511,5 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   Create/CloseAll 与阻塞写入下的 bounded 删除），以及 `pi`/`git`
   GUI 子进程的 `CREATE_NO_WINDOW`、无控制台子进程断言与盘符根目录/
   反斜杠/Unicode/空格路径。
-- 验证包含宿主机无头 UI/daemon 测试与原生 Windows CI；真机视觉呈现
-  由用户验收。
+- 验证包含宿主机无头 UI/daemon 测试与原生 macOS/Windows CI；真机视觉
+  呈现由用户验收。

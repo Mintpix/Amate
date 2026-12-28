@@ -881,7 +881,8 @@ func (a *App) renderPureTerminal(ts *TerminalViewState) {
 			s.BorderWidth(s.Pad(1, 0, 0, 0)), s.BorderColor(borderColor)).Children(func() {
 			for _, key := range []string{"Esc", "Tab", "Ctrl-C", "↑", "↓", "←", "→", "Enter", "Ctrl-L"} {
 				k := key
-				ghostPillButton(k).OnClick(func() { a.sendTerminalKey(ts, k) })
+				ghostPillButton(k).Style(s.Of(ghostPillStyle, s.MinHeight(30), s.Padding(4, 10))).
+					OnClick(func() { a.sendTerminalKey(ts, k) })
 			}
 		})
 		// Single rounded composer, same family as the chat one: the
@@ -897,7 +898,7 @@ func (a *App) renderPureTerminal(ts *TerminalViewState) {
 			in.OnSubmit(func() { a.sendTerminalText(ts) })
 			in.Label("Terminal input")
 			in.Style(s.Of(borderlessInputStyle(), s.Grow(1)))
-			ui.ButtonBase().Label("Send").Style(ghostIconStyle).
+			ui.ButtonBase().Label("Send").Style(s.Of(ghostIconStyle, s.Width(32), s.Height(32))).
 				OnClick(func() { a.sendTerminalText(ts) }).Children(func() {
 				ui.Icon(iconSend).Style(s.Width(16), s.Height(16), s.Dynamic(func() s.Attr {
 					if strings.TrimSpace(ts.InputLine.Get()) == "" {
@@ -931,8 +932,8 @@ func (a *App) terminalBody() {
 	ws := a.terminalWorkspace(id)
 	ui.Column().Style(fillStyle).Children(func() {
 		a.actionErrorStrip()
-		// pane_header_bar: 28 DIP tab strip on the chrome surface.
-		ui.Row().Style(paneHeaderStyle, s.Gap(4), s.Overflow(s.ScrollX)).Children(func() {
+		// pane_header_bar: terminal tab strip on the chrome surface.
+		ui.Row().Style(paneHeaderStyle, s.Height(36), s.Gap(4), s.Overflow(s.ScrollX)).Children(func() {
 			ui.For(ws.Tabs, func(ts *TerminalViewState) string { return ts.Key }, func(ts *TerminalViewState) {
 				active := ui.NewMemo(func() bool { return ws.Active.Get() == ts.Key })
 				// A tab: status dot + name + close ×; the active one
@@ -950,7 +951,7 @@ func (a *App) terminalBody() {
 							return "agy PTY"
 						}
 						return "Shell"
-					}).Style(s.Of(s.Padding(3, 2, 3, 8), s.Gap(5), s.Align(s.Center),
+					}).Style(s.Of(s.Padding(4, 2, 4, 8), s.MinHeight(30), s.Gap(5), s.Align(s.Center),
 						s.Hover(s.Background(hoverColor)))).
 						OnClick(func() { ws.Active.Set(ts.Key) }).Children(func() {
 						ui.Icon(iconDot).Style(s.Width(7), s.Height(7), s.Dynamic(func() s.Attr {
@@ -974,7 +975,7 @@ func (a *App) terminalBody() {
 							name = n
 						}
 						return "Close " + name
-					}).Style(s.Of(s.Width(18), s.Height(18),
+					}).Style(s.Of(s.Width(30), s.Height(30),
 						s.Align(s.Center), s.Justify(s.Center), s.Radius(4),
 						s.TextColor(s.Palette.TextMuted),
 						s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)))).
@@ -983,7 +984,7 @@ func (a *App) terminalBody() {
 					})
 				})
 			})
-			ui.ButtonBase().Label("+ Shell").Style(s.Of(s.Padding(3, 6), s.Gap(4), s.Radius(6),
+			ui.ButtonBase().Label("+ Shell").Style(s.Of(s.Padding(4, 8), s.MinHeight(30), s.Gap(4), s.Radius(6),
 				s.Align(s.Center), s.FontSize(12),
 				s.TextColor(s.Palette.TextMuted),
 				s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)))).
@@ -1024,7 +1025,7 @@ func (a *App) terminalBody() {
 							return "Copied"
 						}
 						return "Copy"
-					}).Style(ghostPillStyle).Tooltip("Copy terminal screen").
+					}).Style(s.Of(ghostPillStyle, s.MinHeight(30), s.Padding(4, 8))).Tooltip("Copy terminal screen").
 						OnClick(func() { a.copyTerminal(ts) }).Children(func() {
 						ui.Text(func() string {
 							if ts.Copied != nil && ts.Copied.Get() {
@@ -1033,10 +1034,10 @@ func (a *App) terminalBody() {
 							return "Copy"
 						}).Style(s.SingleLine(true))
 					})
-					ghostPillButton("Paste").Tooltip("Paste from clipboard").OnClick(func() { a.pasteTerminal(ts) })
-					ghostPillButton("Clear").Tooltip("Clear the terminal screen").OnClick(func() { a.clearTerminal(ts) })
+					ghostPillButton("Paste").Style(s.Of(ghostPillStyle, s.MinHeight(30), s.Padding(4, 8))).Tooltip("Paste from clipboard").OnClick(func() { a.pasteTerminal(ts) })
+					ghostPillButton("Clear").Style(s.Of(ghostPillStyle, s.MinHeight(30), s.Padding(4, 8))).Tooltip("Clear the terminal screen").OnClick(func() { a.clearTerminal(ts) })
 					ui.Show(func() bool { return !ts.SessionPTY }, func() {
-						ghostPillButton("Restart").Tooltip("Start a fresh workspace shell in the same directory").
+						ghostPillButton("Restart").Style(s.Of(ghostPillStyle, s.MinHeight(30), s.Padding(4, 8))).Tooltip("Start a fresh workspace shell in the same directory").
 							OnClick(func() { a.restartTerminalTab(id, ts.Key) })
 					})
 				})

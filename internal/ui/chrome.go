@@ -92,6 +92,7 @@ func (a *App) titleBar() {
 		})
 		ui.Row().Style(s.Gap(6), s.Align(s.Center), s.MinWidth(0)).Children(func() {
 			ui.Text(func() string { return a.activeTitle() }).
+				Tooltip(func() string { return a.activeTitle() }).
 				Style(s.FontWeight(s.Medium), s.SingleLine(true), s.Ellipsis("…"))
 			ui.Show(func() bool {
 				a.threadsVer.Get()
@@ -365,7 +366,8 @@ func (a *App) narrowTopBar() {
 		narrowBarButton(iconMenu, "☰").Tooltip("Menu").
 			OnClick(func() { a.drawerOpen.Set(true) })
 		ui.Text(func() string { return a.activeTitle() }).Style(
-			s.FontWeight(s.Medium), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
+			s.FontWeight(s.Medium), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…")).
+			Label(func() string { return a.activeTitle() }).Tooltip(func() string { return a.activeTitle() })
 		ui.Show(func() bool { return a.showNeedsYou.Get() && len(a.needsYou.Get()) > 0 }, func() {
 			ui.ButtonBase().Label("Needs you").Style(iconBtnNarrow).
 				Tooltip("Open Needs you").OnClick(func() { a.drawerOpen.Set(true) }).Children(func() {

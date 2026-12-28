@@ -120,16 +120,23 @@ func writeFakePi(t *testing.T, script, marker string) {
 	}
 }
 
+// waitLocalFile waits until the fake pi argument marker has at least two
+// complete newline-terminated lines. A single shell printf can deliver its
+// arguments in separate writes, so an early read may observe only
+// `--mode\n` before `rpc\n` arrives on a fast host.
 func waitLocalFile(t *testing.T, path string) string {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		if data, err := os.ReadFile(path); err == nil && len(data) > 0 {
-			return string(data)
+		if data, err := os.ReadFile(path); err == nil && len(data) > 0 && data[len(data)-1] == '\n' {
+			text := string(data)
+			if len(strings.Split(strings.TrimSuffix(text, "\n"), "\n")) >= 2 {
+				return text
+			}
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatalf("file %s never appeared", path)
+	t.Fatalf("file %s never reached 2 lines", path)
 	return ""
 }
 

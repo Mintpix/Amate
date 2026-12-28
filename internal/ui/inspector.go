@@ -207,7 +207,8 @@ func (a *App) ptyInspector() {
 	ui.Row().Style(s.Gap(4), s.Overflow(s.ScrollX), s.Padding(4, 0, 0, 0)).Children(func() {
 		for _, key := range []string{"Enter", "Esc", "y", "n", "1", "2", "Ctrl-C"} {
 			k := key
-			ghostPillButton(k).OnClick(func() { a.sendKeys(k) })
+			ghostPillButton(k).Style(s.Of(ghostPillStyle, s.MinHeight(30), s.Padding(4, 10))).
+				OnClick(func() { a.sendKeys(k) })
 		}
 	})
 }

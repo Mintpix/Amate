@@ -356,10 +356,14 @@ PTY 写由 `writeMu` 与生命周期互斥锁分开串行化，因此阻塞在�
 阻塞的写有界返回，不等待描述符关闭；`Close` 在 poll 传输中先取消
 读写并等待在途操作退出，再关闭描述符和唤醒管道。终止向子进程
 发信号（SIGTERM），最多
-等待 3s（受上下文截止时间限制），然后 SIGKILL。生产尺寸调整在
-`unix.IoctlSetWinsize` 周围持有 `fdMu`，通过
-`SyscallConn().Control` 调用（绝不 `File.Fd()`），因此尺寸调整不能
-与描述符关闭/复用竞态，同时在调整前后保留 `O_NONBLOCK`。尺寸探测
+等待 3s（受上下文截止时间限制），然后 SIGKILL。生产尺寸调整由
+`terminal.resize` 持有 `fdMu` 串行化：Linux 截止时间传输的
+`unixPTY.setSize` 调用 `ptySetSize`，通过 `SyscallConn().Control`
+执行 `unix.IoctlSetWinsize`；macOS poll 传输在 `opMu.RLock` 下检查
+终端未关闭后直接对仍打开的 fd 调用 `unix.IoctlSetWinsize`，而
+`Close` 先取得 `opMu.Lock` 再关闭描述符和唤醒管道，因此尺寸调整
+不能与描述符关闭/复用竞态，同时在调整前后保留 `O_NONBLOCK`，
+两条路径都绝不调用 `File.Fd()`。尺寸探测
 直接通过 `SyscallConn().Control` 使用 `unix.IoctlGetWinsize`
 （不使用生产尺寸互斥锁，也绝不 `File.Fd()`），同样保留
 `O_NONBLOCK`。尺寸范围是 20–500 列 × 5–300 行。重复终止安全。
@@ -377,8 +381,10 @@ PTY 写由 `writeMu` 与生命周期互斥锁分开串行化，因此阻塞在�
 相同（非阻塞关闭），尺寸调整通过共享 fd 互斥锁与 PTY 描述符关闭
 同步，该锁覆盖截止时间更新、生产尺寸调整和关闭路径。其 master
 使用与独立终端相同的共享 `unixPTY` 传输：启动 `O_NONBLOCK` 建立、
-Linux 截止时间或 macOS poll 读写与取消、零字节/`EIO` EOF 处理、
-通过 `SyscallConn().Control` 调整尺寸；测试尺寸探测直接使用
+Linux 截止时间或 macOS poll 读写与取消、零字节/`EIO` EOF 处理；
+尺寸调整与独立终端共用 `fdMu` 加 poll `opMu` 的关闭保护（Linux
+经 `SyscallConn().Control` 调用 `IoctlSetWinsize`，macOS poll 传输
+在 `opMu.RLock` 下直接 ioctl），测试尺寸探测直接使用
 `SyscallConn().Control` 而不使用 `File.Fd()`。对已启动的 agy 进程，
 只有 drain 循环追加最终 Closed 块并关闭 master；`Close` 终止/回收
 子进程，等待 drain 完成（若读取器停滞则使读截止时间过期），只有

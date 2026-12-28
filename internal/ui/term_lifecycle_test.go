@@ -569,3 +569,35 @@ func TestTerminalAgyContextDistinguishesSessionPTY(t *testing.T) {
 		t.Fatalf("agy session PTY must not expose shell restart")
 	}
 }
+
+// Mobile terminal chrome keeps essential tap targets comfortable while
+// long key rows remain horizontally scrollable.
+func TestPhoneTerminalControlsHaveComfortableTargets(t *testing.T) {
+	_, _, tt := seedShotApp(t, 390, 844, true)
+	openPhoneDrawer(t, tt)
+	clickPhoneSession(t, tt, "Session: pi @ amate — UI polish")
+	click(t, tt, "Terminal")
+	waitUI(t, tt, func() bool { return textsHave(tt, "Workspace Shell") })
+	for _, label := range []string{"Copy", "Paste", "Clear", "Restart", "Close Shell", "+ Shell", "Esc", "Tab", "Ctrl-C", "Enter", "Ctrl-L"} {
+		el, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("terminal control %q missing, texts %q", label, tt.Texts())
+		}
+		if el.H < 30 {
+			t.Fatalf("terminal control %q height %.1f < 30 DIP", label, el.H)
+		}
+	}
+}
+
+// Markdown code blocks wrap instead of clipping long lines, and the file
+// viewer soft-wraps read-only source at every pane width.
+func TestCodeSurfacesWrapLongLines(t *testing.T) {
+	a := NewApp()
+	if !a.md.WrapCode {
+		t.Fatal("markdown code blocks must wrap long lines")
+	}
+	st := fileEditorState(&protocol.FileReadResponse{Path: "main.go", Content: "package main"})
+	if !st.SoftWrap {
+		t.Fatal("file viewer must soft-wrap long lines")
+	}
+}

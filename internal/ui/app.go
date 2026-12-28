@@ -231,6 +231,7 @@ type streamCtl struct {
 // SetBackend in tests, then show View.
 func NewApp() *App {
 	a := &App{
+		md:             markdown.Options{WrapCode: true},
 		daemonURLIn:    ui.NewSignal(""),
 		endpointIn:     ui.NewSignal(""),
 		tokenIn:        ui.NewSignal(""),
