@@ -90,7 +90,7 @@ Amate 将无头宿主守护进程（`amated`）与单代码库 MyGo 客户端配
   `res/xml/amate_network_security.xml` 提供：`usesCleartextTraffic=true`
   且 base-config 允许明文，因此构建出的 APK 可直接连接
   `http://192.168.x.x:7777` 等局域网 `amated`。已用
-  `apkanalyzer`/`unzip` 在真实 `amate-0.2.11.apk` 内实证
+  `apkanalyzer`/`unzip` 在真实 `amate-0.2.12.apk` 内实证
   manifest 与资源合并结果；该模块只被 Android 入口引入。该明文策略
   允许全部目标（含局域网），Bearer 令牌会以明文传输，只应在可信局域网
   使用；APK 静态检查不等同于真机运行验证。构建出的 APK
