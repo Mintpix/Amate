@@ -166,6 +166,8 @@ func seedShotApp(t *testing.T, w, h float32, mobile bool) (*App, *shotMock, *ui.
 		PiPath: "/home/pixel/.local/bin/pi", PiFound: true,
 		AgyPath: "/usr/local/bin/agy", AgyFound: true,
 	}
+	m.skillStatus = protocol.SkillStatus{Status: "installed",
+		Path: "/home/pixel/.agents/skills/amate/SKILL.md"}
 	m.dirs[""] = protocol.FSDirsResponse{
 		Path: "/home/pixel", Parent: "/home",
 		Roots: []protocol.DirRoot{{Name: "Home", Path: "/home/pixel"}},
@@ -423,7 +425,7 @@ func TestRenderScreenshots(t *testing.T) {
 	// 2) Directory Browser modal opened through + New Workspace.
 	{
 		a, _, tt := seedShotApp(t, 1280, 720, false)
-		click(t, tt, "New Workspace")
+		openWorkspaceFolderPicker(t, tt)
 		waitUI(t, tt, func() bool {
 			return a.dirOpen.Peek() && textsHave(tt, "Directory: Amate") && a.dirReady.Peek()
 		})

@@ -59,6 +59,8 @@ type ChatItem struct {
 	// UI toggles.
 	Expanded bool // collapsible card open
 	ShowRaw  bool // tool raw view vs. pretty
+	// Images attached to a user message (metadata only).
+	Images []protocol.ImageAttachment
 }
 
 // SessionThread is everything the UI shows for one session. All fields
@@ -165,6 +167,7 @@ func (t *SessionThread) ApplyEvent(ev protocol.Event) {
 	case protocol.EventUserMessage:
 		it := t.add(KindUser, ev.Seq)
 		it.Text = ev.Text
+		it.Images = append([]protocol.ImageAttachment(nil), ev.Images...)
 
 	case protocol.EventTextDelta:
 		if t.openText == nil {

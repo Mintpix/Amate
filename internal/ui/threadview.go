@@ -14,6 +14,7 @@ type ChatRow struct {
 	Kind ChatKind
 
 	Text       *ui.Signal[string]
+	Images     *ui.Signal[[]protocol.ImageAttachment]
 	Streaming  *ui.Signal[bool]
 	Done       *ui.Signal[bool]
 	ToolName   *ui.Signal[string]
@@ -41,6 +42,19 @@ type ThreadView struct {
 	PaneErr  *ui.Signal[string]
 	SnapErr  *ui.Signal[string]
 
+	WorktreeConfirm      *ui.Signal[bool]
+	WorktreeBusy         *ui.Signal[bool]
+	WorktreeErr          *ui.Signal[string]
+	WorktreePreview      *ui.Signal[*protocol.WorktreeRemovalPreview]
+	WorktreeDeleteBranch *ui.Signal[bool]
+	WorktreeSettingsOpen *ui.Signal[bool]
+	WorktreeInclude      *ui.Signal[string]
+	WorktreeSetup        *ui.Signal[string]
+	WorktreeTeardown     *ui.Signal[string]
+	WorktreeSettingsErr  *ui.Signal[string]
+	WorktreeSettingsBusy *ui.Signal[bool]
+	WorktreeTeardownFail *ui.Signal[bool]
+
 	Git        *GitView
 	Files      *FilesView
 	BriefUI    *BriefView
@@ -52,19 +66,31 @@ type ThreadView struct {
 
 func newThreadView(th *SessionThread) *ThreadView {
 	tv := &ThreadView{
-		Thread:     th,
-		Rows:       ui.NewSignalFunc([]*ChatRow(nil), nil),
-		Pending:    ui.NewSignalFunc([]*protocol.ApprovalRequest(nil), nil),
-		Snapshot:   ui.NewSignal(""),
-		Diff:       ui.NewSignal[*protocol.WorkspaceDiff](nil),
-		Brief:      ui.NewSignal[*protocol.Brief](nil),
-		PaneErr:    ui.NewSignal(""),
-		SnapErr:    ui.NewSignal(""),
-		Git:        newGitView(),
-		Files:      newFilesView(),
-		BriefUI:    newBriefView(),
-		ChatScroll: ui.NewScrollState(),
-		rowsByID:   map[string]*ChatRow{},
+		Thread:               th,
+		Rows:                 ui.NewSignalFunc([]*ChatRow(nil), nil),
+		Pending:              ui.NewSignalFunc([]*protocol.ApprovalRequest(nil), nil),
+		Snapshot:             ui.NewSignal(""),
+		Diff:                 ui.NewSignal[*protocol.WorkspaceDiff](nil),
+		Brief:                ui.NewSignal[*protocol.Brief](nil),
+		PaneErr:              ui.NewSignal(""),
+		SnapErr:              ui.NewSignal(""),
+		WorktreeConfirm:      ui.NewSignal(false),
+		WorktreeBusy:         ui.NewSignal(false),
+		WorktreeErr:          ui.NewSignal(""),
+		WorktreePreview:      ui.NewSignal[*protocol.WorktreeRemovalPreview](nil),
+		WorktreeDeleteBranch: ui.NewSignal(false),
+		WorktreeSettingsOpen: ui.NewSignal(false),
+		WorktreeInclude:      ui.NewSignal(""),
+		WorktreeSetup:        ui.NewSignal(""),
+		WorktreeTeardown:     ui.NewSignal(""),
+		WorktreeSettingsErr:  ui.NewSignal(""),
+		WorktreeSettingsBusy: ui.NewSignal(false),
+		WorktreeTeardownFail: ui.NewSignal(false),
+		Git:                  newGitView(),
+		Files:                newFilesView(),
+		BriefUI:              newBriefView(),
+		ChatScroll:           ui.NewScrollState(),
+		rowsByID:             map[string]*ChatRow{},
 	}
 	return tv
 }
@@ -115,6 +141,7 @@ func (a *App) syncThread(tv *ThreadView) {
 			continue
 		}
 		r.Text.Set(it.Text)
+		r.Images.Set(append([]protocol.ImageAttachment(nil), it.Images...))
 		r.Streaming.Set(it.Streaming)
 		r.Done.Set(it.Done)
 		r.ToolName.Set(it.ToolName)
@@ -137,6 +164,7 @@ func (a *App) syncThread(tv *ThreadView) {
 	// Diff/Brief/PaneErr are owned by ThreadView (pane loads) and are
 	// deliberately not overwritten here: a chat event must leave an open
 	// inspector intact.
+	a.maybeNotifySession(st.Info)
 	a.threadsVer.Set(a.threadsVer.Peek() + 1)
 	if a.noteSessionMeta(st.Info) {
 		a.sessionsVer.Set(a.sessionsVer.Peek() + 1)
@@ -161,6 +189,7 @@ func buildChatRow(it *ChatItem) *ChatRow {
 		ID:         it.ID,
 		Kind:       it.Kind,
 		Text:       ui.NewSignal(it.Text),
+		Images:     ui.NewSignalFunc(append([]protocol.ImageAttachment(nil), it.Images...), nil),
 		Streaming:  ui.NewSignal(it.Streaming),
 		Done:       ui.NewSignal(it.Done),
 		ToolName:   ui.NewSignal(it.ToolName),

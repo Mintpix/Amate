@@ -11,8 +11,11 @@ permissions:
       - 'internal/daemon/**'
       - 'internal/config/**'
       - 'internal/hookforward/**'
+      - 'internal/skillinstall/**'
+      - 'internal/appupdate/**'
       - 'internal/ui/**'
       - 'main*.go'
+      - 'updater_*.go'
       - 'hook_entry*.go'
       - 'cmd/**'
       - 'go.mod'
@@ -23,8 +26,11 @@ permissions:
       - 'internal/daemon/**'
       - 'internal/config/**'
       - 'internal/hookforward/**'
+      - 'internal/skillinstall/**'
+      - 'internal/appupdate/**'
       - 'internal/ui/**'
       - 'main*.go'
+      - 'updater_*.go'
       - 'hook_entry*.go'
       - 'cmd/**'
       - 'go.mod'
@@ -115,7 +121,7 @@ jobs:
       - name: Test New Session modal UI regressions
         run: >-
           go test -count=1 -v
-          -run "TestNewSession"
+          -run "TestNewSession|TestCustomWorking|TestDirectoryBrowser"
           ./internal/ui
       - name: Test Windows host-path UI and config regressions
         run: >-
@@ -146,4 +152,134 @@ jobs:
         run: >-
           go test -count=1 -v
           -run "TestCwdPolicyPathResetAboutRestoreAndShortcuts"
+          ./internal/ui
+      - name: Test bundled skill install package
+        run: >-
+          go test -count=1 -v
+          -run "TestInstall"
+          ./internal/skillinstall
+      - name: Test desktop updater fallback
+        run: >-
+          go test -count=1 -v
+          -run "TestDesktopUpdaterFallbackCheck"
+          .
+      - name: Test desktop updater signed fallback
+        run: >-
+          go test -count=1 -v
+          -run "TestDesktopUpdaterNative(ManifestFailureFallsBack|Success)"
+          .
+      - name: Test release update checker package
+        run: >-
+          go test -count=1 -v
+          -run "TestCheck|TestCompareVersions"
+          ./internal/appupdate
+      - name: Test Windows skill endpoint
+        run: >-
+          go test -count=1 -v
+          -run "TestSkillEndpoints"
+          ./internal/daemon
+      - name: Test Windows agent skill settings UI
+        run: >-
+          go test -count=1 -v
+          -run "TestSettingsSkillInstallAndRetry"
+          ./internal/ui
+      - name: Test Windows update check and install UI
+        run: >-
+          go test -count=1 -v
+          -run "TestSettingsUpdatesCheckInstallAndRestart"
+          ./internal/ui
+      - name: Test Windows update retry and auto check
+        run: >-
+          go test -count=1 -v
+          -run "Test(UpdateInstallFailureKeepsRetry|AutoUpdateCheckRunsOnStart)"
+          ./internal/ui
+      - name: Test Windows worktree cleanup endpoint
+        run: >-
+          go test -count=1 -v
+          -run "TestServer(WorktreeSession|RemoveWorktree)"
+          ./internal/daemon
+      - name: Test Windows worktree removal safety
+        run: >-
+          go test -count=1 -v
+          -run "TestRemoveWorktree"
+          ./internal/daemon
+      - name: Test Windows shared-store worktree guard
+        run: >-
+          go test -count=1 -v
+          -run "TestSecondManager"
+          ./internal/daemon
+      - name: Test Windows command palette and history UI
+        run: >-
+          go test -count=1 -v
+          -run "Test(CommandPalette|PastConversations|StoppedHistory)"
+          ./internal/ui
+      - name: Test Windows inspector and history retries
+        run: >-
+          go test -count=1 -v
+          -run "Test(DiffInspector|PTYInspector|GitPatchRetry|HistoryReplay)"
+          ./internal/ui
+      - name: Test Git mutation retry ownership
+        run: >-
+          go test -count=1 -v
+          -run "TestGitMutationFailureRetryAfterPatchError"
+          ./internal/ui
+      - name: Test Windows history normalization
+        run: >-
+          go test -count=1 -v
+          -run "TestStoredHistoryReportsStoppedStatus"
+          ./internal/daemon
+      - name: Test Windows notification host scoping
+        run: >-
+          go test -count=1 -v
+          -run "Test(Notification|Pending|ClosingStopped|Background)"
+          ./internal/ui
+      - name: Test Windows stopped live session UI
+        run: >-
+          go test -count=1 -v
+          -run "TestLiveSessionStoppedForcesReadOnlyChat"
+          ./internal/ui
+      - name: Test Windows skill and updater guards
+        run: >-
+          go test -count=1 -v
+          -run "TestSkillRefresh|TestUpdate(Ready|Notes|CheckFailure)"
+          ./internal/ui
+      - name: Test Windows notifications UI
+        run: >-
+          go test -count=1 -v
+          -run "TestBackgroundNotifications"
+          ./internal/ui
+      - name: Test Windows history read-only UI
+        run: >-
+          go test -count=1 -v
+          -run "TestHistoryReadOnlyHidesLiveActions"
+          ./internal/ui
+      - name: Test Windows stopped session read-only mode
+        run: >-
+          go test -count=1 -v
+          -run "TestLiveSessionStoppedForcesReadOnlyChat"
+          ./internal/ui
+      - name: Test Windows history error UI
+        run: >-
+          go test -count=1 -v
+          -run "TestHistoryErrorHidesEmptyState"
+          ./internal/ui
+      - name: Test Windows live history item writable
+        run: >-
+          go test -count=1 -v
+          -run "TestHistoryOpenLiveItemStaysWritable"
+          ./internal/ui
+      - name: Test Windows notification click and palette scope
+        run: >-
+          go test -count=1 -v
+          -run "Test(NotificationClick|PaletteSettingsExitAndShortcutScoping)"
+          ./internal/ui
+      - name: Test Windows update check failure clears pending
+        run: >-
+          go test -count=1 -v
+          -run "TestUpdateCheckFailureClearsStaleUpdate"
+          ./internal/ui
+      - name: Test Windows worktree cleanup UI
+        run: >-
+          go test -count=1 -v
+          -run "TestWorktreeRemovalFromGitPane"
           ./internal/ui

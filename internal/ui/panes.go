@@ -55,7 +55,8 @@ func (a *App) paneValidFor(p inspectorPane) bool {
 	}
 	if p == panePTY {
 		th := a.threads[id]
-		return th != nil && th.Info.Agent == protocol.AgentAgy
+		return th != nil && th.Info.Agent == protocol.AgentAgy &&
+			!a.sessionReadOnly(id)
 	}
 	return true
 }
@@ -102,6 +103,7 @@ func (a *App) loadPane(p inspectorPane) chan struct{} {
 		a.gitSeq++
 		tv.Git.Busy.Set(true)
 		tv.Git.Err.Set("")
+		tv.Git.PatchFailed.Set(false)
 		tv.Git.ConfirmDiscard.Set("")
 		tv.Git.Patch.Set(nil)
 		a.gitDiffSeq++

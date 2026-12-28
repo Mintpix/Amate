@@ -16,7 +16,11 @@ import (
 // Browse… from New session returns to the dialog on Escape and keeps
 // the typed cwd bytes intact.
 func TestDirBrowserEscapeReturnsAndPreservesCWD(t *testing.T) {
-	a, _, _, tt := seedWorkspaceApp(t)
+	a, m, _, tt := seedWorkspaceApp(t)
+	m.dirs["/keep/me"] = protocol.FSDirsResponse{
+		Path: "/keep/me", Parent: "/keep",
+		Entries: []protocol.DirEntry{{Name: "alpha", Path: "/keep/me/alpha"}},
+	}
 	click(t, tt, "New session")
 	waitUI(t, tt, func() bool { return a.newSessDlg.Peek() })
 	typeInto(t, tt, "Working directory", "/keep/me ")
@@ -40,7 +44,7 @@ func TestDirBrowserFailureDisablesSelect(t *testing.T) {
 		Entries: []protocol.DirEntry{{Name: "bad", Path: "/bad"}, {Name: "alpha", Path: "/home/alpha"}},
 	}
 	m.dirErrs["/bad"] = errors.New("denied")
-	click(t, tt, "New Workspace")
+	openWorkspaceFolderPicker(t, tt)
 	waitUI(t, tt, func() bool { return a.dirReady.Peek() && textsHave(tt, "Directory: bad") })
 	click(t, tt, "Directory: bad")
 	waitUI(t, tt, func() bool {
@@ -60,7 +64,7 @@ func TestDirBrowserLateReplyDiscarded(t *testing.T) {
 	gate := make(chan struct{})
 	m.dirGates[""] = gate
 	a.SetAsync(true)
-	click(t, tt, "New Workspace")
+	openWorkspaceFolderPicker(t, tt)
 	waitUI(t, tt, func() bool { return a.dirOpen.Peek() && a.dirLoading.Peek() })
 	done := a.dirLastDone
 	a.dirSelect()
@@ -86,7 +90,7 @@ func TestDirBrowserLateReplyDiscarded(t *testing.T) {
 func TestHostSwitchResetsPickerAndWorkspaces(t *testing.T) {
 	a, _, _, tt := seedWorkspaceApp(t)
 	a.cwdIn.Set("/old-host")
-	click(t, tt, "New Workspace")
+	openWorkspaceFolderPicker(t, tt)
 	waitUI(t, tt, func() bool { return a.dirOpen.Peek() && a.dirReady.Peek() })
 	m2 := newMock()
 	m2.sessions = []protocol.SessionInfo{{ID: "n-1", Name: "Other repo",
@@ -124,7 +128,7 @@ func TestWorkspaceNewSessionCwdAndCloseInactive(t *testing.T) {
 	}
 	click(t, tt, "Session: Repo one")
 	waitUI(t, tt, func() bool { return a.activeID.Peek() == "s-1" })
-	click(t, tt, "Close session: Repo two")
+	click(t, tt, "Stop session: Repo two")
 	waitUI(t, tt, func() bool { return !textsHave(tt, "Session: Repo two") && len(a.sessions.Peek()) == 3 })
 	m.mu.Lock()
 	deleted := append([]string(nil), m.deleted...)
@@ -161,8 +165,8 @@ func TestNode2NarrowAnd720Geometry(t *testing.T) {
 		}
 	}
 	openPhoneDrawer(t, tt)
-	waitUI(t, tt, func() bool { return textsHave(tt, "Close session: Repo one") })
-	rectInside(t, tt, "Close session: Repo one", 390, 844)
+	waitUI(t, tt, func() bool { return textsHave(tt, "Stop session: Repo one") })
+	rectInside(t, tt, "Stop session: Repo one", 390, 844)
 	click(t, tt, "Settings")
 	settlePhone()
 	waitUI(t, tt, func() bool { return a.settingsOpen.Peek() && !a.drawerOpen.Peek() })
@@ -177,7 +181,7 @@ func TestNode2NarrowAnd720Geometry(t *testing.T) {
 	waitUI(t, tt, func() bool { return !a.settingsOpen.Peek() })
 
 	openPhoneDrawer(t, tt)
-	click(t, tt, "New Workspace")
+	openWorkspaceFolderPicker(t, tt)
 	settlePhone()
 	waitUI(t, tt, func() bool {
 		return a.dirOpen.Peek() && !a.drawerOpen.Peek() && textsHave(tt, "Directory: alpha")
@@ -207,7 +211,7 @@ func TestNode2NarrowAnd720Geometry(t *testing.T) {
 	rectInside(t, tt2, "Close settings", 720, 800)
 	click(t, tt2, "Close settings")
 	waitUI(t, tt2, func() bool { return !a2.settingsOpen.Peek() })
-	click(t, tt2, "New Workspace")
+	openWorkspaceFolderPicker(t, tt2)
 	waitUI(t, tt2, func() bool { return a2.dirOpen.Peek() && textsHave(tt2, "Directory: alpha") })
 	for _, lab := range []string{"Close directory browser", "Cancel", "Select Folder", "Up one folder",
 		"Filter folders", "Folder Root", "Folder home", "Quick location Home"} {
@@ -219,7 +223,7 @@ func TestNode2NarrowAnd720Geometry(t *testing.T) {
 
 	// Desktop 1280×720.
 	a3, _, _, tt3 := seedWorkspaceAppAt(t, 1280, 720)
-	click(t, tt3, "New Workspace")
+	openWorkspaceFolderPicker(t, tt3)
 	waitUI(t, tt3, func() bool { return a3.dirOpen.Peek() && textsHave(tt3, "Directory: alpha") })
 	for _, lab := range []string{"Close directory browser", "Cancel", "Select Folder", "Up one folder",
 		"Filter folders", "Folder Root", "Folder home", "Quick location Home"} {

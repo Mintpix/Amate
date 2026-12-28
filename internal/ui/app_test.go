@@ -2,10 +2,12 @@ package ui
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -23,6 +25,7 @@ import (
 type mockBackend struct {
 	mu         sync.Mutex
 	sessions   []protocol.SessionInfo
+	history    []protocol.SessionInfo
 	events     map[string][]protocol.Event
 	needsYou   []protocol.NeedsYouItem
 	needsErr   error
@@ -30,20 +33,26 @@ type mockBackend struct {
 	briefs     map[string]protocol.Brief
 	diff       protocol.WorkspaceDiff
 	snapshot   string
+	snapErr    error
 	snapGate   chan struct{}
 	snapCalled chan struct{}
 
-	prompts      []string
-	promptSteers []bool
-	aborts       []string
-	keys         []string
-	resolved     []resolvedDec
-	healthErr    error
-	promptErr    error
-	deleteErr    error
-	promptGate   chan struct{}
+	prompts        []string
+	promptSteers   []bool
+	promptImages   []int
+	imageSeq       int
+	images         map[string][]byte
+	uploadImageErr error
+	aborts         []string
+	keys           []string
+	resolved       []resolvedDec
+	healthErr      error
+	promptErr      error
+	deleteErr      error
+	promptGate     chan struct{}
 
 	eventsAfter        []int64
+	eventsErr          map[string]error
 	streamAfter        []int64
 	streamErr          error
 	sseErr             error
@@ -58,45 +67,93 @@ type mockBackend struct {
 	streamOnly         map[string][]protocol.Event
 	streamLive         map[string]chan protocol.Event
 	diffGate           *paneGate
+	diffErr            error
+	diffScopedErr      error
+	gitStageErr        error
 
-	gitStatus      protocol.GitStatus
-	gitLog         protocol.GitLogResponse
-	fileTrees      map[string]protocol.FileTreeResponse
-	fileReads      map[string]protocol.FileReadResponse
-	fileGate       chan struct{}
-	fileReadErr    error
-	termChunks     map[string][]protocol.TerminalChunk
-	ptyChunks      map[string][]protocol.TerminalChunk
-	termInputs     map[string][]protocol.TerminalInputRequest
-	ptyInputs      map[string][]protocol.TerminalInputRequest
-	termResizes    map[string][][2]int
-	termInputErr   error
-	termResizeErr  error
-	deleteTermErr  error
-	deletedTerms   []string
-	inputGate      chan struct{}
-	streamPTYCalls atomic.Int32
-	gitRequests    []protocol.GitPathsRequest
-	gitOps         []gitOp
-	gitDiffs       []gitDiffCall
-	gitCommits     []string
-	gitGate        chan struct{}
-	resizeGate     chan struct{}
-	nextTerm       int
-	nextBrief      int
-	briefSaveErr   error
-	createTerms    []protocol.CreateTerminalRequest
-	hostInfo       protocol.HostInfo
-	dirs           map[string]protocol.FSDirsResponse
-	dirGates       map[string]chan struct{}
-	dirErrs        map[string]error
-	dirCalls       []string
-	createReqs     []protocol.CreateSessionRequest
-	createErr      error
-	createGate     chan struct{}
-	createEntered  chan struct{}
-	listErr        error
-	deleted        []string
+	gitStatus             protocol.GitStatus
+	gitLog                protocol.GitLogResponse
+	fileTrees             map[string]protocol.FileTreeResponse
+	fileReads             map[string]protocol.FileReadResponse
+	fileGate              chan struct{}
+	fileReadErr           error
+	termChunks            map[string][]protocol.TerminalChunk
+	ptyChunks             map[string][]protocol.TerminalChunk
+	termInputs            map[string][]protocol.TerminalInputRequest
+	ptyInputs             map[string][]protocol.TerminalInputRequest
+	termResizes           map[string][][2]int
+	termInputErr          error
+	termResizeErr         error
+	deleteTermErr         error
+	deletedTerms          []string
+	inputGate             chan struct{}
+	streamPTYCalls        atomic.Int32
+	gitRequests           []protocol.GitPathsRequest
+	gitOps                []gitOp
+	gitDiffs              []gitDiffCall
+	gitCommits            []string
+	gitGate               chan struct{}
+	resizeGate            chan struct{}
+	nextTerm              int
+	nextBrief             int
+	briefSaveErr          error
+	createTerms           []protocol.CreateTerminalRequest
+	hostInfo              protocol.HostInfo
+	skillStatus           protocol.SkillStatus
+	skillErr              error
+	skillStatusCalls      int
+	installSkillErr       error
+	installCalls          int
+	installGate           chan struct{}
+	installEntered        chan struct{}
+	historyGate           chan struct{}
+	historyEntered        chan struct{}
+	dirs                  map[string]protocol.FSDirsResponse
+	dirGates              map[string]chan struct{}
+	dirErrs               map[string]error
+	dirCalls              []string
+	createReqs            []protocol.CreateSessionRequest
+	createErr             error
+	createGate            chan struct{}
+	createEntered         chan struct{}
+	listErr               error
+	deleted               []string
+	removeWorktreeCalls   []string
+	removeWorktreeErr     error
+	removeWorktreeGate    chan struct{}
+	removeWorktreeEntered chan struct{}
+	removeWorktreeOpts    []mockWorktreeOpts
+	previewWorktreeCalls  []string
+	previewWorktree       protocol.WorktreeRemovalPreview
+	previewWorktreeErr    error
+	worktreeSettings      protocol.WorktreeSettings
+	savedWorktreeSettings protocol.WorktreeSettings
+	mkdirCalls            []protocol.FSMkdirRequest
+	mkdirRes              protocol.FSMkdirResponse
+	mkdirErr              error
+	cloneReqs             []protocol.GitCloneRequest
+	cloneRes              protocol.GitCloneResponse
+	cloneErr              error
+	openTargetList        []protocol.OpenTarget
+	openTargetsErr        error
+	openReqs              []protocol.OpenPathRequest
+	openPathErr           error
+	fileWrites            []mockFileWrite
+	fileWriteErr          error
+	fileWriteVersion      string
+	fileMutations         []string
+	fileMutationErr       error
+}
+
+type mockFileWrite struct {
+	sid string
+	req protocol.FileWriteRequest
+}
+
+type mockWorktreeOpts struct {
+	id           string
+	force        bool
+	deleteBranch bool
 }
 
 type gitOp struct {
@@ -161,6 +218,193 @@ func (m *mockBackend) ListSessions(ctx context.Context) ([]protocol.SessionInfo,
 	}
 	return append([]protocol.SessionInfo(nil), m.sessions...), nil
 }
+func (m *mockBackend) RemoveWorktree(ctx context.Context, id string) (protocol.SessionInfo, error) {
+	m.mu.Lock()
+	m.removeWorktreeCalls = append(m.removeWorktreeCalls, id)
+	gate := m.removeWorktreeGate
+	entered := m.removeWorktreeEntered
+	m.mu.Unlock()
+	if entered != nil {
+		entered <- struct{}{}
+	}
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return protocol.SessionInfo{}, ctx.Err()
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.removeWorktreeErr != nil {
+		return protocol.SessionInfo{}, m.removeWorktreeErr
+	}
+	for i := range m.history {
+		if m.history[i].ID == id {
+			m.history[i].WorktreePath = ""
+			m.history[i].Cwd = "/repo"
+			return m.history[i], nil
+		}
+	}
+	return protocol.SessionInfo{}, errors.New("session not found")
+}
+func (m *mockBackend) RemoveWorktreeOptions(ctx context.Context, id string, force, deleteBranch, skipTeardown bool) (protocol.SessionInfo, error) {
+	m.mu.Lock()
+	m.removeWorktreeOpts = append(m.removeWorktreeOpts, mockWorktreeOpts{id: id, force: force, deleteBranch: deleteBranch})
+	m.mu.Unlock()
+	return m.RemoveWorktree(ctx, id)
+}
+func (m *mockBackend) WorktreeSettings(ctx context.Context, sessionID string) (protocol.WorktreeSettings, error) {
+	return m.worktreeSettings, nil
+}
+func (m *mockBackend) SaveWorktreeSettings(ctx context.Context, sessionID string, st protocol.WorktreeSettings) (protocol.WorktreeSettings, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.savedWorktreeSettings = st
+	m.worktreeSettings = st
+	return st, nil
+}
+
+func (m *mockBackend) PreviewWorktreeRemoval(ctx context.Context, id string) (protocol.WorktreeRemovalPreview, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.previewWorktreeCalls = append(m.previewWorktreeCalls, id)
+	if m.previewWorktreeErr != nil {
+		return protocol.WorktreeRemovalPreview{}, m.previewWorktreeErr
+	}
+	if m.previewWorktree.SessionID == "" {
+		return protocol.WorktreeRemovalPreview{SessionID: id, CanRemove: true}, nil
+	}
+	return m.previewWorktree, nil
+}
+
+func (m *mockBackend) WriteFile(ctx context.Context, sessionID string, req protocol.FileWriteRequest) (protocol.FileWriteResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.fileWrites = append(m.fileWrites, mockFileWrite{sid: sessionID, req: req})
+	if m.fileWriteErr != nil {
+		return protocol.FileWriteResponse{}, m.fileWriteErr
+	}
+	version := "v2"
+	if m.fileWriteVersion != "" {
+		version = m.fileWriteVersion
+	}
+	return protocol.FileWriteResponse{Path: req.Path, Size: int64(len(req.Content)), Version: version}, nil
+}
+
+func (m *mockBackend) FileMkdir(ctx context.Context, sessionID string, req protocol.FileMkdirRequest) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.fileMutations = append(m.fileMutations, "mkdir:"+req.Path)
+	return m.fileMutationErr
+}
+
+func (m *mockBackend) FileRename(ctx context.Context, sessionID string, req protocol.FileRenameRequest) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.fileMutations = append(m.fileMutations, "rename:"+req.From+"->"+req.To)
+	return m.fileMutationErr
+}
+
+func (m *mockBackend) FileDelete(ctx context.Context, sessionID, path string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.fileMutations = append(m.fileMutations, "delete:"+path)
+	return m.fileMutationErr
+}
+
+func (m *mockBackend) FSMkdir(ctx context.Context, parent, name string) (protocol.FSMkdirResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.mkdirCalls = append(m.mkdirCalls, protocol.FSMkdirRequest{Parent: parent, Name: name})
+	if m.mkdirErr != nil {
+		return protocol.FSMkdirResponse{}, m.mkdirErr
+	}
+	return m.mkdirRes, nil
+}
+
+func (m *mockBackend) GitClone(ctx context.Context, req protocol.GitCloneRequest) (protocol.GitCloneResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.cloneReqs = append(m.cloneReqs, req)
+	if m.cloneErr != nil {
+		return protocol.GitCloneResponse{}, m.cloneErr
+	}
+	return m.cloneRes, nil
+}
+
+func (m *mockBackend) OpenTargets(ctx context.Context) ([]protocol.OpenTarget, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.openTargetsErr != nil {
+		return nil, m.openTargetsErr
+	}
+	return append([]protocol.OpenTarget(nil), m.openTargetList...), nil
+}
+
+func (m *mockBackend) OpenPath(ctx context.Context, req protocol.OpenPathRequest) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.openReqs = append(m.openReqs, req)
+	return m.openPathErr
+}
+
+func (m *mockBackend) ListSessionsWithStopped(ctx context.Context) ([]protocol.SessionInfo, error) {
+	m.mu.Lock()
+	gate := m.historyGate
+	entered := m.historyEntered
+	m.mu.Unlock()
+	if entered != nil {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+	}
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := append([]protocol.SessionInfo(nil), m.sessions...)
+	out = append(out, m.history...)
+	return out, nil
+}
+func (m *mockBackend) SearchSessions(ctx context.Context, query string, limit, offset int) (protocol.SessionsResponse, error) {
+	all, err := m.ListSessionsWithStopped(ctx)
+	if err != nil {
+		return protocol.SessionsResponse{}, err
+	}
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q != "" {
+		filtered := make([]protocol.SessionInfo, 0, len(all))
+		for _, info := range all {
+			haystack := strings.ToLower(info.Name + " " + string(info.Agent) + " " +
+				info.Cwd + " " + info.ID + " " + string(info.Status) + " " + info.Branch)
+			if strings.Contains(haystack, q) {
+				filtered = append(filtered, info)
+			}
+		}
+		all = filtered
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	if offset > len(all) {
+		offset = len(all)
+	}
+	end := offset + limit
+	if end > len(all) {
+		end = len(all)
+	}
+	return protocol.SessionsResponse{Sessions: all[offset:end], Total: len(all), HasMore: end < len(all)}, nil
+}
 func (m *mockBackend) CreateSession(ctx context.Context, req protocol.CreateSessionRequest) (protocol.SessionInfo, error) {
 	m.mu.Lock()
 	m.createReqs = append(m.createReqs, req)
@@ -183,7 +427,14 @@ func (m *mockBackend) CreateSession(ctx context.Context, req protocol.CreateSess
 		return protocol.SessionInfo{}, err
 	}
 	info := protocol.SessionInfo{ID: fmt.Sprintf("s-%d", len(m.sessions)+1), Agent: req.Agent,
+		Name: req.Name, Branch: req.WorktreeBranch,
 		Cwd: req.Cwd, ApprovalMode: req.ApprovalMode, Status: protocol.StatusIdle}
+	if req.WorktreeBranch != "" && req.Cwd != "" {
+		sanitized := strings.ReplaceAll(req.WorktreeBranch, "/", "-")
+		info.WorktreePath = strings.TrimSuffix(req.Cwd, "/") +
+			"/.amate-worktrees/" + sanitized
+		info.Cwd = info.WorktreePath
+	}
 	m.sessions = append(m.sessions, info)
 	return info, nil
 }
@@ -208,6 +459,10 @@ func (m *mockBackend) Events(ctx context.Context, id string, afterSeq int64) (pr
 	m.eventsAfter = append(m.eventsAfter, afterSeq)
 	m.eventsCtx = ctx
 	m.eventsCalls++
+	eventErr := m.eventsErr[id]
+	if eventErr != nil {
+		delete(m.eventsErr, id)
+	}
 	block := m.eventsBlock
 	m.eventsBlock = nil
 	done := m.eventsDone
@@ -228,6 +483,9 @@ func (m *mockBackend) Events(ctx context.Context, id string, afterSeq int64) (pr
 			}
 		}
 	}()
+	if eventErr != nil {
+		return protocol.EventsResponse{}, eventErr
+	}
 	if block != nil {
 		if m.eventsIgnoreCancel {
 			<-block
@@ -296,6 +554,42 @@ func (m *mockBackend) StreamEvents(ctx context.Context, id string, afterSeq int6
 		}
 	}
 }
+func (m *mockBackend) SendPromptImages(ctx context.Context, id, message string, steer bool, images []protocol.ImageAttachment) error {
+	m.mu.Lock()
+	m.promptImages = append(m.promptImages, len(images))
+	m.mu.Unlock()
+	return m.SendPrompt(ctx, id, message, steer)
+}
+
+func (m *mockBackend) UploadImage(ctx context.Context, id, name, mimeType, data string) (protocol.ImageAttachment, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.uploadImageErr != nil {
+		return protocol.ImageAttachment{}, m.uploadImageErr
+	}
+	m.imageSeq++
+	att := protocol.ImageAttachment{ID: fmt.Sprintf("img-%d", m.imageSeq), Name: name, MimeType: mimeType, Size: int64(len(data))}
+	if m.images == nil {
+		m.images = map[string][]byte{}
+	}
+	raw, err := base64.StdEncoding.DecodeString(data)
+	if err != nil {
+		raw = []byte(data)
+	}
+	m.images[att.ID] = raw
+	return att, nil
+}
+
+func (m *mockBackend) GetImage(ctx context.Context, id, imageID string) ([]byte, string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	raw, ok := m.images[imageID]
+	if !ok {
+		return nil, "", os.ErrNotExist
+	}
+	return raw, "image/png", nil
+}
+
 func (m *mockBackend) SendPrompt(ctx context.Context, id, message string, steer bool) error {
 	m.mu.Lock()
 	m.prompts = append(m.prompts, id+":"+message)
@@ -340,9 +634,21 @@ func (m *mockBackend) Snapshot(ctx context.Context, id string) (string, error) {
 	if gate != nil {
 		<-gate
 	}
+	m.mu.Lock()
+	err := m.snapErr
+	m.mu.Unlock()
+	if err != nil {
+		return "", err
+	}
 	return m.snapshot, nil
 }
 func (m *mockBackend) Diff(ctx context.Context, id string) (protocol.WorkspaceDiff, error) {
+	m.mu.Lock()
+	err := m.diffErr
+	m.mu.Unlock()
+	if err != nil {
+		return protocol.WorkspaceDiff{}, err
+	}
 	if g := m.diffGate; g != nil && g.once.Add(1) == 1 {
 		close(g.entered)
 		<-g.release
@@ -411,7 +717,11 @@ func (m *mockBackend) GitStatus(ctx context.Context, sessionID string) (protocol
 func (m *mockBackend) DiffScoped(ctx context.Context, sessionID string, staged bool, path string) (protocol.WorkspaceDiff, error) {
 	m.mu.Lock()
 	m.gitDiffs = append(m.gitDiffs, gitDiffCall{sid: sessionID, staged: staged, path: path})
+	err := m.diffScopedErr
 	m.mu.Unlock()
+	if err != nil {
+		return protocol.WorkspaceDiff{}, err
+	}
 	d := m.diff
 	p := fmt.Sprintf("@@ %s patch", path)
 	if staged {
@@ -428,8 +738,9 @@ func (m *mockBackend) GitStage(ctx context.Context, sessionID string, req protoc
 	m.mu.Lock()
 	m.gitRequests = append(m.gitRequests, req)
 	m.gitOps = append(m.gitOps, gitOp{op: "stage", sid: sessionID, paths: req.Paths, all: req.All})
+	err := m.gitStageErr
 	m.mu.Unlock()
-	return nil
+	return err
 }
 func (m *mockBackend) GitUnstage(ctx context.Context, sessionID string, req protocol.GitPathsRequest) error {
 	m.mu.Lock()
@@ -458,8 +769,68 @@ func (m *mockBackend) GitCommit(ctx context.Context, sessionID, message string) 
 func (m *mockBackend) GitLog(ctx context.Context, sessionID string, limit int) (protocol.GitLogResponse, error) {
 	return m.gitLog, nil
 }
+func (m *mockBackend) GitBranches(ctx context.Context, sessionID string) (protocol.GitBranchesResponse, error) {
+	return protocol.GitBranchesResponse{Cwd: "/repo", IsRepo: true, Branch: m.gitLog.Branch,
+		Local: []string{"main", "feature"}, Remotes: []string{"origin/main"}}, nil
+}
+func (m *mockBackend) GitCheckout(ctx context.Context, sessionID string, req protocol.GitCheckoutRequest) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.gitOps = append(m.gitOps, gitOp{op: "checkout", sid: sessionID, paths: []string{req.Branch}})
+	m.gitLog.Branch = req.Branch
+	return nil
+}
+func (m *mockBackend) GitCommitDetail(ctx context.Context, sessionID, hash string) (protocol.GitCommitDetailResponse, error) {
+	res := protocol.GitCommitDetailResponse{Patch: "@@ -1 +1 @@\n-old\n+new", Files: []protocol.DiffFile{{
+		Path: "main.go", Added: 1, Removed: 1, Patch: "@@ -1 +1 @@\n-old\n+new",
+	}}}
+	for _, c := range m.gitLog.Commits {
+		if c.Hash == hash || c.ShortHash == hash {
+			res.Commit = c
+			break
+		}
+	}
+	return res, nil
+}
 func (m *mockBackend) HostInfo(ctx context.Context) (protocol.HostInfo, error) {
 	return m.hostInfo, nil
+}
+func (m *mockBackend) SkillStatus(ctx context.Context) (protocol.SkillStatus, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.skillStatusCalls++
+	return m.skillStatus, m.skillErr
+}
+func (m *mockBackend) InstallSkill(ctx context.Context) (protocol.SkillStatus, error) {
+	m.mu.Lock()
+	m.installCalls++
+	gate := m.installGate
+	entered := m.installEntered
+	err := m.installSkillErr
+	m.mu.Unlock()
+	if entered != nil {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+	}
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return protocol.SkillStatus{}, ctx.Err()
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err != nil {
+		return protocol.SkillStatus{}, err
+	}
+	m.skillStatus = protocol.SkillStatus{Status: "installed", Path: m.skillStatus.Path}
+	if m.skillStatus.Path == "" {
+		m.skillStatus.Path = "/home/user/.agents/skills/amate/SKILL.md"
+	}
+	return m.skillStatus, nil
 }
 func (m *mockBackend) FSDirs(ctx context.Context, path string) (protocol.FSDirsResponse, error) {
 	m.mu.Lock()

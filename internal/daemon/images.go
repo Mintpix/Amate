@@ -1,0 +1,168 @@
+//go:build !android && !ios
+
+package daemon
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"amate/internal/protocol"
+)
+
+const maxImageBytes = 8 << 20
+
+func imageExtension(mime string) (string, bool) {
+	switch mime {
+	case "image/png":
+		return ".png", true
+	case "image/jpeg":
+		return ".jpg", true
+	case "image/gif":
+		return ".gif", true
+	case "image/webp":
+		return ".webp", true
+	default:
+		return "", false
+	}
+}
+
+func validateImageBytes(data []byte, declared string) (string, error) {
+	if len(data) == 0 {
+		return "", errors.New("image is empty")
+	}
+	if len(data) > maxImageBytes {
+		return "", fmt.Errorf("image exceeds %d MiB limit", maxImageBytes>>20)
+	}
+	detected := http.DetectContentType(data)
+	if detected == "application/octet-stream" || detected == "text/plain; charset=utf-8" {
+		if len(data) >= 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP" {
+			detected = "image/webp"
+		}
+	}
+	if _, ok := imageExtension(detected); !ok {
+		return "", errors.New("unsupported image format (use PNG, JPEG, GIF or WebP)")
+	}
+	if declared != "" && declared != detected {
+		return "", fmt.Errorf("image content is %s, not %s", detected, declared)
+	}
+	return detected, nil
+}
+
+func (s *Store) sessionImagesDir(id string) (string, error) {
+	if err := validID(id); err != nil {
+		return "", err
+	}
+	dir := filepath.Join(s.dir, "sessions", id, "images")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
+func (s *Store) saveImage(sessionID, name, mimeType, encoded string) (protocol.ImageAttachment, error) {
+	raw, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return protocol.ImageAttachment{}, errors.New("image data is not valid base64")
+	}
+	mime, err := validateImageBytes(raw, mimeType)
+	if err != nil {
+		return protocol.ImageAttachment{}, err
+	}
+	ext, _ := imageExtension(mime)
+	tok := make([]byte, 12)
+	if _, err := rand.Read(tok); err != nil {
+		return protocol.ImageAttachment{}, err
+	}
+	id := hex.EncodeToString(tok)
+	dir, err := s.sessionImagesDir(sessionID)
+	if err != nil {
+		return protocol.ImageAttachment{}, err
+	}
+	if err := os.WriteFile(filepath.Join(dir, id+ext), raw, 0o644); err != nil {
+		return protocol.ImageAttachment{}, err
+	}
+	clean := filepath.Base(strings.ReplaceAll(name, "\\", "/"))
+	if clean == "." || clean == "/" || clean == "" {
+		clean = "image" + ext
+	}
+	return protocol.ImageAttachment{ID: id, Name: clean, MimeType: mime, Size: int64(len(raw))}, nil
+}
+
+func (s *Store) loadImage(sessionID, id string) (protocol.ImageAttachment, []byte, error) {
+	if err := validID(sessionID); err != nil {
+		return protocol.ImageAttachment{}, nil, err
+	}
+	if err := validID(id); err != nil {
+		return protocol.ImageAttachment{}, nil, err
+	}
+	dir, err := s.sessionImagesDir(sessionID)
+	if err != nil {
+		return protocol.ImageAttachment{}, nil, err
+	}
+	matches, _ := filepath.Glob(filepath.Join(dir, id+".*"))
+	for _, path := range matches {
+		ext := filepath.Ext(path)
+		mime := ""
+		for _, m := range []string{"image/png", "image/jpeg", "image/gif", "image/webp"} {
+			if e, _ := imageExtension(m); e == ext {
+				mime = m
+				break
+			}
+		}
+		if mime == "" {
+			continue
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return protocol.ImageAttachment{}, nil, err
+		}
+		return protocol.ImageAttachment{ID: id, Name: "image" + ext, MimeType: mime, Size: int64(len(raw))}, raw, nil
+	}
+	return protocol.ImageAttachment{}, nil, os.ErrNotExist
+}
+
+func (s *Server) uploadImage(w http.ResponseWriter, r *http.Request) {
+	var req protocol.ImageUploadRequest
+	if err := s.decode(r, &req); err != nil {
+		s.err(w, http.StatusBadRequest, "invalid image upload")
+		return
+	}
+	att, err := s.mgr.UploadImage(r.PathValue("id"), req.Name, req.MimeType, req.Data)
+	if err != nil {
+		s.err(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.writeJSON(w, http.StatusOK, att)
+}
+
+func (s *Server) getImage(w http.ResponseWriter, r *http.Request) {
+	att, raw, err := s.mgr.LoadImage(r.PathValue("id"), r.PathValue("imageID"))
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", att.MimeType)
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	http.ServeContent(w, r, att.Name, time.Time{}, bytes.NewReader(raw))
+}
+
+func (s *Store) imagePayload(sessionID string, att protocol.ImageAttachment) (protocol.ImageAttachment, error) {
+	meta, raw, err := s.loadImage(sessionID, att.ID)
+	if err != nil {
+		return protocol.ImageAttachment{}, err
+	}
+	if att.Name != "" {
+		meta.Name = att.Name
+	}
+	meta.Data = base64.StdEncoding.EncodeToString(raw)
+	return meta, nil
+}

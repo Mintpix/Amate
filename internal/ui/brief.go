@@ -83,14 +83,14 @@ func (a *App) briefInspector() {
 func (a *App) briefReadView(tv *ThreadView) {
 	bv := tv.BriefUI
 	ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
-		ui.Text("Brief").Style(s.FontSize(14), s.FontWeight(s.Semibold), s.Grow(1))
+		ui.Text(T("Brief")).Style(s.FontSize(14), s.FontWeight(s.Semibold), s.Grow(1))
 		ghostPillButton("New brief").OnClick(func() { a.openBriefEditor(tv, nil) })
 		ui.Show(func() bool { return tv.Brief.Get() != nil }, func() {
 			ghostPillButton("Edit").OnClick(func() { a.openBriefEditor(tv, tv.Brief.Get()) })
 		})
 	})
 	ui.Show(func() bool { return tv.Brief.Get() == nil }, func() {
-		ui.Text("No brief selected for this session yet. Create one to hand off the goal, plan and acceptance criteria.").
+		ui.Text(T("No brief selected for this session yet. Create one to hand off the goal, plan and acceptance criteria.")).
 			Style(muted)
 	}, func() {
 		ui.Dynamic(func() {
@@ -107,7 +107,7 @@ func (a *App) briefReadView(tv *ThreadView) {
 					markdown.View(b.PlanMarkdown, a.briefMarkdownOptions())
 				}
 				if len(b.AcceptanceCriteria) > 0 {
-					ui.Text("Acceptance").Style(gitSectionStyle)
+					ui.Text(T("Acceptance")).Style(gitSectionStyle)
 					for i, c := range b.AcceptanceCriteria {
 						ui.Row().Style(s.Gap(6)).Children(func() {
 							ui.Icon(iconCheck).Style(s.Width(12), s.Height(12),
@@ -122,7 +122,7 @@ func (a *App) briefReadView(tv *ThreadView) {
 	ui.Show(func() bool { return len(bv.List.Get()) > 0 }, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Gap(4), s.Padding(8, 0, 0, 0),
 			s.BorderWidth(s.Pad(1, 0, 0, 0)), s.BorderColor(borderColor)).Children(func() {
-			ui.Text("Saved briefs").Style(gitSectionStyle)
+			ui.Text(T("Saved briefs")).Style(gitSectionStyle)
 			ui.For(bv.List, func(b protocol.Brief) string { return b.ID }, func(b protocol.Brief) {
 				bb := b
 				selected := func() bool {
@@ -143,7 +143,7 @@ func (a *App) briefReadView(tv *ThreadView) {
 							ui.Text(bb.Goal).Style(smallMuted, s.SingleLine(true), s.Ellipsis("…"))
 						}
 					})
-					ghostPillButton("Open").Label("Open brief " + bb.Title).OnClick(func() {
+					ghostPillButton("Open").Label(Tf("Open brief %s", bb.Title)).OnClick(func() {
 						tv.Brief.Set(&bb)
 						bv.Notice.Set("")
 						bv.Err.Set("")
@@ -200,21 +200,21 @@ func (a *App) briefEditor(tv *ThreadView) {
 	if bv.EditID.Get() != "" {
 		heading = "Edit brief"
 	}
-	ui.Text(heading).Style(s.FontWeight(s.Semibold))
-	title := ui.TextInput(bv.Title).Placeholder("Brief title")
-	title.Label("Brief title")
+	ui.Text(T(heading)).Style(s.FontWeight(s.Semibold))
+	title := ui.TextInput(bv.Title).Placeholder(T("Brief title"))
+	title.Label(T("Brief title"))
 	title.Style(s.Width(s.Fill))
-	goal := ui.TextInput(bv.Goal).Placeholder("Goal (optional)")
-	goal.Label("Brief goal")
+	goal := ui.TextInput(bv.Goal).Placeholder(T("Goal (optional)"))
+	goal.Label(T("Brief goal"))
 	goal.Style(s.Width(s.Fill))
-	plan := ui.TextArea(bv.Plan).Placeholder("Plan Markdown").Lines(3, 10)
-	plan.Label("Brief plan")
+	plan := ui.TextArea(bv.Plan).Placeholder(T("Plan Markdown")).Lines(3, 10)
+	plan.Label(T("Brief plan"))
 	plan.Style(s.Width(s.Fill), s.MinHeight(90))
-	crit := ui.TextArea(bv.Criteria).Placeholder("One acceptance criterion per line")
-	crit.Label("Acceptance criteria")
+	crit := ui.TextArea(bv.Criteria).Placeholder(T("One acceptance criterion per line"))
+	crit.Label(T("Acceptance criteria"))
 	crit.Style(s.Width(s.Fill), s.MinHeight(70))
 	ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
-		ui.PrimaryButton("Save brief").Disabled(func() bool { return bv.Busy.Get() }).OnClick(func() {
+		primaryButton("Save brief").Disabled(func() bool { return bv.Busy.Get() }).OnClick(func() {
 			a.saveBrief(tv)
 		})
 		ghostPillButton("Cancel").OnClick(func() {

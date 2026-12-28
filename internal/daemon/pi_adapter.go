@@ -89,6 +89,7 @@ type pendingPrompt struct {
 	message  string
 	steer    bool
 	starting bool
+	images   []protocol.ImageAttachment
 }
 
 type pendingUI struct {
@@ -1182,7 +1183,7 @@ func (a *piAdapter) handlePromptResponse(pp *pendingPrompt, resp rpcResponse) {
 		a.clearPromptStarting(pp)
 		return
 	}
-	a.emit(protocol.Event{Type: protocol.EventUserMessage, Text: pp.message})
+	a.emit(protocol.Event{Type: protocol.EventUserMessage, Text: pp.message, Images: pp.images})
 	var detail string
 	var emitProgress bool
 	a.mu.Lock()
@@ -1250,6 +1251,11 @@ func (a *piAdapter) handlePromptResponse(pp *pendingPrompt, resp rpcResponse) {
 // starting a run — emit turn.done so callers don't wait on
 // agent_settled that will never come.
 func (a *piAdapter) SendPrompt(ctx context.Context, message string, steer bool) error {
+	return a.SendPromptImages(ctx, message, steer, nil)
+}
+
+// SendPromptImages sends pi's prompt command with optional image blocks.
+func (a *piAdapter) SendPromptImages(ctx context.Context, message string, steer bool, images []protocol.ImageAttachment) error {
 	a.mu.Lock()
 	starting := !a.runActive && !a.promptStarting
 	if starting {
@@ -1259,18 +1265,32 @@ func (a *piAdapter) SendPrompt(ctx context.Context, message string, steer bool) 
 		a.promptStarting = true
 	}
 	a.mu.Unlock()
-	rec := map[string]any{
-		"type": "prompt", "message": message, "id": a.nextID("req"),
-	}
-	if steer {
-		rec["streamingBehavior"] = "steer"
-	}
-	pp := &pendingPrompt{message: message, steer: steer, starting: starting}
+	rec, meta := piPromptPayload(message, steer, a.nextID("req"), images)
+	pp := &pendingPrompt{message: message, steer: steer, starting: starting, images: meta}
 	if _, err := a.commandWith(ctx, rec, pp); err != nil {
 		a.clearPromptStarting(pp)
 		return err
 	}
 	return nil
+}
+
+func piPromptPayload(message string, steer bool, id string, images []protocol.ImageAttachment) (map[string]any, []protocol.ImageAttachment) {
+	rec := map[string]any{"type": "prompt", "message": message, "id": id}
+	if steer {
+		rec["streamingBehavior"] = "steer"
+	}
+	meta := make([]protocol.ImageAttachment, 0, len(images))
+	if len(images) > 0 {
+		blocks := make([]map[string]string, 0, len(images))
+		for _, im := range images {
+			blocks = append(blocks, map[string]string{"type": "image", "data": im.Data, "mimeType": im.MimeType})
+			m := im
+			m.Data = ""
+			meta = append(meta, m)
+		}
+		rec["images"] = blocks
+	}
+	return rec, meta
 }
 
 // Abort sends the abort command, which returns once the session is idle.

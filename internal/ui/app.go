@@ -59,20 +59,24 @@ type App struct {
 	workCancel context.CancelFunc
 
 	// Signals the view binds.
-	daemonURLIn   *ui.Signal[string]
-	tokenIn       *ui.Signal[string]
-	cwdIn         *ui.Signal[string]
-	composer      *ui.Signal[string]
-	approvalIn    map[string]*ui.Signal[string]
-	agentSel      *ui.Signal[int]
-	manualAppr    *ui.Signal[bool]
-	newAgentSel   *ui.Signal[int]
-	newManualAppr *ui.Signal[bool]
-	newSessErr    *ui.Signal[string]
-	newSessBusy   *ui.Signal[bool]
-	newSessSeq    int
-	newSessCancel context.CancelFunc
-	newSessDone   chan struct{} // optional test seam: closed after create post is queued
+	daemonURLIn    *ui.Signal[string]
+	tokenIn        *ui.Signal[string]
+	cwdIn          *ui.Signal[string]
+	composer       *ui.Signal[string]
+	approvalIn     map[string]*ui.Signal[string]
+	agentSel       *ui.Signal[int]
+	manualAppr     *ui.Signal[bool]
+	newAgentSel    *ui.Signal[int]
+	newManualAppr  *ui.Signal[bool]
+	newSessName    *ui.Signal[string]
+	newSessWT      *ui.Signal[bool]
+	newSessBranch  *ui.Signal[string]
+	newSessBaseRef *ui.Signal[string]
+	newSessErr     *ui.Signal[string]
+	newSessBusy    *ui.Signal[bool]
+	newSessSeq     int
+	newSessCancel  context.CancelFunc
+	newSessDone    chan struct{} // optional test seam: closed after create post is queued
 
 	connErr        *ui.Signal[string]
 	persistErr     *ui.Signal[string] // a save that failed after a live connect
@@ -97,6 +101,70 @@ type App struct {
 
 	sessionsSeq int
 	needsSeq    int
+
+	historyOpen      *ui.Signal[bool]
+	historyQuery     *ui.Signal[string]
+	historyList      *ui.Signal[[]protocol.SessionInfo]
+	historyBusy      *ui.Signal[bool]
+	historyErr       *ui.Signal[string]
+	historyMore      *ui.Signal[bool]
+	historyLoading   *ui.Signal[bool]
+	completionItems  *ui.Signal[[]string]
+	completionWatch  bool
+	completionFiles  []string
+	shortcutSigs     map[string]*ui.Signal[ui.KeyShortcut]
+	shortcutRev      *ui.Signal[int]
+	pendingImages    *ui.Signal[[]protocol.ImageAttachment]
+	imageRev         *ui.Signal[int]
+	imagePreview     *ui.Signal[imagePreviewState]
+	imagePreviewOpen *ui.Signal[bool]
+	imageCache       map[string]*ui.Bitmap
+	imageLoading     map[string]bool
+	imageErr         map[string]bool
+	onPickImages     func() ([]PickedImage, error)
+	editorNameIn     *ui.Signal[string]
+	editorCmdIn      *ui.Signal[string]
+	fmOpenIn         *ui.Signal[string]
+	fmRevealIn       *ui.Signal[string]
+	openAtLogin      *ui.Signal[bool]
+	keepServerRun    *ui.Signal[bool]
+	adminNotice      *ui.Signal[string]
+	editorsVer       *ui.Signal[int]
+	onOpenAtLogin    func(bool)
+	onRestartServer  func()
+	onKeepServer     func(bool)
+	historySeq       int
+	retainedHistory  map[string]bool
+
+	paletteOpen  *ui.Signal[bool]
+	paletteQuery *ui.Signal[string]
+	paletteIndex *ui.Signal[int]
+
+	// Workspace lifecycle dialogs: create, clone, rename, pin, open in.
+	wsDialogOpen       *ui.Signal[bool]
+	quitPrompt         *ui.Signal[bool]
+	quitReason         *ui.Signal[string]
+	onQuit             func()
+	wsCloneURL         *ui.Signal[string]
+	wsCloneParent      *ui.Signal[string]
+	wsMkdirName        *ui.Signal[string]
+	wsMkdirParent      *ui.Signal[string]
+	wsBusy             *ui.Signal[bool]
+	wsErr              *ui.Signal[string]
+	wsRenameOpen       *ui.Signal[bool]
+	wsRenameTarget     *ui.Signal[config.WorkspaceConfig]
+	wsRenameIn         *ui.Signal[string]
+	wsRenameErr        *ui.Signal[string]
+	wsOpenInOpen       *ui.Signal[bool]
+	wsOpenInTarget     *ui.Signal[config.WorkspaceConfig]
+	wsOpenInErr        *ui.Signal[string]
+	wsOpenInVer        *ui.Signal[int]
+	wsOpenInBusy       *ui.Signal[bool]
+	wsOpenTargets      []protocol.OpenTarget
+	dirReturnWS        bool
+	dirStartOverride   string
+	settingsSearch     *ui.Signal[string]
+	settingsFocusLabel *ui.Signal[string]
 
 	drawerOpen *ui.Signal[bool]
 	sheetOpen  *ui.Signal[bool]
@@ -140,6 +208,7 @@ type App struct {
 	sidebarMeta    map[string]string
 	dirOpen        *ui.Signal[bool]
 	dirPath        *ui.Signal[string]
+	dirEntry       *ui.Signal[string]
 	dirParent      *ui.Signal[string]
 	dirFilter      *ui.Signal[string]
 	dirErr         *ui.Signal[string]
@@ -149,6 +218,7 @@ type App struct {
 	dirEntries     *ui.Signal[[]protocol.DirEntry]
 	dirRoots       *ui.Signal[[]protocol.DirRoot]
 	dirSeq         int
+	dirDirty       bool // the user edited the path field after the load began
 	dirReturnNew   bool
 	dirLastDone    chan struct{}
 	dirTarget      string
@@ -170,22 +240,47 @@ type App struct {
 	densitySel    *ui.Signal[int]
 	fontSel       *ui.Signal[int]
 	// Agents settings: host diagnostics + executable overrides.
-	hostInfo           *ui.Signal[*protocol.HostInfo]
-	hostInfoErr        *ui.Signal[string]
-	hostInfoSeq        int
+	hostInfo        *ui.Signal[*protocol.HostInfo]
+	hostInfoErr     *ui.Signal[string]
+	hostInfoSeq     int
+	skillInfo       *ui.Signal[protocol.SkillStatus]
+	skillBusy       *ui.Signal[bool]
+	skillInstalling *ui.Signal[bool]
+	skillErr        *ui.Signal[string]
+	skillNotice     *ui.Signal[string]
+	skillSeq        int
+	// In-app updater state (title-bar pill + Settings -> About).
+	updater            AppUpdater
+	autoUpdateCheck    *ui.Signal[bool]
+	updateBusy         *ui.Signal[bool]
+	updateErr          *ui.Signal[string]
+	updateInfo         *ui.Signal[*UpdateInfo]
+	updateState        *ui.Signal[string]
+	updateProgress     *ui.Signal[string]
+	updateRolledBack   *ui.Signal[string]
+	startedUpdateCheck bool
+	updateCheckSeq     int
 	piPathIn           *ui.Signal[string]
 	agentPathMsg       *ui.Signal[string]
 	agentPathOK        *ui.Signal[bool]
 	agyPathIn          *ui.Signal[string]
 	onAgentPathsChange func(pi, agy string)
+	onNotify           func(id, title, body string)
+	notifiedStatus     map[string]protocol.SessionStatus
+	pendingOpenSession string
+	pendingOpenHost    string
+	notifySeq          int
+	notifyLookupQueued chan struct{}
 	// fontSizeSel is the persisted content zoom choice (12..18); the
 	// view applies it as a zoom factor.
 	fontSizeSel *ui.Signal[float32]
+	languageSel *ui.Signal[int]
 	// Extended preference signals (v0.2.10): code/terminal font size,
 	// reduced motion, composer/chat defaults, sidebar badges, cwd policy
 	// and reset/feedback state.
 	codeFontSel      *ui.Signal[float32]
 	reduceMotion     *ui.Signal[bool]
+	notificationsOn  *ui.Signal[bool]
 	sendShortcutSel  *ui.Signal[int]
 	autoScroll       *ui.Signal[bool]
 	expandThinking   *ui.Signal[bool]
@@ -194,6 +289,10 @@ type App struct {
 	showBranchStatus *ui.Signal[bool]
 	cwdStrategySel   *ui.Signal[int]
 	customCwdIn      *ui.Signal[string]
+	termShellIn      *ui.Signal[string]
+	termFontIn       *ui.Signal[string]
+	optionAsMeta     *ui.Signal[bool]
+	copyOnSelect     *ui.Signal[bool]
 	resetArmed       *ui.Signal[bool]
 	settingsNotice   *ui.Signal[string]
 	hostTesting      *ui.Signal[string]
@@ -231,92 +330,140 @@ type streamCtl struct {
 // SetBackend in tests, then show View.
 func NewApp() *App {
 	a := &App{
-		md:             markdown.Options{WrapCode: true},
-		daemonURLIn:    ui.NewSignal(""),
-		endpointIn:     ui.NewSignal(""),
-		tokenIn:        ui.NewSignal(""),
-		cwdIn:          ui.NewSignal(""),
-		composer:       ui.NewSignal(""),
-		approvalIn:     map[string]*ui.Signal[string]{},
-		agentSel:       ui.NewSignal(0),
-		manualAppr:     ui.NewSignal(false),
-		newAgentSel:    ui.NewSignal(0),
-		newManualAppr:  ui.NewSignal(false),
-		newSessErr:     ui.NewSignal(""),
-		newSessBusy:    ui.NewSignal(false),
-		connErr:        ui.NewSignal(""),
-		persistErr:     ui.NewSignal(""),
-		actionErr:      ui.NewSignal(""),
-		actionCanRetry: ui.NewSignal(false),
-		connDetail:     ui.NewSignal(""),
-		connState:      ui.NewSignal("setup"),
-		hostName:       ui.NewSignal(""),
-		connectedURL:   ui.NewSignal(""),
-		online:         ui.NewSignal(false),
-		sessionsErr:    ui.NewSignal(""),
-		needsErr:       ui.NewSignal(""),
-		sessions:       ui.NewSignalFunc([]protocol.SessionInfo(nil), nil),
-		sessionsVer:    ui.NewSignal(0),
-		sidebarMeta:    map[string]string{},
-		needsYou:       ui.NewSignalFunc([]protocol.NeedsYouItem(nil), nil),
-		activeID:       ui.NewSignal(""),
-		threadsVer:     ui.NewSignal(0),
-		drawerOpen:     ui.NewSignal(false),
-		sheetOpen:      ui.NewSignal(false),
-		sheetPane:      ui.NewSignal(paneNone),
-		inspector:      ui.NewSignal(paneNone),
-		darkMode:       ui.NewSignal(true),
-		connectDlg:     ui.NewSignal(false),
-		newSessDlg:     ui.NewSignal(false),
-		leftOpen:       ui.NewSignal(true),
-		sidebarWidth:   ui.NewSignal(float32(248)),
-		inspWidth:      ui.NewSignal(float32(320)),
-		winSize:        ui.NewSignal(ui.Size{}),
-		settingsOpen:   ui.NewSignal(false),
-		settingsTab:    ui.NewSignal(0),
-		offlineDetail:  ui.NewSignal(false),
-		hostKey:        ui.NewSignal(""),
-		workspacesVer:  ui.NewSignal(0),
-		sidebarGrouped: ui.NewSignal(true),
-		showNeedsYou:   ui.NewSignal(true),
-		dirOpen:        ui.NewSignal(false),
-		dirPath:        ui.NewSignal(""),
-		dirParent:      ui.NewSignal(""),
-		dirFilter:      ui.NewSignal(""),
-		dirErr:         ui.NewSignal(""),
-		dirMode:        ui.NewSignal(0),
-		dirLoading:     ui.NewSignal(false),
-		dirReady:       ui.NewSignal(false),
-		dirEntries:     ui.NewSignalFunc([]protocol.DirEntry(nil), nil),
-		dirRoots:       ui.NewSignalFunc([]protocol.DirRoot(nil), nil),
-		hostNameIn:     ui.NewSignal(""),
-		hostFormName:   ui.NewSignal(""),
-		hostFormURL:    ui.NewSignal(""),
-		hostFormToken:  ui.NewSignal(""),
-		hostsVer:       ui.NewSignal(0),
-		editHostID:     ui.NewSignal(""),
-		hostFormErr:    ui.NewSignal(""),
-		themeSel:       ui.NewSignal(0),
-		themeName:      ui.NewSignal("github-dark"),
-		themeKey:       ui.NewSignal(0),
-		density:        "comfortable",
-		densitySel:     ui.NewSignal(0),
-		fontSel:        ui.NewSignal(2),
-		hostTest:       ui.NewSignal(""),
-		hostInfo:       ui.NewSignal(&protocol.HostInfo{}),
-		hostInfoErr:    ui.NewSignal(""),
-		piPathIn:       ui.NewSignal(""),
-		agentPathMsg:   ui.NewSignal(""),
-		agentPathOK:    ui.NewSignal(false),
-		agyPathIn:      ui.NewSignal(""),
-		fontSizeSel:    ui.NewSignal(float32(14)),
-		onboardErr:     ui.NewSignal(""),
-		threads:        map[string]*SessionThread{},
-		views:          map[string]*ThreadView{},
-		drafts:         map[string]string{},
-		termWS:         map[string]*TerminalWorkspace{},
+		md:                 markdown.Options{WrapCode: true},
+		daemonURLIn:        ui.NewSignal(""),
+		endpointIn:         ui.NewSignal(""),
+		tokenIn:            ui.NewSignal(""),
+		cwdIn:              ui.NewSignal(""),
+		composer:           ui.NewSignal(""),
+		pendingImages:      ui.NewSignalFunc([]protocol.ImageAttachment(nil), nil),
+		imageRev:           ui.NewSignal(0),
+		imagePreview:       ui.NewSignal(imagePreviewState{}),
+		imagePreviewOpen:   ui.NewSignal(false),
+		imageCache:         map[string]*ui.Bitmap{},
+		imageLoading:       map[string]bool{},
+		imageErr:           map[string]bool{},
+		approvalIn:         map[string]*ui.Signal[string]{},
+		agentSel:           ui.NewSignal(0),
+		manualAppr:         ui.NewSignal(false),
+		newAgentSel:        ui.NewSignal(0),
+		newManualAppr:      ui.NewSignal(false),
+		newSessName:        ui.NewSignal(""),
+		newSessWT:          ui.NewSignal(false),
+		newSessBranch:      ui.NewSignal(""),
+		newSessBaseRef:     ui.NewSignal(""),
+		newSessErr:         ui.NewSignal(""),
+		newSessBusy:        ui.NewSignal(false),
+		connErr:            ui.NewSignal(""),
+		persistErr:         ui.NewSignal(""),
+		actionErr:          ui.NewSignal(""),
+		actionCanRetry:     ui.NewSignal(false),
+		connDetail:         ui.NewSignal(""),
+		connState:          ui.NewSignal("setup"),
+		hostName:           ui.NewSignal(""),
+		connectedURL:       ui.NewSignal(""),
+		online:             ui.NewSignal(false),
+		sessionsErr:        ui.NewSignal(""),
+		needsErr:           ui.NewSignal(""),
+		sessions:           ui.NewSignalFunc([]protocol.SessionInfo(nil), nil),
+		sessionsVer:        ui.NewSignal(0),
+		sidebarMeta:        map[string]string{},
+		historyOpen:        ui.NewSignal(false),
+		historyQuery:       ui.NewSignal(""),
+		historyList:        ui.NewSignalFunc([]protocol.SessionInfo(nil), nil),
+		historyBusy:        ui.NewSignal(false),
+		historyErr:         ui.NewSignal(""),
+		historyMore:        ui.NewSignal(false),
+		historyLoading:     ui.NewSignal(false),
+		completionItems:    ui.NewSignalFunc([]string(nil), nil),
+		retainedHistory:    map[string]bool{},
+		paletteOpen:        ui.NewSignal(false),
+		paletteQuery:       ui.NewSignal(""),
+		paletteIndex:       ui.NewSignal(0),
+		wsDialogOpen:       ui.NewSignal(false),
+		quitPrompt:         ui.NewSignal(false),
+		quitReason:         ui.NewSignal(""),
+		wsCloneURL:         ui.NewSignal(""),
+		wsCloneParent:      ui.NewSignal(""),
+		wsMkdirName:        ui.NewSignal(""),
+		wsMkdirParent:      ui.NewSignal(""),
+		wsBusy:             ui.NewSignal(false),
+		wsErr:              ui.NewSignal(""),
+		wsRenameOpen:       ui.NewSignal(false),
+		wsRenameTarget:     ui.NewSignal(config.WorkspaceConfig{}),
+		wsRenameIn:         ui.NewSignal(""),
+		wsRenameErr:        ui.NewSignal(""),
+		wsOpenInOpen:       ui.NewSignal(false),
+		wsOpenInTarget:     ui.NewSignal(config.WorkspaceConfig{}),
+		wsOpenInErr:        ui.NewSignal(""),
+		wsOpenInVer:        ui.NewSignal(0),
+		wsOpenInBusy:       ui.NewSignal(false),
+		settingsSearch:     ui.NewSignal(""),
+		settingsFocusLabel: ui.NewSignal(""),
+		needsYou:           ui.NewSignalFunc([]protocol.NeedsYouItem(nil), nil),
+		activeID:           ui.NewSignal(""),
+		threadsVer:         ui.NewSignal(0),
+		drawerOpen:         ui.NewSignal(false),
+		sheetOpen:          ui.NewSignal(false),
+		sheetPane:          ui.NewSignal(paneNone),
+		inspector:          ui.NewSignal(paneNone),
+		darkMode:           ui.NewSignal(true),
+		connectDlg:         ui.NewSignal(false),
+		newSessDlg:         ui.NewSignal(false),
+		leftOpen:           ui.NewSignal(true),
+		sidebarWidth:       ui.NewSignal(float32(248)),
+		inspWidth:          ui.NewSignal(float32(320)),
+		winSize:            ui.NewSignal(ui.Size{}),
+		settingsOpen:       ui.NewSignal(false),
+		settingsTab:        ui.NewSignal(0),
+		offlineDetail:      ui.NewSignal(false),
+		hostKey:            ui.NewSignal(""),
+		workspacesVer:      ui.NewSignal(0),
+		sidebarGrouped:     ui.NewSignal(true),
+		showNeedsYou:       ui.NewSignal(true),
+		dirOpen:            ui.NewSignal(false),
+		dirPath:            ui.NewSignal(""),
+		dirEntry:           ui.NewSignal(""),
+		dirParent:          ui.NewSignal(""),
+		dirFilter:          ui.NewSignal(""),
+		dirErr:             ui.NewSignal(""),
+		dirMode:            ui.NewSignal(0),
+		dirLoading:         ui.NewSignal(false),
+		dirReady:           ui.NewSignal(false),
+		dirEntries:         ui.NewSignalFunc([]protocol.DirEntry(nil), nil),
+		dirRoots:           ui.NewSignalFunc([]protocol.DirRoot(nil), nil),
+		hostNameIn:         ui.NewSignal(""),
+		hostFormName:       ui.NewSignal(""),
+		hostFormURL:        ui.NewSignal(""),
+		hostFormToken:      ui.NewSignal(""),
+		hostsVer:           ui.NewSignal(0),
+		editHostID:         ui.NewSignal(""),
+		hostFormErr:        ui.NewSignal(""),
+		themeSel:           ui.NewSignal(0),
+		themeName:          ui.NewSignal("github-dark"),
+		themeKey:           ui.NewSignal(0),
+		density:            "comfortable",
+		densitySel:         ui.NewSignal(0),
+		fontSel:            ui.NewSignal(2),
+		hostTest:           ui.NewSignal(""),
+		hostInfo:           ui.NewSignal(&protocol.HostInfo{}),
+		hostInfoErr:        ui.NewSignal(""),
+		piPathIn:           ui.NewSignal(""),
+		agentPathMsg:       ui.NewSignal(""),
+		agentPathOK:        ui.NewSignal(false),
+		agyPathIn:          ui.NewSignal(""),
+		fontSizeSel:        ui.NewSignal(float32(14)),
+		onboardErr:         ui.NewSignal(""),
+		threads:            map[string]*SessionThread{},
+		views:              map[string]*ThreadView{},
+		drafts:             map[string]string{},
+		termWS:             map[string]*TerminalWorkspace{},
 	}
 	a.initPreferenceSignals()
+	a.initShortcutSignals()
+	a.initAdminSignals()
+	a.initSkillSignals()
+	a.initUpdateSignals()
 	return a
 }
 
@@ -363,6 +510,7 @@ func (a *App) SetConfigStore(s *config.Store) {
 	idx := min(max(int(fs-12), 0), 6)
 	a.fontSel.Set(idx)
 	a.loadExtendedPrefs(s)
+	a.loadAutoUpdatePref(s)
 	a.reloadHosts()
 }
 
@@ -442,6 +590,10 @@ func (a *App) densitySize(comfortable, compact float32) float32 {
 // persisted pi/agy overrides to the in-process Local daemon.
 func (a *App) SetOnAgentPathsChange(fn func(pi, agy string)) { a.onAgentPathsChange = fn }
 
+// SetOnNotify registers the platform callback used to show a desktop
+// notification for a background session that needs attention.
+func (a *App) SetOnNotify(fn func(id, title, body string)) { a.onNotify = fn }
+
 // cfg returns the store, or nil.
 func (a *App) cfg() *config.Store { return a.cfgStore }
 
@@ -460,6 +612,17 @@ func (a *App) cfgSave(fn func(*config.Store) error) {
 // the in-app theme toggles — main.go uses it for the native window
 // appearance (a no-op on headless/Android where SetSource is absent).
 func (a *App) SetOnThemeChange(fn func(dark bool)) { a.onThemeChange = fn }
+
+// SetOnOpenAtLogin registers the host hook applying the start-at-login
+// preference.
+func (a *App) SetOnOpenAtLogin(fn func(bool)) { a.onOpenAtLogin = fn }
+
+// SetOnRestartServer registers the host hook restarting the local daemon.
+func (a *App) SetOnRestartServer(fn func()) { a.onRestartServer = fn }
+
+// SetOnKeepServerRunning registers the host hook applying the keep-server
+// preference, restarting the local daemon in detached or in-process mode.
+func (a *App) SetOnKeepServerRunning(fn func(bool)) { a.onKeepServer = fn }
 
 // SetLiveWindow marks a real window so the desktop terminal bridge may
 // load libghostty-vt. Headless tests never call it. Async work is
@@ -504,6 +667,9 @@ func (a *App) UpdateLocalEndpoint(url, token string) {
 
 // localAvailable reports whether a built-in Local host exists.
 func (a *App) localAvailable() bool { return a.localURL != "" }
+
+// LocalAvailable reports whether this build has a built-in local daemon.
+func (a *App) LocalAvailable() bool { return a.localURL != "" }
 
 func (a *App) live(gen int) bool { return gen == a.connGen && !a.closed }
 
@@ -675,6 +841,7 @@ func (a *App) Start() {
 		return
 	}
 	a.started = true
+	a.maybeAutoCheckUpdates()
 	if a.backend != nil {
 		a.begin(a.backend)
 		return

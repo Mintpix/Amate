@@ -60,4 +60,6 @@ var (
 	iconChevronLeft = iconSVG(`<path d="m10 12-4-4 4-4"/>`)
 	iconQuestion    = iconSVG(`<circle cx="8" cy="8" r="6.2"/><path d="M6.2 6.2a1.8 1.8 0 1 1 2.8 1.5c-.6.4-1 .8-1 1.5"/><circle cx="8" cy="11.6" r="0.45" fill="currentColor" stroke="none"/>`)
 	iconCopy        = iconSVG(`<rect x="5" y="5" width="8.5" height="8.5" rx="1.2"/><path d="M3 10.5V3.8A1.3 1.3 0 0 1 4.3 2.5h6.2"/>`)
+	iconHistory     = iconSVG(`<path d="M2.5 8a5.5 5.5 0 1 0 1.7-3.9L2.5 5.5"/><path d="M2.5 2.5v3h3"/><path d="M8 4.8V8l2.2 1.4"/>`)
+	iconSearch      = iconSVG(`<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/>`)
 )

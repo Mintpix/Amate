@@ -33,16 +33,16 @@ func (a *App) chatBody() {
 							s.LetterSpacing(-0.2))
 						ui.Text(func() string {
 							if a.online.Get() {
-								return "Choose a session, or create a new one."
+								return T("Choose a session, or create a new one.")
 							}
-							return "Connect to amated, then choose or create a session."
+							return T("Connect to amated, then choose or create a session.")
 						}).Style(muted)
 						ui.Row().Style(s.Gap(8)).Children(func() {
 							ui.Show(func() bool { return !a.online.Get() }, func() {
-								ui.PrimaryButton("Connect").OnClick(func() { a.connectDlg.Set(true) })
+								primaryButton("Connect").OnClick(a.openConnectDialog)
 							})
 							ui.Show(func() bool { return a.online.Get() }, func() {
-								ui.PrimaryButton("New session").OnClick(a.openNewSessionDialog)
+								primaryButton("New session").OnClick(a.openNewSessionDialog)
 							})
 						})
 					})
@@ -64,7 +64,12 @@ func (a *App) chatBody() {
 							ui.Show(func() bool {
 								return len(tv.Rows.Get()) == 0 && !a.threadRunning(id)
 							}, func() {
-								ui.Text("No messages yet. Send a prompt below.").Style(muted)
+								ui.Text(func() string {
+									if a.activeReadOnly() {
+										return T("No messages recorded in this conversation.")
+									}
+									return T("No messages yet. Send a prompt below.")
+								}).Style(muted)
 							}, func() {
 								ui.For(tv.Rows, func(r *ChatRow) string { return r.ID }, func(r *ChatRow) {
 									a.chatRow(r, id)
@@ -82,13 +87,13 @@ func (a *App) chatBody() {
 				return sc.MaxY()-sc.Y() > 12
 			}, func() {
 				ui.Column().Style(s.Align(s.Center), s.Width(s.Fill), s.Padding(4, 10, 0, 10)).Children(func() {
-					ui.ButtonBase().Label("Scroll to bottom").Style(s.Of(ghostPillStyle,
+					ui.ButtonBase().Label(T("Scroll to bottom")).Style(s.Of(ghostPillStyle,
 						s.Background(popoverColor), s.BorderWidth(1), s.BorderColor(borderColor),
 						s.Shadow(shadowFloating), s.Radius(999), s.Padding(4, 10))).
 						Tooltip("Jump to the newest message").
 						OnClick(func() { tv.ChatScroll.ScrollTo(0, math.MaxFloat32, ui.Smooth) }).Children(func() {
 						ui.Icon(iconChevronDown).Style(s.Width(11), s.Height(11))
-						ui.Text("Scroll to bottom").Style(s.SingleLine(true), s.FontSize(11))
+						ui.Text(T("Scroll to bottom")).Style(s.SingleLine(true), s.FontSize(11))
 					})
 				})
 			})
@@ -106,11 +111,26 @@ func (a *App) chatRow(r *ChatRow, sid string) {
 	case KindUser:
 		// Soft accent-tinted bubble with a hairline border, aligned right.
 		ui.Row().Style(s.Justify(s.End)).Children(func() {
-			ui.Text(r.Text).Selectable().Style(s.Padding(10, 14), s.Radius(14),
-				s.MaxWidth(580),
-				s.Background(accentSoftColor),
-				s.BorderWidth(1), s.BorderColor(borderColor),
-				s.Shadow(shadowSoft))
+			ui.Column().Style(s.Align(s.End), s.Gap(6), s.MaxWidth(580)).Children(func() {
+				ui.Show(func() bool { return r.Text.Get() != "" }, func() {
+					ui.Text(r.Text).Selectable().Style(s.Padding(10, 14), s.Radius(14),
+						s.MaxWidth(580),
+						s.Background(accentSoftColor),
+						s.BorderWidth(1), s.BorderColor(borderColor),
+						s.Shadow(shadowSoft))
+				})
+				ui.Dynamic(func() {
+					imgs := r.Images.Get()
+					if len(imgs) == 0 {
+						return
+					}
+					ui.Row().Style(s.Gap(6), s.Wrap(true), s.Justify(s.End)).Children(func() {
+						for _, im := range imgs {
+							a.imageThumb(sid, im, 160, 120)
+						}
+					})
+				})
+			})
 		})
 	case KindAssistant:
 		ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(4)).Children(func() {
@@ -123,15 +143,15 @@ func (a *App) chatRow(r *ChatRow, sid string) {
 				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End)).Children(func() {
 					ui.ButtonBase().Label(func() string {
 						if r.Copied.Get() {
-							return "Copied"
+							return T("Copied")
 						}
-						return "Copy"
+						return T("Copy")
 					}).Style(s.Dynamic(func() s.Attr {
 						if r.Copied.Get() {
 							return s.Of(ghostPillStyle, s.TextColor(successColor))
 						}
 						return ghostPillStyle
-					})).Tooltip("Copy reply").OnClick(func() { a.copyReply(r) }).Children(func() {
+					})).Tooltip(T("Copy reply")).OnClick(func() { a.copyReply(r) }).Children(func() {
 						ui.Dynamic(func() {
 							if r.Copied.Get() {
 								ui.Icon(iconCheck).Style(s.Width(11), s.Height(11))
@@ -141,9 +161,9 @@ func (a *App) chatRow(r *ChatRow, sid string) {
 						})
 						ui.Text(func() string {
 							if r.Copied.Get() {
-								return "Copied"
+								return T("Copied")
 							}
-							return "Copy"
+							return T("Copy")
 						}).Style(s.SingleLine(true))
 					})
 				})
@@ -167,9 +187,9 @@ func (a *App) chatRow(r *ChatRow, sid string) {
 				})
 				ui.Text(func() string {
 					if r.Streaming.Get() {
-						return "Thinking…"
+						return T("Thinking…")
 					}
-					return "Thinking"
+					return T("Thinking")
 				}).Style(s.FontSize(11), s.FontWeight(s.Semibold), muted)
 			})
 			ui.Show(r.Expanded, func() {
@@ -210,27 +230,27 @@ func (a *App) chatRow(r *ChatRow, sid string) {
 					s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
 				ui.ButtonBase().Label(func() string {
 					if r.Expanded.Get() {
-						return "Hide"
+						return T("Hide")
 					}
-					return "Show"
+					return T("Show")
 				}).Style(ghostPillStyle).OnClick(func() { r.Expanded.Set(!r.Expanded.Get()) }).Children(func() {
 					ui.Text(func() string {
 						if r.Expanded.Get() {
-							return "Hide"
+							return T("Hide")
 						}
-						return "Show"
+						return T("Show")
 					}).Style(s.SingleLine(true))
 				})
 			})
 			ui.Show(r.Expanded, func() {
-				ui.ScrollView().Label("Tool arguments").Style(s.Width(s.Fill), s.MaxHeight(120),
+				ui.ScrollView().Label(T("Tool arguments")).Style(s.Width(s.Fill), s.MaxHeight(120),
 					s.Background(deepTerminalBg), s.Radius(6)).Children(func() {
 					ui.Text(func() string { return prettyToolArgs(r.ToolArgs.Get()) }).Selectable().Style(
 						s.Font("monospace"), s.FontSize(11), s.Padding(8),
 						s.TextColor(terminalFg), s.Width(s.Fill))
 				})
 				ui.Show(r.ShowRaw, func() {
-					ui.ScrollView().Label("Tool output").Style(s.Width(s.Fill), s.MaxHeight(240)).Children(func() {
+					ui.ScrollView().Label(T("Tool output")).Style(s.Width(s.Fill), s.MaxHeight(240)).Children(func() {
 						ui.Text(func() string {
 							if r.Raw.Get() == "" {
 								return "(no raw record)"
@@ -239,7 +259,7 @@ func (a *App) chatRow(r *ChatRow, sid string) {
 						}).Selectable().Style(toolOutStyle, s.Width(s.Fill))
 					})
 				}, func() {
-					ui.ScrollView().Label("Tool output").Style(s.Width(s.Fill), s.MaxHeight(240)).Children(func() {
+					ui.ScrollView().Label(T("Tool output")).Style(s.Width(s.Fill), s.MaxHeight(240)).Children(func() {
 						ui.Text(func() string {
 							if r.ToolResult.Get() == "" {
 								return "(no output)"
@@ -251,15 +271,15 @@ func (a *App) chatRow(r *ChatRow, sid string) {
 				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 					ui.ButtonBase().Label(func() string {
 						if r.ShowRaw.Get() {
-							return "Pretty"
+							return T("Pretty")
 						}
-						return "Raw"
+						return T("Raw")
 					}).Style(ghostPillStyle).OnClick(func() { r.ShowRaw.Set(!r.ShowRaw.Get()) }).Children(func() {
 						ui.Text(func() string {
 							if r.ShowRaw.Get() {
-								return "Pretty"
+								return T("Pretty")
 							}
-							return "Raw"
+							return T("Raw")
 						}).Style(s.SingleLine(true))
 					})
 				})
@@ -272,7 +292,7 @@ func (a *App) chatRow(r *ChatRow, sid string) {
 			s.Shadow(shadowSoft)).Children(func() {
 			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 				ui.Icon(iconCheck).Style(s.Width(11), s.Height(11), s.TextColor(successColor))
-				ui.Text("Answered").Style(s.FontSize(10), s.FontWeight(s.Semibold),
+				ui.Text(T("Answered")).Style(s.FontSize(10), s.FontWeight(s.Semibold),
 					s.TextColor(successColor), s.LetterSpacing(0.2))
 				ui.Text(func() string { return approvalKindLabel(rec.Kind) }).Style(s.FontSize(10), muted)
 			})
@@ -284,20 +304,40 @@ func (a *App) chatRow(r *ChatRow, sid string) {
 			})
 		})
 	case KindError:
-		ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12), s.Radius(12), s.Gap(7),
-			s.BorderWidth(1), s.BorderColor(dangerColor.Alpha(0.45)),
-			s.Background(dangerSoftColor), s.Shadow(shadowSoft)).Children(func() {
-			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-				ui.Icon(iconAlert).Style(s.Width(13), s.Height(13), s.TextColor(dangerColor))
-				ui.Text("Error").Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(dangerColor))
-			})
-			ui.Text(func() string {
-				if msg := strings.TrimSpace(r.Text.Get()); msg != "" {
-					return msg
-				}
-				return "Agent turn failed"
-			}).Selectable().Style(s.FontSize(12), s.TextColor(s.Palette.Text),
-				s.Grow(1), s.MinWidth(0), s.Wrap(true))
+		a.chatErrorCard(r, sid)
+	default:
+		ui.Text(r.Text).Style(smallMuted)
+	}
+}
+
+// chatErrorCard renders a turn failure with retry and terminal actions
+// only when the thread is live; read-only history stays informational.
+func (a *App) chatErrorCard(r *ChatRow, sid string) {
+	ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12), s.Radius(12), s.Gap(7),
+		s.BorderWidth(1), s.BorderColor(dangerColor.Alpha(0.45)),
+		s.Background(dangerSoftColor), s.Shadow(shadowSoft)).Children(func() {
+		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+			ui.Icon(iconAlert).Style(s.Width(13), s.Height(13), s.TextColor(dangerColor))
+			ui.Text(T("Error")).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(dangerColor))
+		})
+		ui.Text(func() string {
+			if msg := strings.TrimSpace(r.Text.Get()); msg != "" {
+				return msg
+			}
+			return T("Agent turn failed")
+		}).Selectable().Style(s.FontSize(12), s.TextColor(s.Palette.Text),
+			s.Grow(1), s.MinWidth(0), s.Wrap(true))
+		ui.Show(func() bool {
+			a.threadsVer.Get()
+			if a.sessionReadOnly(sid) {
+				return false
+			}
+			if a.lastUserPromptNow(sid) != "" {
+				return true
+			}
+			th := a.threads[sid]
+			return th != nil && th.Info.Agent == protocol.AgentAgy
+		}, func() {
 			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 				ui.Show(func() bool { return a.lastUserPrompt(sid) != "" }, func() {
 					ghostPillButton("Retry").OnClick(func() { a.retryLastPrompt(sid) })
@@ -311,19 +351,17 @@ func (a *App) chatRow(r *ChatRow, sid string) {
 				})
 			})
 		})
-	default:
-		ui.Text(r.Text).Style(smallMuted)
-	}
+	})
 }
 
 func (a *App) approvalBar(req *protocol.ApprovalRequest) {
 	isPermission := req.Kind == protocol.ApprovalToolPermission
 	stripe := s.Palette.Accent
-	eyebrow := "Agent question"
+	eyebrow := T("Agent question")
 	icon := iconQuestion
 	if isPermission {
 		stripe = warningColor
-		eyebrow = "Tool permission"
+		eyebrow = T("Tool permission")
 		icon = iconAlert
 	}
 	// Centered with the reading column; accent marks questions, amber
@@ -346,12 +384,16 @@ func (a *App) approvalBar(req *protocol.ApprovalRequest) {
 					ui.Text(req.Message).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted),
 						s.Grow(1), s.MinWidth(0), s.Wrap(true))
 				})
+				if a.sessionReadOnly(a.activeID.Peek()) {
+					ui.Text(T("Historical request — read-only")).Style(smallMuted)
+					return
+				}
 				switch req.Kind {
 				case protocol.ApprovalSelect:
 					a.approvalSelectBody(req)
 				case protocol.ApprovalConfirm:
 					ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-						ui.PrimaryButton("Yes").OnClick(func() {
+						primaryButton("Yes").OnClick(func() {
 							a.resolveApproval(req, protocol.ResolveApprovalRequest{Allow: true})
 						})
 						ghostButton("No").OnClick(func() {
@@ -412,18 +454,18 @@ func (a *App) approvalSelectBody(req *protocol.ApprovalRequest) {
 		})
 	}
 	ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-		ui.Text("Custom answer").Style(s.FontSize(10), s.FontWeight(s.Semibold), muted)
+		ui.Text(T("Custom answer")).Style(s.FontSize(10), s.FontWeight(s.Semibold), muted)
 		ui.Row().Style(s.Width(s.Fill), s.Padding(2, 8), s.Gap(4), s.Align(s.Center),
 			s.Radius(7), s.Background(s.Palette.Background),
 			s.BorderWidth(1), s.BorderColor(inputBorderColor),
 			s.FocusWithin(s.BorderColor(s.Palette.Focus))).Children(func() {
-			in := ui.TextInput(sig).Placeholder("Or type a custom answer…")
+			in := ui.TextInput(sig).Placeholder(T("Or type a custom answer…"))
 			in.OnSubmit(func() { submit(sig.Peek()) })
 			in.Style(s.Of(borderlessInputStyle(), s.Grow(1), s.MinWidth(0)))
-			in.Label("Custom answer input")
+			in.Label(T("Custom answer input"))
 		})
 		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-			ui.PrimaryButton("Send answer").Disabled(func() bool {
+			primaryButton("Send answer").Disabled(func() bool {
 				return strings.TrimSpace(sig.Get()) == ""
 			}).OnClick(func() { submit(sig.Peek()) })
 			ghostButton("Cancel").OnClick(func() {
@@ -443,20 +485,20 @@ func (a *App) approvalInputBody(req *protocol.ApprovalRequest) {
 		a.resolveApproval(req, protocol.ResolveApprovalRequest{Allow: true, Value: value})
 	}
 	if req.Kind == protocol.ApprovalEditor {
-		ui.Text("Write your response, then press Cmd/Ctrl+Enter or Submit.").Style(smallMuted)
-		area := ui.TextArea(sig).Placeholder("Write your answer…").Lines(3, 8)
+		ui.Text(T("Write your response, then press Cmd/Ctrl+Enter or Submit.")).Style(smallMuted)
+		area := ui.TextArea(sig).Placeholder(T("Write your answer…")).Lines(3, 8)
 		area.OnSubmit(submit)
 		area.Style(s.Width(s.Fill), s.MinWidth(0))
-		area.Label("Your answer")
+		area.Label(T("Your answer"))
 	} else {
-		ui.Text("Type your answer, then press Enter or Submit.").Style(smallMuted)
-		in := ui.TextInput(sig).Placeholder("Type your answer…")
+		ui.Text(T("Type your answer, then press Enter or Submit.")).Style(smallMuted)
+		in := ui.TextInput(sig).Placeholder(T("Type your answer…"))
 		in.OnSubmit(submit)
 		in.Style(s.Width(s.Fill))
-		in.Label("Your answer")
+		in.Label(T("Your answer"))
 	}
 	ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-		ui.PrimaryButton("Submit").Disabled(func() bool {
+		primaryButton("Submit").Disabled(func() bool {
 			return strings.TrimSpace(sig.Get()) == ""
 		}).OnClick(submit)
 		ghostButton("Cancel").OnClick(func() {
@@ -471,13 +513,13 @@ func (a *App) approvalToolPermissionBody(req *protocol.ApprovalRequest) {
 		toolName = "tool"
 	}
 	ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-		ui.Text("Tool").Style(s.FontSize(10), s.FontWeight(s.Semibold), muted)
+		ui.Text(T("Tool")).Style(s.FontSize(10), s.FontWeight(s.Semibold), muted)
 		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 			ui.Icon(iconPty).Style(s.Width(13), s.Height(13), s.TextColor(warningColor))
 			ui.Text(toolName).Style(s.Font("monospace"), s.FontSize(12), s.FontWeight(s.Semibold))
 		})
-		ui.Text("Arguments").Style(s.FontSize(10), s.FontWeight(s.Semibold), muted)
-		ui.ScrollView().Label("Permission arguments").Style(s.Width(s.Fill), s.MaxHeight(160),
+		ui.Text(T("Arguments")).Style(s.FontSize(10), s.FontWeight(s.Semibold), muted)
+		ui.ScrollView().Label(T("Permission arguments")).Style(s.Width(s.Fill), s.MaxHeight(160),
 			s.Background(deepTerminalBg), s.Radius(6)).Children(func() {
 			ui.Text(prettyToolArgs(string(req.ToolArgs))).Selectable().Style(
 				s.Font("monospace"), s.FontSize(11), s.Padding(8),
@@ -485,7 +527,7 @@ func (a *App) approvalToolPermissionBody(req *protocol.ApprovalRequest) {
 		})
 	})
 	ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-		ui.PrimaryButton("Allow").OnClick(func() {
+		primaryButton("Allow").OnClick(func() {
 			a.resolveApproval(req, protocol.ResolveApprovalRequest{Allow: true})
 		})
 		ghostButton("Deny").OnClick(func() {
@@ -630,8 +672,11 @@ func (a *App) lastUserPromptNow(sid string) string {
 }
 
 func (a *App) retryLastPrompt(sid string) {
+	if sid == "" || a.sessionReadOnly(sid) {
+		return
+	}
 	text := a.lastUserPromptNow(sid)
-	if text == "" || sid == "" {
+	if text == "" {
 		return
 	}
 	running := false
@@ -642,15 +687,51 @@ func (a *App) retryLastPrompt(sid string) {
 }
 
 func (a *App) composerBar() {
+	ui.Show(func() bool { return a.activeReadOnly() }, func() {
+		a.historyComposerFooter()
+	}, func() {
+		a.composerActive()
+	})
+}
+
+// historyComposerFooter replaces the composer for stored/stopped
+// conversations so they never look sendable.
+func (a *App) historyComposerFooter() {
+	ui.Column().Style(s.Align(s.Center), s.Width(s.Fill),
+		s.Padding(8, 10, 10, 10)).Children(func() {
+		ui.Row().Style(s.MaxWidth(820), s.Width(s.Fill),
+			s.Padding(10, 12), s.Gap(8), s.Align(s.Center), s.Radius(12),
+			s.Background(raisedColor), s.BorderWidth(1), s.BorderColor(borderColor),
+			s.Shadow(shadowSoft)).Label(T("Read-only history")).Children(func() {
+			ui.Icon(iconHistory).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+				ui.Text(T("Read-only history")).Style(s.FontSize(12), s.FontWeight(s.Semibold))
+				ui.Text(T("This session is stopped. Start a new session to continue working in this folder.")).
+					Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Wrap(true))
+			})
+			ghostPillButton("New session here").OnClick(func() {
+				cwd := ""
+				if th := a.activeThread(); th != nil {
+					cwd = th.Info.Cwd
+				}
+				a.openNewSessionDialogAt(cwd)
+			})
+		})
+	})
+}
+
+func (a *App) composerActive() {
 	// Floating rounded bar, centered with the reading column: raised
 	// fill, input border, FocusWithin focus ring, icon buttons. The
 	// outer padding matches the approval bar so both edges align.
 	ui.Column().Style(s.Align(s.Center), s.Width(s.Fill),
 		s.Padding(8, 10, 10, 10), s.Gap(6)).Children(func() {
+		a.completionBar()
+		a.pendingImagesBar()
 		ui.Show(func() bool { return a.activeRunning() }, func() {
 			ui.Row().Style(s.MaxWidth(820), s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
-				ui.Text("Steer").Style(softBadge(s.Palette.Accent))
-				ui.Text("Session running — sending now steers the agent").Style(
+				ui.Text(T("Steer")).Style(softBadge(s.Palette.Accent))
+				ui.Text(T("Session running — sending now steers the agent")).Style(
 					s.FontSize(11), s.TextColor(s.Palette.TextMuted),
 					s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
 			})
@@ -662,14 +743,15 @@ func (a *App) composerBar() {
 			s.Shadow(shadowCard),
 			s.FocusWithin(s.BorderColor(s.Palette.Focus),
 				s.Shadow(shadowCard))).Children(func() {
+			a.attachImageButton()
 			in := ui.TextArea(a.composer).Placeholder(func() string {
 				if a.activeRunning() {
-					return "Steer — interject while running…"
+					return T("Steer — interject while running…")
 				}
 				if a.sendShortcutSel != nil && a.sendShortcutSel.Get() == 1 {
-					return "Ctrl+Enter sends · Enter newline"
+					return T("Ctrl+Enter sends · Enter newline")
 				}
-				return "Enter sends · Shift+Enter newline"
+				return T("Enter sends · Shift+Enter newline")
 			})
 			// Enter-send mode sends on plain Enter; Ctrl/Cmd+Enter always
 			// sends; Shift+Enter always inserts a newline.
@@ -692,37 +774,37 @@ func (a *App) composerBar() {
 			})
 			in.OnSubmit(a.sendPrompt)
 			in.Lines(1, 8)
-			in.Label("Message")
+			in.Label(T("Message"))
 			// The rounded container owns the frame; the field itself is
 			// fully borderless so there is no double border, and
 			// MinHeight(0) keeps the empty composer one line high.
 			in.Style(s.Of(borderlessInputStyle(), s.Grow(1), s.MinWidth(0), s.MinHeight(0)))
 			in.Tooltip(func() string {
 				if a.sendShortcutSel != nil && a.sendShortcutSel.Get() == 1 {
-					return "Ctrl+Enter sends · Enter for a new line"
+					return T("Ctrl+Enter sends · Enter for a new line")
 				}
-				return "Enter sends · Shift+Enter for a new line"
+				return T("Enter sends · Shift+Enter for a new line")
 			})
 			ui.Show(func() bool { return a.activeRunning() }, func() {
-				ui.ButtonBase().Label("Stop").Style(s.Of(
+				ui.ButtonBase().Label(T("Stop")).Style(s.Of(
 					s.Padding(5, 10), s.Radius(8), s.Gap(4), s.Align(s.Center), s.Justify(s.Center),
 					s.Background(dangerSoftColor),
 					s.BorderWidth(1), s.BorderColor(s.Palette.Danger),
 					s.Hover(s.Background(s.Palette.Danger.Alpha(0.24))),
 					s.Pressed(s.Background(selectedColor)), microMotion(),
-				)).Tooltip("Stop").OnClick(a.abortActive).Children(func() {
+				)).Tooltip(T("Stop turn (interrupts the running turn)")).OnClick(a.abortActive).Children(func() {
 					ui.Icon(iconSquare).Style(s.Width(10), s.Height(10), s.TextColor(s.Palette.Danger))
-					ui.Text("Stop").Style(s.FontSize(11), s.FontWeight(s.Semibold),
+					ui.Text(T("Stop")).Style(s.FontSize(11), s.FontWeight(s.Semibold),
 						s.TextColor(s.Palette.Danger), s.SingleLine(true))
 				})
 			})
-			ui.ButtonBase().Label("Send").Disabled(func() bool {
-				return strings.TrimSpace(a.composer.Get()) == ""
+			ui.ButtonBase().Label(T("Send")).Disabled(func() bool {
+				return strings.TrimSpace(a.composer.Get()) == "" && len(a.pendingImages.Get()) == 0
 			}).Style(s.Dynamic(func() s.Attr {
 				base := s.Of(
 					s.Width(32), s.Height(32), s.Radius(16),
 					s.Align(s.Center), s.Justify(s.Center), microMotion())
-				if strings.TrimSpace(a.composer.Get()) == "" {
+				if strings.TrimSpace(a.composer.Get()) == "" && len(a.pendingImages.Get()) == 0 {
 					return s.Of(base, s.Background(selectedColor), s.Opacity(0.55))
 				}
 				return s.Of(base, s.Background(s.Palette.Accent),
@@ -731,12 +813,12 @@ func (a *App) composerBar() {
 					s.Shadow(shadowSoft))
 			})).Tooltip(func() string {
 				if a.activeRunning() {
-					return "Send steer"
+					return T("Send steer")
 				}
-				return "Send"
+				return T("Send")
 			}).OnClick(a.sendPrompt).Children(func() {
 				ui.Icon(iconSend).Style(s.Width(15), s.Height(15), s.Dynamic(func() s.Attr {
-					if strings.TrimSpace(a.composer.Get()) == "" {
+					if strings.TrimSpace(a.composer.Get()) == "" && len(a.pendingImages.Get()) == 0 {
 						return s.TextColor(s.Palette.TextMuted)
 					}
 					return s.TextColor(s.Palette.AccentText)

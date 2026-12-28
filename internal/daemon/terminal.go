@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -350,6 +351,9 @@ func (h *TerminalHub) Create(ctx context.Context, req protocol.CreateTerminalReq
 	if err := validTermSize(cols, rows); err != nil {
 		return protocol.TerminalInfo{}, err
 	}
+	if strings.ContainsAny(req.Shell, "\x00\r\n") {
+		return protocol.TerminalInfo{}, errors.New("invalid shell path")
+	}
 	cwd := req.Cwd
 	if cwd == "" {
 		cwd = defaultCwd
@@ -369,6 +373,9 @@ func (h *TerminalHub) Create(ctx context.Context, req protocol.CreateTerminalReq
 	}
 
 	shell := h.Shell
+	if shell == "" {
+		shell = strings.TrimSpace(req.Shell)
+	}
 	if shell == "" {
 		shell = defaultShell()
 	}

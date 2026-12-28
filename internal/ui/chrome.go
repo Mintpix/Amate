@@ -76,14 +76,18 @@ func refreshChromeStyles() {
 
 // --- window chrome ------------------------------------------------------
 
-// titleBar is the 36 DIP control bar: sidebar toggle, session
+// titleBar is the 38 DIP control bar: sidebar toggle, session
 // title + branch, the Chat|Terminal mode switch, New session, the
 // inspector toggle and close-session. Connection status lives only
 // in the sidebar's host row — never duplicated here.
 func (a *App) titleBar() {
-	ui.Row().Style(titleBarStyle).Label("Title bar").Children(func() {
-		ui.ButtonBase().Label("Toggle sidebar").Style(ghostIconStyle).
-			Tooltip("Toggle sidebar").
+	bar := ui.Current().TitleBar()
+	ui.Row().DragWindow().Style(s.Of(titleBarStyle, s.Dynamic(func() s.Attr {
+		b := bar.Get()
+		return s.Of(s.Height(max(b.Height, 38)), s.Padding(0, b.Right+8, 0, b.Left+8))
+	}))).Label(T("Title bar")).Children(func() {
+		ui.ButtonBase().Label(T("Toggle sidebar")).Style(ghostIconStyle).
+			Tooltip(T("Toggle sidebar")).
 			OnClick(func() { a.leftOpen.Set(!a.leftOpen.Peek()) }).Children(func() {
 			ui.Dynamic(func() {
 				if a.leftOpen.Get() {
@@ -114,22 +118,25 @@ func (a *App) titleBar() {
 					s.Padding(1, 7), s.Radius(999), s.Background(accentSoftColor))
 			})
 		})
+		a.updatePill()
 		ui.Spacer()
 		ui.DynamicOn(a.activeID.Get, func(id string) {
 			if id == "" {
 				return
 			}
 			ws := a.terminalWorkspace(id)
-			a.modeSegment(ws)
+			ui.Show(func() bool { return !a.activeReadOnly() }, func() {
+				a.modeSegment(ws)
+			})
 		})
-		iconButton(iconPlus, "New session").Tooltip("New session").
+		iconButton(iconPlus, "New session").Tooltip(T("New session")).
 			OnClick(a.openNewSessionDialog)
-		ui.ButtonBase().Label("Toggle inspector").Style(s.Dynamic(func() s.Attr {
+		ui.ButtonBase().Label(T("Toggle inspector")).Style(s.Dynamic(func() s.Attr {
 			if a.inspector.Get() != paneNone {
 				return iconBtnActive
 			}
 			return iconBtnStyle
-		})).Disabled(func() bool { return a.activeID.Get() == "" }).Tooltip("Toggle inspector").OnClick(func() {
+		})).Disabled(func() bool { return a.activeID.Get() == "" }).Tooltip(T("Toggle inspector")).OnClick(func() {
 			if a.inspector.Peek() == paneNone {
 				a.openPane(paneGit)
 				return
@@ -139,7 +146,7 @@ func (a *App) titleBar() {
 			ui.Icon(iconPanelRight).Style(s.Width(16), s.Height(16))
 		})
 		ui.Show(func() bool { return a.activeID.Get() != "" }, func() {
-			iconButton(iconClose, "✕").Tooltip("Close session").
+			iconButton(iconClose, "✕").Tooltip(func() string { return a.activeDismissVerb() }).
 				OnClick(func() { a.deleteSession(a.activeID.Peek()) })
 		})
 	})
@@ -150,6 +157,7 @@ func (a *App) titleBar() {
 // track, the active one filled.
 func (a *App) modeSegment(ws *TerminalWorkspace) {
 	seg := func(label string, mode int) {
+		label = T(label)
 		ui.ButtonBase().Label(label).Style(s.Dynamic(func() s.Attr {
 			base := s.Of(s.Padding(4, 10), s.Radius(7), s.FontSize(12),
 				s.Align(s.Center), s.Justify(s.Center),
@@ -192,7 +200,9 @@ func (a *App) applyUIFontSize(fs float32) {
 func (a *App) View() {
 	c := ui.Current()
 	a.ctx = c
-	a.registerShortcuts(c)
+	ui.DynamicOn(a.shortcutRev.Get, func(_ int) {
+		a.registerShortcuts(c)
+	})
 	// Mirror the window size so non-view code (the inspector's
 	// sidebar auto-collapse) can read it without calling ui.Current.
 	ui.Watch(func() ui.Size { return c.Size().Get() }, func(sz, _ ui.Size) {
@@ -301,6 +311,13 @@ func (a *App) View() {
 		a.connectDialog()
 		a.newSessionDialog()
 		a.directoryBrowserDialog()
+		a.historyDialog()
+		a.paletteDialog()
+		a.workspaceDialog()
+		a.workspaceRenameDialog()
+		a.workspaceOpenInDialog()
+		a.imagePreviewDialog()
+		a.quitDialog()
 	})
 }
 
@@ -316,7 +333,7 @@ func (a *App) wideView() {
 				func() {
 					ui.Split(a.sidebarWidth, a.sidebarPane, a.workspacePane).
 						Collapsed(func() bool { return !a.leftOpen.Get() }).
-						Reset(248).Label("Sidebar width").
+						Reset(248).Label(T("Sidebar width")).
 						Limits(ui.SplitLimits{FirstMin: 180, FirstMax: 360,
 							// 240 DIPs is the chosen composer floor (input
 							// + Stop + Send).
@@ -325,7 +342,7 @@ func (a *App) wideView() {
 				a.inspectorPane,
 			)
 			inner.Second().Collapsed(func() bool { return a.inspector.Get() == paneNone }).
-				Reset(320).Label("Inspector width").
+				Reset(320).Label(T("Inspector width")).
 				Limits(ui.SplitLimits{
 					// First keeps 421 = sidebar 180 + divider 1 + workspace
 					// 240, so at 720 DIPs of window the panes measure
@@ -367,15 +384,19 @@ func (a *App) narrowView() {
 // title, needs-you badge, Chat|Terminal, connection, inspector entry
 // (which opens the sheet's pane chooser) and close-session.
 func (a *App) narrowTopBar() {
-	ui.Row().Style(narrowBarStyle).Children(func() {
-		narrowBarButton(iconMenu, "☰").Tooltip("Menu").
+	bar := ui.Current().TitleBar()
+	ui.Row().DragWindow().Style(s.Of(narrowBarStyle, s.Dynamic(func() s.Attr {
+		b := bar.Get()
+		return s.Of(s.Height(max(b.Height, 48)), s.Padding(0, b.Right+4, 0, b.Left+4))
+	}))).Children(func() {
+		narrowBarButton(iconMenu, "☰").Tooltip(T("Menu")).
 			OnClick(func() { a.drawerOpen.Set(true) })
 		ui.Text(func() string { return a.activeTitle() }).Style(
 			s.FontWeight(s.Medium), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…")).
 			Label(func() string { return a.activeTitle() }).Tooltip(func() string { return a.activeTitle() })
 		ui.Show(func() bool { return a.showNeedsYou.Get() && len(a.needsYou.Get()) > 0 }, func() {
-			ui.ButtonBase().Label("Needs you").Style(iconBtnNarrow).
-				Tooltip("Open Needs you").OnClick(func() { a.drawerOpen.Set(true) }).Children(func() {
+			ui.ButtonBase().Label(T("Needs you")).Style(iconBtnNarrow).
+				Tooltip(T("Open Needs you")).OnClick(func() { a.drawerOpen.Set(true) }).Children(func() {
 				ui.Row().Style(s.Gap(2), s.Align(s.Center)).Children(func() {
 					ui.Icon(iconBell).Style(s.Width(12), s.Height(12), s.TextColor(warningColor))
 					ui.Textf("%d", ui.NewMemo(func() int { return len(a.needsYou.Get()) })).
@@ -387,16 +408,19 @@ func (a *App) narrowTopBar() {
 			if id == "" {
 				return
 			}
-			a.modeSegment(a.terminalWorkspace(id))
+			ws := a.terminalWorkspace(id)
+			ui.Show(func() bool { return !a.activeReadOnly() }, func() {
+				a.modeSegment(ws)
+			})
 		})
 		// Phone keeps only the status dot; host text lives in the drawer.
-		ui.ButtonBase().Label("Daemon connection").Style(iconBtnNarrow).
+		ui.ButtonBase().Label(T("Daemon connection")).Style(iconBtnNarrow).
 			Tooltip(func() string {
 				if a.online.Get() {
-					return "Connected: " + connHost(a.endpointIn.Get())
+					return Tf("Connected: %s", connHost(a.endpointIn.Get()))
 				}
-				return "Daemon connection"
-			}).OnClick(func() { a.connectDlg.Set(true) }).Children(func() {
+				return T("Daemon connection")
+			}).OnClick(a.openConnectDialog).Children(func() {
 			ui.Icon(iconDot).Style(s.Width(9), s.Height(9), s.Dynamic(func() s.Attr {
 				if a.online.Get() {
 					return s.TextColor(successColor)
@@ -404,11 +428,11 @@ func (a *App) narrowTopBar() {
 				return s.TextColor(s.Palette.TextMuted)
 			}))
 		})
-		narrowBarButton(iconPanelRight, "Inspector").Tooltip("Inspector").
+		narrowBarButton(iconPanelRight, "Inspector").Tooltip(T("Inspector")).
 			Disabled(func() bool { return a.activeID.Get() == "" }).
 			OnClick(func() { a.openSheet(a.sheetPaneOr(paneGit)) })
 		ui.Show(func() bool { return a.activeID.Get() != "" }, func() {
-			narrowBarButton(iconClose, "✕").Tooltip("Close session").
+			narrowBarButton(iconClose, "✕").Tooltip(func() string { return a.activeDismissVerb() }).
 				OnClick(func() { a.deleteSession(a.activeID.Peek()) })
 		})
 	})
@@ -446,7 +470,7 @@ func (a *App) actionErrorStrip() {
 					}
 				})
 			})
-			iconButton(iconClose, "Dismiss error").Tooltip("Dismiss").
+			iconButton(iconClose, "Dismiss error").Tooltip(T("Dismiss")).
 				OnClick(a.clearActionError)
 		})
 	})
@@ -463,7 +487,7 @@ func (a *App) chatPane() {
 				ui.Icon(iconAlert).Style(s.Width(12), s.Height(12), s.TextColor(warningColor))
 				ui.Text(a.persistErr).Style(s.FontSize(11), s.TextColor(s.Palette.Warning),
 					s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
-				iconButton(iconClose, "Dismiss notice").Tooltip("Dismiss").
+				iconButton(iconClose, "Dismiss notice").Tooltip(T("Dismiss")).
 					OnClick(func() { a.persistErr.Set("") })
 			})
 		})
@@ -474,11 +498,12 @@ func (a *App) chatPane() {
 			}
 			ws := a.terminalWorkspace(id)
 			ui.DynamicOn(ws.Mode.Get, func(mode int) {
-				if mode == 1 {
+				ui.Show(func() bool { return mode == 1 && !a.activeReadOnly() }, func() {
 					a.terminalBody()
-					return
-				}
-				a.chatBody()
+				})
+				ui.Show(func() bool { return mode != 1 || a.activeReadOnly() }, func() {
+					a.chatBody()
+				})
 			})
 		})
 	})
@@ -504,7 +529,7 @@ func sessionTitle(info protocol.SessionInfo) string {
 	if info.ID != "" {
 		return fmt.Sprintf("%s @ %s", info.Agent, info.ID)
 	}
-	return "session"
+	return T("session")
 }
 
 func (a *App) agentBadge(k protocol.AgentKind) string {
@@ -535,17 +560,18 @@ func (a *App) iconRail() {
 			ui.Icon(ic).Style(s.Width(16), s.Height(16))
 		})
 	}
-	ui.Column().Style(railStyle, s.NoShrink(true)).Label("Inspector rail").Children(func() {
+	ui.Column().Style(railStyle, s.NoShrink(true)).Label(T("Inspector rail")).Children(func() {
 		for _, p := range []inspectorPane{paneFiles, paneGit, paneDiff, paneBrief} {
 			railBtn(p, paneIcon(p))
 		}
 		ui.Dynamic(func() {
 			a.threadsVer.Get()
 			th := a.activeThread()
-			if th == nil || th.Info.Agent != protocol.AgentAgy {
+			if th == nil || th.Info.Agent != protocol.AgentAgy ||
+				a.sessionReadOnly(th.Info.ID) {
 				return
 			}
-			ui.ButtonBase().Label("PTY").Style(s.Dynamic(func() s.Attr {
+			ui.ButtonBase().Label(T("PTY")).Style(s.Dynamic(func() s.Attr {
 				if a.inspector.Get() == panePTY {
 					return s.Of(ghostIconStyle, s.Background(accentSoftColor),
 						s.TextColor(s.Palette.Accent),
@@ -555,7 +581,7 @@ func (a *App) iconRail() {
 				return s.Of(ghostIconStyle,
 					s.BorderWidth(s.Pad(0, 0, 0, 2)),
 					s.BorderColor(s.Transparent))
-			})).Tooltip("PTY").OnClick(func() { a.openPane(panePTY) }).Children(func() {
+			})).Tooltip(T("PTY")).OnClick(func() { a.openPane(panePTY) }).Children(func() {
 				ui.Icon(iconPty).Style(s.Width(16), s.Height(16))
 			})
 		})

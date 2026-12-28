@@ -58,9 +58,9 @@ func (a *App) inspectorPane() {
 			ui.Text(func() string { return a.paneMeta(a.inspector.Get()) }).
 				Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted),
 					s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
-			iconButton(iconRefresh, "Reload pane").Tooltip("Reload").
+			iconButton(iconRefresh, "Reload pane").Tooltip(T("Reload")).
 				OnClick(func() { a.loadPane(a.inspector.Peek()) })
-			iconButton(iconClose, "Close pane").Tooltip("Close").
+			iconButton(iconClose, "Close pane").Tooltip(T("Close")).
 				OnClick(func() { a.inspector.Set(paneNone) })
 		})
 		ui.ScrollView().Style(s.Grow(1), s.Padding(10)).Children(func() {
@@ -129,25 +129,33 @@ func (a *App) inspectorView(p inspectorPane) {
 	case panePTY:
 		a.ptyInspector()
 	default:
-		ui.Text("Choose Diff, Git, Files, Brief or PTY.").Style(muted)
+		ui.Text(T("Choose Diff, Git, Files, Brief or PTY.")).Style(muted)
 	}
 }
 
 func (a *App) diffInspector() {
 	tv := a.threadView(a.activeID.Peek())
 	ui.Show(func() bool { return tv.PaneErr.Get() != "" }, func() {
-		ui.Text(tv.PaneErr).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Padding(6, 8),
+			s.Radius(8), s.Background(dangerSoftColor),
+			s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
+			ui.Icon(iconAlert).Style(s.Width(12), s.Height(12), s.TextColor(dangerColor))
+			ui.Text(tv.PaneErr).Style(s.FontSize(12), s.TextColor(s.Palette.Danger),
+				s.Grow(1), s.MinWidth(0), s.Wrap(true))
+			ghostPillButton("Retry").Label(T("Retry diff")).
+				OnClick(func() { a.loadPane(paneDiff) })
+		})
 	})
 	ui.Show(func() bool { return tv.Diff.Get() == nil }, func() {
-		ui.Text("Loading diff…").Style(muted)
+		ui.Text(T("Loading diff…")).Style(muted)
 	}, func() {
 		ui.Dynamic(func() {
 			d := tv.Diff.Get()
 			if d == nil {
 				return
 			}
-			ui.Text("Workspace diff").Style(s.FontWeight(s.Semibold))
-			ui.Text("Combined staged + worktree changes").Style(smallMuted)
+			ui.Text(T("Workspace diff")).Style(s.FontWeight(s.Semibold))
+			ui.Text(T("Combined staged + worktree changes")).Style(smallMuted)
 			ui.Text(func() string {
 				if d.Branch != "" {
 					return d.Branch
@@ -186,7 +194,7 @@ func (a *App) diffInspector() {
 					})
 				}
 				if len(d.Files) == 0 {
-					ui.Text("Working tree clean").Style(muted)
+					ui.Text(T("Working tree clean")).Style(muted)
 				}
 			})
 		})
@@ -196,7 +204,15 @@ func (a *App) diffInspector() {
 func (a *App) ptyInspector() {
 	tv := a.threadView(a.activeID.Peek())
 	ui.Show(func() bool { return tv.SnapErr.Get() != "" }, func() {
-		ui.Text(tv.SnapErr).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Padding(6, 8),
+			s.Radius(8), s.Background(dangerSoftColor),
+			s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
+			ui.Icon(iconAlert).Style(s.Width(12), s.Height(12), s.TextColor(dangerColor))
+			ui.Text(tv.SnapErr).Style(s.FontSize(12), s.TextColor(s.Palette.Danger),
+				s.Grow(1), s.MinWidth(0), s.Wrap(true))
+			ghostPillButton("Retry").Label(T("Retry snapshot")).
+				OnClick(func() { a.loadPane(panePTY) })
+		})
 	})
 	// Dark mono snapshot surface, as the terminal workspace.
 	ui.ScrollView().Style(s.Grow(1), s.Padding(6), s.Radius(8),
@@ -204,11 +220,15 @@ func (a *App) ptyInspector() {
 		ui.Text(tv.Snapshot).Selectable().Style(s.Font("monospace"), s.FontSize(11),
 			s.TextColor(terminalFg))
 	})
-	ui.Row().Style(s.Gap(4), s.Overflow(s.ScrollX), s.Padding(4, 0, 0, 0)).Children(func() {
-		for _, key := range []string{"Enter", "Esc", "y", "n", "1", "2", "Ctrl-C"} {
-			k := key
-			ghostPillButton(k).Style(s.Of(ghostPillStyle, s.MinHeight(30), s.Padding(4, 10))).
-				OnClick(func() { a.sendKeys(k) })
-		}
+	ui.Show(func() bool { return !a.activeReadOnly() }, func() {
+		ui.Row().Style(s.Gap(4), s.Overflow(s.ScrollX), s.Padding(4, 0, 0, 0)).Children(func() {
+			for _, key := range []string{"Enter", "Esc", "y", "n", "1", "2", "Ctrl-C"} {
+				k := key
+				ghostPillButton(k).Style(s.Of(ghostPillStyle, s.MinHeight(30), s.Padding(4, 10))).
+					OnClick(func() { a.sendKeys(k) })
+			}
+		})
+	}, func() {
+		ui.Text(T("Read-only snapshot")).Style(smallMuted)
 	})
 }

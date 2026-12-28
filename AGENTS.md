@@ -42,7 +42,11 @@ Amate 将无头宿主守护进程（`amated`）与单代码库 MyGo 客户端配
   resize；GUI 拉起的 `pi`/`git` 子进程使用 `CREATE_NO_WINDOW`。桌面在
   真实窗口激活时使用 MyGo 的 libghostty-vt 插件，而 Android/iOS 和
   无头测试使用纯 Go `internal/termemu` 渲染器。Git 与工作区文件检查器
-  在桌面、平板和手机抽屉间共享。完整契约见 `.trellis/spec/ui.md`。
+  在桌面、平板和手机抽屉间共享；客户端还提供 `Past conversations`
+  只读历史、`Ctrl/Cmd+K` 命令面板、后台会话系统通知（点击直达或
+  只读重开）、Settings → Agents 中安装宿主捆绑 `amate` 技能，以及
+  Settings → About 的应用内更新检查/签名自更新（不可自安装平台回退
+  发布页）。完整契约见 `.trellis/spec/ui.md`。
 
 ## 代理
 
@@ -90,7 +94,7 @@ Amate 将无头宿主守护进程（`amated`）与单代码库 MyGo 客户端配
   `res/xml/amate_network_security.xml` 提供：`usesCleartextTraffic=true`
   且 base-config 允许明文，因此构建出的 APK 可直接连接
   `http://192.168.x.x:7777` 等局域网 `amated`。已用
-  `apkanalyzer`/`unzip` 在真实 `amate-0.2.12.apk` 内实证
+  `apkanalyzer`/`unzip` 在真实 `amate-0.2.13.apk` 内实证
   manifest 与资源合并结果；该模块只被 Android 入口引入。该明文策略
   允许全部目标（含局域网），Bearer 令牌会以明文传输，只应在可信局域网
   使用；APK 静态检查不等同于真机运行验证。构建出的 APK

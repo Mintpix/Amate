@@ -42,6 +42,23 @@ func TestHostPathLexicalWindowsAndUnix(t *testing.T) {
 	}
 }
 
+func TestHostPathWorktreeRepoAcrossHostOS(t *testing.T) {
+	cases := []struct{ path, want string }{
+		{`C:\repo\.amate-worktrees\feat-x`, `C:\repo`},
+		{`C:\Program Files\repo\.amate-worktrees\feat-x`, `C:\Program Files\repo`},
+		{`\\server\share\repo\.amate-worktrees\feat-x`, `\\server\share\repo`},
+		{`/repo/.amate-worktrees/feat-x`, `/repo`},
+		{`/.amate-worktrees/feat-x`, `/`},
+		{`/repo/other/feat-x`, ``},
+		{``, ``},
+	}
+	for _, c := range cases {
+		if got := hostPathWorktreeRepo(c.path); got != c.want {
+			t.Errorf("hostPathWorktreeRepo(%q) = %q, want %q", c.path, got, c.want)
+		}
+	}
+}
+
 func TestHostPathBreadcrumbsPreserveSegments(t *testing.T) {
 	names, paths := hostPathBreadcrumbs(`C:\Users\me `)
 	wantNames := []string{"Root", "Users", "me "}

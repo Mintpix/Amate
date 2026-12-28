@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -24,6 +26,10 @@ import (
 type Manager struct {
 	store *Store
 	opts  ManagerOptions
+
+	// checkoutMu serializes new session checkout setup/registration with
+	// managed worktree removal so cleanup cannot race a session start.
+	checkoutMu sync.Mutex
 
 	// optsMu guards the mutable executable path overrides so HostInfo
 	// and CreateSession read one consistent snapshot while existing
@@ -315,23 +321,22 @@ func (m *Manager) CreateSession(ctx context.Context, req protocol.CreateSessionR
 			return protocol.SessionInfo{}, err
 		}
 	}
+	m.checkoutMu.Lock()
+	checkoutHeld := true
+	defer func() {
+		if checkoutHeld {
+			m.checkoutMu.Unlock()
+		}
+	}()
 
 	m.mu.Lock()
 	m.idSeq++
 	id := fmt.Sprintf("s-%d-%d", time.Now().Unix(), m.idSeq)
 	m.mu.Unlock()
 
-	// Optional worktree isolation.
-	var worktreePath, branch string
-	if req.WorktreeBranch != "" {
-		wt, err := CreateWorktree(ctx, cwd, req.WorktreeBranch, req.BaseRef)
-		if err != nil {
-			return protocol.SessionInfo{}, fmt.Errorf("worktree: %w", err)
-		}
-		worktreePath, branch = wt, req.WorktreeBranch
-		cwd = wt
-	} else if d, err := ReadWorkspaceDiff(ctx, cwd); err == nil && d.IsRepo {
-		branch = d.Branch
+	cwd, worktreePath, branch, err := m.prepareSessionCheckout(ctx, cwd, req)
+	if err != nil {
+		return protocol.SessionInfo{}, err
 	}
 
 	mode := req.ApprovalMode
@@ -370,39 +375,7 @@ func (m *Manager) CreateSession(ctx context.Context, req protocol.CreateSessionR
 	}
 	sink := func(ev protocol.Event) { m.broadcast(id, ev) }
 
-	piOverride, agyOverride := m.agentPathsSnapshot()
-	var rt SessionRuntime
-	switch req.Agent {
-	case protocol.AgentPi:
-		newRt := m.opts.NewPiRuntime
-		if newRt == nil {
-			newRt = NewPiAdapter
-		}
-		rt = newRt(id, PiConfig{
-			Binary: piOverride,
-			Cwd:    cwd,
-			Env: []string{
-				"AMATE_DAEMON_URL=" + m.opts.DaemonURL,
-				"AMATE_SESSION_ID=" + id,
-				"AMATE_TOKEN=" + m.opts.Token,
-			},
-		}, sink)
-	case protocol.AgentAgy:
-		newRt := m.opts.NewAgyRuntime
-		if newRt == nil {
-			newRt = NewAgyAdapter
-		}
-		rt = newRt(id, AgyConfig{
-			Binary:        agyOverride,
-			Cwd:           cwd,
-			DaemonURL:     m.opts.DaemonURL,
-			Token:         m.opts.Token,
-			Env:           m.opts.AgyEnv,
-			ApprovalMode:  mode,
-			RegisterHooks: true,
-			HookCommand:   m.opts.AgyHookCommand,
-		}, sink)
-	}
+	rt := m.newSessionRuntime(id, req, cwd, mode, sink)
 	ms.runtime = rt
 	if agy, ok := rt.(*agyAdapter); ok {
 		ms.hookAgent = agy
@@ -416,15 +389,80 @@ func (m *Manager) CreateSession(ctx context.Context, req protocol.CreateSessionR
 	}
 	m.sessions[id] = ms
 	m.mu.Unlock()
+	m.checkoutMu.Unlock()
+	checkoutHeld = false
 
 	m.broadcast(id, protocol.Event{Type: protocol.EventSessionCreated})
 
-	if err := rt.Start(ctx); err != nil {
+	if err := m.startManagedSession(ctx, id, ms); err != nil {
+		return protocol.SessionInfo{}, err
+	}
+	info, _ = m.store.LoadSession(id)
+	return info, nil
+}
+
+func (m *Manager) prepareSessionCheckout(ctx context.Context, cwd string, req protocol.CreateSessionRequest) (string, string, string, error) {
+	info, err := os.Stat(cwd)
+	if err != nil {
+		return "", "", "", fmt.Errorf("working directory %q: %w", cwd, err)
+	}
+	if !info.IsDir() {
+		return "", "", "", fmt.Errorf("working directory %q is not a directory", cwd)
+	}
+	if req.WorktreeBranch != "" {
+		wt, err := CreateWorktree(ctx, cwd, req.WorktreeBranch, req.BaseRef)
+		if err != nil {
+			return "", "", "", fmt.Errorf("worktree: %w", err)
+		}
+		return wt, wt, req.WorktreeBranch, nil
+	}
+	branch := ""
+	if d, err := ReadWorkspaceDiff(ctx, cwd); err == nil && d.IsRepo {
+		branch = d.Branch
+	}
+	return cwd, "", branch, nil
+}
+
+func (m *Manager) newSessionRuntime(id string, req protocol.CreateSessionRequest, cwd string, mode protocol.ApprovalMode, sink func(protocol.Event)) SessionRuntime {
+	piOverride, agyOverride := m.agentPathsSnapshot()
+	if req.Agent == protocol.AgentPi {
+		newRt := m.opts.NewPiRuntime
+		if newRt == nil {
+			newRt = NewPiAdapter
+		}
+		return newRt(id, PiConfig{
+			Binary: piOverride,
+			Cwd:    cwd,
+			Env: []string{
+				"AMATE_DAEMON_URL=" + m.opts.DaemonURL,
+				"AMATE_SESSION_ID=" + id,
+				"AMATE_TOKEN=" + m.opts.Token,
+			},
+		}, sink)
+	}
+	newRt := m.opts.NewAgyRuntime
+	if newRt == nil {
+		newRt = NewAgyAdapter
+	}
+	return newRt(id, AgyConfig{
+		Binary:        agyOverride,
+		Cwd:           cwd,
+		DaemonURL:     m.opts.DaemonURL,
+		Token:         m.opts.Token,
+		Env:           m.opts.AgyEnv,
+		ApprovalMode:  mode,
+		RegisterHooks: true,
+		HookCommand:   m.opts.AgyHookCommand,
+	}, sink)
+}
+
+func (m *Manager) startManagedSession(ctx context.Context, id string, ms *managedSession) error {
+	if err := ms.runtime.Start(ctx); err != nil {
 		// Keep the error history, close the runtime (stops tailers),
 		// drop the live record and subscriber map so nothing dangles.
 		m.broadcast(id, protocol.Event{Type: protocol.EventStatusChanged,
 			Status: protocol.StatusError, Detail: "start: " + err.Error()})
-		_ = rt.Close(ctx) // start already failed; close error is secondary
+		_ = ms.runtime.Close(ctx) // start already failed; close error is secondary
 		m.mu.Lock()
 		if m.sessions[id] == ms {
 			delete(m.sessions, id)
@@ -433,10 +471,9 @@ func (m *Manager) CreateSession(ctx context.Context, req protocol.CreateSessionR
 		m.notifyWaitersLocked(ms)
 		ms.closeDone()
 		m.mu.Unlock()
-		return protocol.SessionInfo{}, fmt.Errorf("start session: %w", err)
+		return fmt.Errorf("start session: %w", err)
 	}
-	info, _ = m.store.LoadSession(id)
-	return info, nil
+	return nil
 }
 
 // session returns the managed session or nil.
@@ -477,25 +514,14 @@ func (m *Manager) DeleteSession(ctx context.Context, id string) error {
 		return os.ErrNotExist
 	}
 	err := ms.runtime.Close(ctx)
-
-	ms.evMu.Lock()
-	m.mu.Lock()
-	if m.sessions[id] != ms {
-		// Another deleter or Manager.Close already finalized it.
-		m.mu.Unlock()
-		ms.evMu.Unlock()
-		return err
+	m.checkoutMu.Lock()
+	finalized, saveErr := m.finalizeStoppedSession(id, ms)
+	m.checkoutMu.Unlock()
+	if saveErr != nil && err == nil {
+		err = saveErr
 	}
-	delete(m.sessions, id)
-	delete(m.subs, id)
-	ms.info.Status = protocol.StatusStopped
-	ms.info.UpdatedAt = time.Now()
-	snapshot := ms.info
-	m.mu.Unlock()
-	ms.evMu.Unlock()
-
-	if serr := m.store.SaveSession(snapshot); serr != nil && err == nil {
-		err = serr
+	if !finalized {
+		return err
 	}
 	// Wake waiters and streams only after `stopped` is on disk — a
 	// woken waiter reads the store, never a stale snapshot.
@@ -506,13 +532,221 @@ func (m *Manager) DeleteSession(ctx context.Context, id string) error {
 	return err
 }
 
+// finalizeStoppedSession removes the live session and persists stopped
+// metadata under checkoutMu so worktree removal cannot interleave the
+// final metadata write. The bool reports whether this caller finalized it.
+func (m *Manager) finalizeStoppedSession(id string, ms *managedSession) (bool, error) {
+	ms.evMu.Lock()
+	m.mu.Lock()
+	if m.sessions[id] != ms {
+		m.mu.Unlock()
+		ms.evMu.Unlock()
+		return false, nil
+	}
+	delete(m.sessions, id)
+	delete(m.subs, id)
+	ms.info.Status = protocol.StatusStopped
+	ms.info.UpdatedAt = time.Now()
+	snapshot := ms.info
+	m.mu.Unlock()
+	ms.evMu.Unlock()
+	return true, m.store.SaveSession(snapshot)
+}
+
+// pathInsideWorktree reports whether p resolves to the worktree or a
+// nested path inside it.
+func pathInsideWorktree(p, cleanWT string) bool {
+	resolved := canonicalCheckoutPath(p)
+	if resolved == cleanWT {
+		return true
+	}
+	rel, err := filepath.Rel(cleanWT, resolved)
+	return err == nil && rel != ".." &&
+		!strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// checkoutUsesWorktree reports whether cwd or worktreePath resolves to
+// the worktree or a nested path inside it.
+func checkoutUsesWorktree(cwd, worktreePath, cleanWT string) bool {
+	if pathInsideWorktree(cwd, cleanWT) {
+		return true
+	}
+	return worktreePath != "" && pathInsideWorktree(worktreePath, cleanWT)
+}
+
+// liveWorktreeUser reports another live session whose checkout is the
+// worktree or lives inside it, so cleanup never pulls files out from
+// under an active session (including one started from history).
+func (m *Manager) liveWorktreeUser(exceptID, worktree string) (string, bool) {
+	cleanWT := canonicalCheckoutPath(worktree)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for id, ms := range m.sessions {
+		if id == exceptID {
+			continue
+		}
+		if checkoutUsesWorktree(ms.info.Cwd, ms.info.WorktreePath, cleanWT) {
+			return id, true
+		}
+	}
+	return "", false
+}
+
+// storedWorktreeUser catches another manager's live session through the
+// shared store, since per-manager locking cannot see its runtimes. It
+// fails closed when the store cannot be enumerated.
+func (m *Manager) storedWorktreeUser(exceptID, worktree string) (string, error) {
+	sessions, err := m.store.LoadSessionsStrict()
+	if err != nil {
+		return "", fmt.Errorf("check stored sessions: %w", err)
+	}
+	cleanWT := canonicalCheckoutPath(worktree)
+	for _, info := range sessions {
+		if info.ID == exceptID || info.Status == protocol.StatusStopped {
+			continue
+		}
+		if checkoutUsesWorktree(info.Cwd, info.WorktreePath, cleanWT) {
+			return info.ID, nil
+		}
+	}
+	return "", nil
+}
+
+// canonicalCheckoutPath resolves symlink aliases so worktree ownership
+// checks match the same checkout across alternate path spellings.
+func canonicalCheckoutPath(p string) string {
+	if resolved, err := filepath.EvalSymlinks(p); err == nil {
+		return filepath.Clean(resolved)
+	}
+	return filepath.Clean(p)
+}
+
+// WorktreeRemoveOptions controls managed worktree removal after the
+// user has reviewed its preview.
+type WorktreeRemoveOptions struct {
+	Force        bool
+	DeleteBranch bool
+	SkipTeardown bool
+}
+
+// RemoveWorktree removes the managed worktree belonging to a stopped
+// session, updates the stored metadata to point at the repository root,
+// and returns the updated info. Live sessions are refused until stopped.
+func (m *Manager) RemoveWorktree(ctx context.Context, id string) (protocol.SessionInfo, error) {
+	return m.RemoveWorktreeOptions(ctx, id, WorktreeRemoveOptions{})
+}
+
+// RemoveWorktreeOptions removes a managed worktree, optionally forcing
+// it past local changes and deleting its clean merged branch.
+func (m *Manager) RemoveWorktreeOptions(ctx context.Context, id string, opts WorktreeRemoveOptions) (protocol.SessionInfo, error) {
+	m.checkoutMu.Lock()
+	defer m.checkoutMu.Unlock()
+	if ms := m.session(id); ms != nil {
+		return protocol.SessionInfo{}, errors.New("stop the session before removing its worktree")
+	}
+	info, err := m.store.LoadSession(id)
+	if err != nil {
+		return protocol.SessionInfo{}, err
+	}
+	if info.Status != protocol.StatusStopped {
+		return protocol.SessionInfo{}, fmt.Errorf("session metadata is still %q, not stopped; stop that session from its daemon before removing the worktree", info.Status)
+	}
+	if info.WorktreePath == "" {
+		return protocol.SessionInfo{}, errors.New("session has no managed worktree")
+	}
+	repoRoot := filepath.Dir(filepath.Dir(info.WorktreePath))
+	if filepath.Base(filepath.Dir(info.WorktreePath)) != WorktreesDir {
+		return protocol.SessionInfo{}, errors.New("worktree path is not a managed worktree")
+	}
+	if other, inUse := m.liveWorktreeUser(id, info.WorktreePath); inUse {
+		return protocol.SessionInfo{}, fmt.Errorf("worktree is in use by live session %s", other)
+	}
+	if other, err := m.storedWorktreeUser(id, info.WorktreePath); err != nil {
+		return protocol.SessionInfo{}, err
+	} else if other != "" {
+		return protocol.SessionInfo{}, fmt.Errorf("worktree is in use by session %s", other)
+	}
+	branch := currentBranch(ctx, info.WorktreePath)
+	if opts.DeleteBranch && branch != "" &&
+		runGitOK(ctx, repoRoot, "show-ref", "--verify", "--quiet", "refs/heads/"+branch) {
+		if n := worktreeUnmergedCount(ctx, repoRoot, branch); n > 0 {
+			return protocol.SessionInfo{}, fmt.Errorf("branch %q has %d unmerged commit(s); remove it without deleting the branch", branch, n)
+		}
+	}
+	if !opts.SkipTeardown {
+		settings, serr := ReadWorktreeSettings(ctx, repoRoot)
+		if serr != nil {
+			return protocol.SessionInfo{}, serr
+		}
+		if terr := runWorktreeCommand(ctx, info.WorktreePath, settings.Teardown); terr != nil {
+			return protocol.SessionInfo{}, fmt.Errorf("worktree teardown failed: %w", terr)
+		}
+	}
+	if err := RemoveWorktreeWithOptions(ctx, repoRoot, info.WorktreePath, opts.Force); err != nil {
+		return protocol.SessionInfo{}, err
+	}
+	if opts.DeleteBranch && branch != "" {
+		if err := deleteWorktreeBranch(ctx, repoRoot, branch); err != nil {
+			return protocol.SessionInfo{}, err
+		}
+	}
+	// Keep custom names; only rewrite the default "agent @ path" label so
+	// it no longer points at the removed worktree.
+	if info.Name == fmt.Sprintf("%s @ %s", info.Agent, info.WorktreePath) {
+		info.Name = fmt.Sprintf("%s @ %s", info.Agent, repoRoot)
+	}
+	info.WorktreePath = ""
+	info.Cwd = repoRoot
+	info.UpdatedAt = time.Now()
+	if err := m.store.SaveSession(info); err != nil {
+		return protocol.SessionInfo{}, err
+	}
+	return info, nil
+}
+
 // SendPrompt forwards a user message.
 func (m *Manager) SendPrompt(ctx context.Context, id, message string, steer bool) error {
+	return m.SendPromptImages(ctx, id, message, steer, nil)
+}
+
+// SendPromptImages stores referenced attachment metadata onto the user
+// event and forwards image blocks to runtimes that support them.
+func (m *Manager) SendPromptImages(ctx context.Context, id, message string, steer bool, images []protocol.ImageAttachment) error {
 	ms := m.session(id)
 	if ms == nil {
 		return os.ErrNotExist
 	}
-	return ms.runtime.SendPrompt(ctx, message, steer)
+	if len(images) == 0 {
+		return ms.runtime.SendPrompt(ctx, message, steer)
+	}
+	payload := make([]protocol.ImageAttachment, 0, len(images))
+	for _, im := range images {
+		p, err := m.store.imagePayload(id, im)
+		if err != nil {
+			return err
+		}
+		payload = append(payload, p)
+	}
+	ir, ok := ms.runtime.(ImagePromptRuntime)
+	if !ok {
+		return ErrUnsupported
+	}
+	return ir.SendPromptImages(ctx, message, steer, payload)
+}
+
+// UploadImage validates and stores one image for the session.
+func (m *Manager) UploadImage(id, name, mimeType, data string) (protocol.ImageAttachment, error) {
+	if m.session(id) == nil {
+		if _, err := m.store.LoadSession(id); err != nil {
+			return protocol.ImageAttachment{}, os.ErrNotExist
+		}
+	}
+	return m.store.saveImage(id, name, mimeType, data)
+}
+
+// LoadImage reads a stored image payload for an authenticated viewer.
+func (m *Manager) LoadImage(id, imageID string) (protocol.ImageAttachment, []byte, error) {
+	return m.store.loadImage(id, imageID)
 }
 
 // Abort interrupts the session.

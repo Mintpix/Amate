@@ -20,6 +20,7 @@ func (a *App) openNewSessionDialog() {
 // openNewSessionDialogAt opens the New session modal with an explicit
 // working directory (workspace shortcut or the configured default).
 func (a *App) openNewSessionDialogAt(path string) {
+	a.invalidateNotificationLookup()
 	a.drawerOpen.Set(false)
 	a.sheetOpen.Set(false)
 	a.cancelNewSessionRequest()
@@ -28,6 +29,10 @@ func (a *App) openNewSessionDialogAt(path string) {
 	// must never rewrite defaults (and Cancel leaves them untouched).
 	a.newSessErr.Set("")
 	a.cwdIn.Set(path)
+	a.newSessName.Set("")
+	a.newSessWT.Set(false)
+	a.newSessBranch.Set("")
+	a.newSessBaseRef.Set("")
 	a.newAgentSel.Set(a.agentSel.Peek())
 	a.newManualAppr.Set(a.manualAppr.Peek())
 	a.newSessDlg.Set(true)
@@ -64,23 +69,28 @@ func (a *App) watchNewSessionDialog() {
 
 func dialogHeader(title, closeLabel string, close func()) {
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Padding(0, 0, 4, 0)).Children(func() {
-		ui.Text(title).Style(s.FontWeight(s.Bold), s.FontSize(17),
+		ui.Text(T(title)).Style(s.FontWeight(s.Bold), s.FontSize(17),
 			s.LetterSpacing(-0.2), s.Grow(1))
-		iconButton(iconClose, closeLabel).Tooltip("Close").OnClick(close)
+		iconButton(iconClose, closeLabel).Tooltip(T("Close")).OnClick(close)
 	})
+}
+
+func (a *App) openConnectDialog() {
+	a.invalidateNotificationLookup()
+	a.connectDlg.Set(true)
 }
 
 func (a *App) connectDialog() {
 	ui.Dialog(a.connectDlg, func(panel ui.Element) {
-		panel.Label("Connect").Style(s.Dynamic(func() s.Attr {
-			return s.Of(s.Background(popoverColor), s.Width(dialogWidth(360)),
+		panel.Label(T("Connect")).Style(s.Dynamic(func() s.Attr {
+			return s.Of(s.Background(popoverColor), dialogWidthAttrs(360),
 				s.Shadow(shadowFloating))
 		}))
 		dialogHeader("Connect to amated", "Close Connect dialog", func() { a.connectDlg.Set(false) })
 		fieldLabel("Daemon URL")
-		ui.TextInput(a.daemonURLIn).Placeholder("http://host:7777").Label("Daemon URL field")
+		ui.TextInput(a.daemonURLIn).Placeholder("http://host:7777").Label(T("Daemon URL field"))
 		fieldLabel("Token (optional)")
-		ui.TextInput(a.tokenIn).Placeholder("Token").Password(true).Label("Token field")
+		ui.TextInput(a.tokenIn).Placeholder(T("Token")).Password(true).Label(T("Token field"))
 		ui.Show(func() bool { return a.connErr.Get() != "" }, func() {
 			ui.Text(a.connErr).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
 		})
@@ -90,7 +100,7 @@ func (a *App) connectDialog() {
 				a.tokenIn.Set("")
 			})
 			ghostButton("Cancel").OnClick(func() { a.connectDlg.Set(false) })
-			ui.PrimaryButton("Connect").OnClick(func() {
+			primaryButton("Connect").OnClick(func() {
 				a.Connect()
 				if a.connErr.Peek() == "" {
 					a.connectDlg.Set(false)
@@ -100,44 +110,106 @@ func (a *App) connectDialog() {
 	})
 }
 
-func (a *App) newSessionDialog() {
-	ui.Dialog(a.newSessDlg, func(panel ui.Element) {
-		panel.Label("New session").Style(s.Dynamic(func() s.Attr {
-			return s.Of(s.Background(popoverColor), s.Width(dialogWidth(400)),
-				s.Shadow(shadowFloating))
-		}))
-		dialogHeader("New session", "Close New session dialog", func() { a.newSessDlg.Set(false) })
-		fieldLabel("Working directory (optional)")
-		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
-			ui.TextInput(a.cwdIn).Placeholder("/path/to/workspace").Label("Working directory")
-			ghostButton("Browse…").Label("Browse working directory").
-				Disabled(func() bool { return a.newSessBusy.Get() }).
-				OnClick(func() {
-					a.newSessDlg.Set(false)
-					a.openDirBrowser(dirModeSession, true)
-				})
+func dialogMaxHeight() float32 {
+	c := ui.Current()
+	h := c.Size().Get().Height
+	if h <= 0 {
+		return 0
+	}
+	// The dialog backdrop insets its panel by 24 spacing units on each
+	// side; size the panel to that padded area so it centers on screen
+	// instead of overflowing the bottom when the content is tall.
+	pad := float32(24)
+	if t := c.Theme(); t != nil && t.Spacing > 0 {
+		pad *= t.Spacing / 4
+	}
+	maxH := h - 2*pad
+	if maxH < 160 {
+		maxH = 160
+	}
+	return maxH
+}
+
+func (a *App) newSessionFields() {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
+		directoryField("Working directory (optional)", "/path/to/workspace",
+			"Working directory", "Browse working directory", a.cwdIn,
+			func() bool { return a.newSessBusy.Get() }, func() {
+				a.newSessDlg.Set(false)
+				a.openDirBrowser(dirModeSession, true)
+			})
+		fieldLabel("Session name (optional)")
+		ui.TextInput(a.newSessName).Placeholder(T("e.g. Fix login bug")).Label(T("Session name"))
+		ui.Switch(a.newSessWT, T("Create in new git worktree"))
+		ui.Show(a.newSessWT.Get, func() {
+			fieldLabel("Branch name")
+			ui.TextInput(a.newSessBranch).Placeholder("feature/fix-login").Label(T("Worktree branch")).
+				Style(s.Width(s.Fill))
+			fieldLabel("Base ref (optional)")
+			ui.TextInput(a.newSessBaseRef).Placeholder("HEAD").Label(T("Worktree base ref")).
+				Style(s.Width(s.Fill))
+			ui.Text(T("Creates an isolated checkout under .amate-worktrees/ so parallel sessions never share a working tree.")).
+				Style(smallMuted)
 		})
 		fieldLabel("Agent")
 		segmentControl(a.newAgentSel, []string{"pi", "agy"},
 			[]string{"New session agent: pi", "New session agent: agy"},
 			"New session agent", false)
-		ui.Switch(a.newManualAppr, "Manual approvals")
-		ui.Show(func() bool { return a.newSessErr.Get() != "" }, func() {
-			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Padding(8, 10),
-				s.Radius(10), s.Background(dangerSoftColor),
-				s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
-				ui.Icon(iconAlert).Style(s.Width(12), s.Height(12), s.TextColor(dangerColor))
-				ui.Text(a.newSessErr).Label("New session error").
-					Style(s.FontSize(12), s.TextColor(s.Palette.Danger),
-						s.Grow(1), s.MinWidth(0), s.Wrap(true))
+		ui.Switch(a.newManualAppr, T("Manual approvals"))
+	})
+}
+
+func dialogErrorMaxHeight() float32 {
+	h := ui.Current().Size().Get().Height
+	if h <= 0 {
+		return 120
+	}
+	maxH := h * 0.28
+	if maxH > 120 {
+		maxH = 120
+	}
+	if maxH < 72 {
+		maxH = 72
+	}
+	return maxH
+}
+
+func (a *App) newSessionError() {
+	ui.Show(func() bool { return a.newSessErr.Get() != "" }, func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Start), s.Padding(8, 10),
+			s.Radius(10), s.Background(dangerSoftColor),
+			s.BorderWidth(1), s.BorderColor(borderColor),
+			s.Dynamic(func() s.Attr { return s.MaxHeight(dialogErrorMaxHeight()) })).Children(func() {
+			ui.Icon(iconAlert).Style(s.Width(12), s.Height(12), s.TextColor(dangerColor))
+			ui.ScrollView().Label(T("New session error details")).
+				Style(s.Grow(1), s.MinWidth(0),
+					s.Dynamic(func() s.Attr { return s.MaxHeight(dialogErrorMaxHeight() - 16) })).Children(func() {
+				ui.Text(a.newSessErr).Label(T("New session error")).
+					Style(s.Width(s.Fill), s.FontSize(12), s.TextColor(s.Palette.Danger),
+						s.Wrap(true))
 			})
 		})
-		ui.Show(a.newSessBusy.Get, func() {
-			ui.Text("Creating session…").Style(smallMuted)
-		})
-		ui.Row().Style(s.Gap(8), s.Justify(s.End), s.Padding(4, 0, 0, 0)).Children(func() {
-			ghostButton("Cancel").OnClick(func() { a.newSessDlg.Set(false) })
-			ui.PrimaryButton("Create session").
+	})
+	ui.Show(a.newSessBusy.Get, func() {
+		ui.Text(T("Creating session…")).Style(smallMuted)
+	})
+}
+
+func (a *App) newSessionDialog() {
+	ui.Dialog(a.newSessDlg, func(panel ui.Element) {
+		panel.Label(T("New session")).Style(s.Dynamic(func() s.Attr {
+			return s.Of(s.Background(popoverColor), dialogWidthAttrs(400),
+				s.MaxHeight(dialogMaxHeight()), s.Shadow(shadowFloating))
+		}))
+		dialogHeader("New session", "Close New session dialog", func() { a.newSessDlg.Set(false) })
+		ui.ScrollView().Label(T("New session fields")).
+			Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(a.newSessionFields)
+		a.newSessionError()
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Justify(s.End), s.Padding(4, 0, 0, 0)).Children(func() {
+			ghostButton("Cancel").Style(s.Of(ghostStyle, s.MinHeight(32))).
+				OnClick(func() { a.newSessDlg.Set(false) })
+			primaryButton("Create session").
+				Style(s.MinHeight(32)).
 				Disabled(func() bool { return a.newSessBusy.Get() }).
 				OnClick(a.createSession)
 		})
@@ -175,23 +247,24 @@ func mobileSheet(a *App) {
 				ui.Dynamic(func() {
 					a.threadsVer.Get()
 					th := a.activeThread()
-					if th == nil || th.Info.Agent != protocol.AgentAgy {
+					if th == nil || th.Info.Agent != protocol.AgentAgy ||
+						a.sessionReadOnly(th.Info.ID) {
 						return
 					}
-					ui.ButtonBase().Label("PTY").Style(s.Dynamic(func() s.Attr {
+					ui.ButtonBase().Label(T("PTY")).Style(s.Dynamic(func() s.Attr {
 						if a.sheetPane.Get() == panePTY {
 							return iconBtnActive
 						}
 						return iconBtnStyle
-					})).Tooltip("PTY").OnClick(func() { a.openSheet(panePTY) }).Children(func() {
+					})).Tooltip(T("PTY")).OnClick(func() { a.openSheet(panePTY) }).Children(func() {
 						ui.Icon(iconPty).Style(s.Width(16), s.Height(16))
 					})
 				})
 				ui.Spacer()
 				// Shared reload entry, as the wide viewer header's.
-				iconButton(iconRefresh, "Reload pane").Tooltip("Reload").
+				iconButton(iconRefresh, "Reload pane").Tooltip(T("Reload")).
 					OnClick(func() { a.loadPane(a.sheetPane.Peek()) })
-				iconButton(iconClose, "Close").Tooltip("Close").
+				iconButton(iconClose, "Close").Tooltip(T("Close")).
 					OnClick(func() { a.sheetOpen.Set(false) })
 			})
 			ui.ScrollView().Style(s.Grow(1), s.Padding(10)).Children(func() {

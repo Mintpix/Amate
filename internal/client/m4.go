@@ -41,6 +41,74 @@ func (c *Client) FSDirs(ctx context.Context, path string) (protocol.FSDirsRespon
 	return res, nil
 }
 
+// FSMkdir creates one host directory for a new workspace.
+func (c *Client) FSMkdir(ctx context.Context, parent, name string) (protocol.FSMkdirResponse, error) {
+	var res protocol.FSMkdirResponse
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/fs/mkdir",
+		protocol.FSMkdirRequest{Parent: parent, Name: name}, &res); err != nil {
+		return protocol.FSMkdirResponse{}, err
+	}
+	return res, nil
+}
+
+// GitClone clones a repository into a new host workspace directory.
+func (c *Client) GitClone(ctx context.Context, req protocol.GitCloneRequest) (protocol.GitCloneResponse, error) {
+	var res protocol.GitCloneResponse
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/git/clone", req, &res); err != nil {
+		return protocol.GitCloneResponse{}, err
+	}
+	return res, nil
+}
+
+// OpenTargets lists host editors and the file manager.
+func (c *Client) OpenTargets(ctx context.Context) ([]protocol.OpenTarget, error) {
+	var res protocol.OpenTargetsResponse
+	if err := c.doJSON(ctx, http.MethodGet, "/api/v1/fs/open-targets", nil, &res); err != nil {
+		return nil, err
+	}
+	return res.Targets, nil
+}
+
+// OpenPath launches a host editor or file manager for an existing path.
+func (c *Client) OpenPath(ctx context.Context, req protocol.OpenPathRequest) error {
+	return c.doJSON(ctx, http.MethodPost, "/api/v1/open", req, nil)
+}
+
+// PreviewWorktreeRemoval returns changed files and branch safety for a
+// managed worktree before removal.
+func (c *Client) PreviewWorktreeRemoval(ctx context.Context, sessionID string) (protocol.WorktreeRemovalPreview, error) {
+	var res protocol.WorktreeRemovalPreview
+	if err := c.doJSON(ctx, http.MethodGet,
+		"/api/v1/sessions/"+url.PathEscape(sessionID)+"/worktree", nil, &res); err != nil {
+		return protocol.WorktreeRemovalPreview{}, err
+	}
+	return res, nil
+}
+
+// RemoveWorktreeOptions removes a managed worktree after preview,
+// optionally forcing local changes and deleting its merged branch.
+func (c *Client) RemoveWorktreeOptions(ctx context.Context, sessionID string, force, deleteBranch, skipTeardown bool) (protocol.SessionInfo, error) {
+	q := url.Values{}
+	if force {
+		q.Set("force", "1")
+	}
+	if deleteBranch {
+		q.Set("delete_branch", "1")
+	}
+	if skipTeardown {
+		q.Set("skip_teardown", "1")
+	}
+	p := "/api/v1/sessions/" + url.PathEscape(sessionID) + "/worktree"
+	if enc := q.Encode(); enc != "" {
+		p += "?" + enc
+	}
+	var info protocol.SessionInfo
+	if err := c.doJSON(ctx, http.MethodDelete, p, nil, &info); err != nil {
+		return protocol.SessionInfo{}, err
+	}
+	return info, nil
+}
+
 // --- Git operations (M4) -------------------------------------------------
 
 // GitStatus fetches the structured git status of a session's cwd.
@@ -116,6 +184,55 @@ func (c *Client) GitLog(ctx context.Context, sessionID string, limit int) (proto
 	return res, nil
 }
 
+// GitBranches lists local and remote branches of a session repository.
+func (c *Client) GitBranches(ctx context.Context, sessionID string) (protocol.GitBranchesResponse, error) {
+	var res protocol.GitBranchesResponse
+	if err := c.doJSON(ctx, http.MethodGet,
+		"/api/v1/sessions/"+url.PathEscape(sessionID)+"/git/branches", nil, &res); err != nil {
+		return protocol.GitBranchesResponse{}, err
+	}
+	return res, nil
+}
+
+// GitCheckout switches (or creates) the session repository branch.
+func (c *Client) GitCheckout(ctx context.Context, sessionID string, req protocol.GitCheckoutRequest) error {
+	var res struct {
+		OK bool `json:"ok"`
+	}
+	return c.doJSON(ctx, http.MethodPost,
+		"/api/v1/sessions/"+url.PathEscape(sessionID)+"/git/checkout", req, &res)
+}
+
+// GitCommitDetail fetches one commit's metadata and per-file patches.
+func (c *Client) GitCommitDetail(ctx context.Context, sessionID, hash string) (protocol.GitCommitDetailResponse, error) {
+	var res protocol.GitCommitDetailResponse
+	p := "/api/v1/sessions/" + url.PathEscape(sessionID) + "/git/commit?hash=" + url.QueryEscape(hash)
+	if err := c.doJSON(ctx, http.MethodGet, p, nil, &res); err != nil {
+		return protocol.GitCommitDetailResponse{}, err
+	}
+	return res, nil
+}
+
+// WorktreeSettings fetches repository-level managed worktree settings.
+func (c *Client) WorktreeSettings(ctx context.Context, sessionID string) (protocol.WorktreeSettings, error) {
+	var st protocol.WorktreeSettings
+	if err := c.doJSON(ctx, http.MethodGet,
+		"/api/v1/sessions/"+url.PathEscape(sessionID)+"/git/worktree-settings", nil, &st); err != nil {
+		return protocol.WorktreeSettings{}, err
+	}
+	return st, nil
+}
+
+// SaveWorktreeSettings persists repository-level managed worktree settings.
+func (c *Client) SaveWorktreeSettings(ctx context.Context, sessionID string, st protocol.WorktreeSettings) (protocol.WorktreeSettings, error) {
+	var out protocol.WorktreeSettings
+	if err := c.doJSON(ctx, http.MethodPut,
+		"/api/v1/sessions/"+url.PathEscape(sessionID)+"/git/worktree-settings", st, &out); err != nil {
+		return protocol.WorktreeSettings{}, err
+	}
+	return out, nil
+}
+
 // --- Workspace files (M4) ------------------------------------------------
 
 // FileTree lists the direct children of rel (workspace root when empty).
@@ -140,6 +257,34 @@ func (c *Client) ReadFile(ctx context.Context, sessionID, rel string) (protocol.
 		return protocol.FileReadResponse{}, err
 	}
 	return res, nil
+}
+
+// WriteFile saves a workspace-relative text file with conflict checks.
+func (c *Client) WriteFile(ctx context.Context, sessionID string, req protocol.FileWriteRequest) (protocol.FileWriteResponse, error) {
+	p := "/api/v1/sessions/" + url.PathEscape(sessionID) + "/files/write"
+	var res protocol.FileWriteResponse
+	if err := c.doJSON(ctx, http.MethodPut, p, req, &res); err != nil {
+		return protocol.FileWriteResponse{}, err
+	}
+	return res, nil
+}
+
+// FileMkdir creates one directory inside the session workspace.
+func (c *Client) FileMkdir(ctx context.Context, sessionID string, req protocol.FileMkdirRequest) error {
+	p := "/api/v1/sessions/" + url.PathEscape(sessionID) + "/files/mkdir"
+	return c.doJSON(ctx, http.MethodPost, p, req, nil)
+}
+
+// FileRename moves one file or directory inside the session workspace.
+func (c *Client) FileRename(ctx context.Context, sessionID string, req protocol.FileRenameRequest) error {
+	p := "/api/v1/sessions/" + url.PathEscape(sessionID) + "/files/rename"
+	return c.doJSON(ctx, http.MethodPost, p, req, nil)
+}
+
+// FileDelete removes one file or directory inside the session workspace.
+func (c *Client) FileDelete(ctx context.Context, sessionID, rel string) error {
+	p := "/api/v1/sessions/" + url.PathEscape(sessionID) + "/files/delete?path=" + url.QueryEscape(rel)
+	return c.doJSON(ctx, http.MethodDelete, p, nil, nil)
 }
 
 // --- Interactive terminals (M4) ------------------------------------------

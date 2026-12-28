@@ -3,6 +3,7 @@ package ui
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"amate/internal/config"
@@ -48,12 +49,16 @@ func (a *App) workspacePane() {
 
 // sidebarFooter is the compact bottom strip: theme toggle + status.
 func (a *App) sidebarFooter() {
-	ui.Row().Style(s.Width(s.Fill), s.Height(36), s.Align(s.Center), s.Gap(4),
-		s.Padding(0, 6),
+	ui.Row().Style(s.Width(s.Fill), s.Height(36), s.Align(s.Center), s.Gap(2),
+		s.Padding(0, 4),
 		s.BorderWidth(s.Pad(1, 0, 0, 0)), s.BorderColor(borderColor)).Children(func() {
-		iconButton(iconSettings, "Settings").Tooltip("Settings").
+		iconButton(iconSettings, "Settings").Tooltip(T("Settings")).
 			OnClick(func() { a.openSettings(0) })
-		ui.ButtonBase().Label("Toggle theme").Style(ghostIconStyle).Tooltip("Toggle theme").
+		iconButton(iconHistory, "Past conversations").Tooltip(T("Past conversations")).
+			OnClick(a.openHistory)
+		iconButton(iconSearch, "Open command palette").Tooltip(T("Command palette")).
+			OnClick(a.paletteShortcut)
+		ui.ButtonBase().Label(T("Toggle theme")).Style(ghostIconStyle).Tooltip(T("Toggle theme")).
 			OnClick(func() {
 				if a.darkMode.Peek() {
 					a.applyTheme("light", "github-light")
@@ -73,13 +78,13 @@ func (a *App) sidebarFooter() {
 		ui.Text(func() string {
 			switch a.connState.Get() {
 			case "online":
-				return "online"
+				return T("online")
 			case "offline":
-				return "offline"
+				return T("offline")
 			case "connecting":
-				return "connecting"
+				return T("connecting")
 			default:
-				return "setup"
+				return T("setup")
 			}
 		}).Style(s.FontSize(11), s.Dynamic(func() s.Attr {
 			switch a.connState.Get() {
@@ -115,7 +120,7 @@ func (a *App) sectionHeader(label func() string, trailing func()) {
 func (a *App) phoneNewSessionButton() {
 	c := ui.Current()
 	ui.Show(func() bool { return !Wide(c.Size().Get().Width) }, func() {
-		iconButton(iconPlus, "New session").Tooltip("New session").
+		iconButton(iconPlus, "New session").Tooltip(T("New session")).
 			OnClick(a.openNewSessionDialog)
 	})
 }
@@ -129,14 +134,14 @@ func (a *App) sidebarHostArea() {
 	localActive := func() bool { return a.localAvailable() && a.isConnectedURL(a.localURL) }
 	ui.Show(localActive, func() {
 		ui.Row().Style(s.Gap(4), s.Align(s.Center), s.Height(32)).Children(func() {
-			ui.ButtonBase().Label("Local host: " + localHostName).OnClick(a.connectLocal).
+			ui.ButtonBase().Label(Tf("Local host: %s", localHostName)).OnClick(a.connectLocal).
 				Style(s.Of(ghostStyle, s.Grow(1), s.Justify(s.Start), s.Padding(0, 4), s.Height(30))).Children(func() {
 				ui.Icon(iconDot).Style(s.Width(8), s.Height(8), s.TextColor(successColor))
 				ui.Text(localHostName).Style(s.FontSize(12), s.Grow(1), s.SingleLine(true), s.Ellipsis("…"))
 			})
-			iconButton(iconPlug, "Connect to daemon").Tooltip("Connect to daemon").
-				OnClick(func() { a.connectDlg.Set(true) })
-			iconButton(iconRefresh, "Refresh").Tooltip("Refresh").OnClick(a.refreshActive)
+			iconButton(iconPlug, "Connect to daemon").Tooltip(T("Connect to daemon")).
+				OnClick(a.openConnectDialog)
+			iconButton(iconRefresh, "Refresh").Tooltip(T("Refresh")).OnClick(a.refreshActive)
 		})
 	})
 	ui.Show(func() bool { return !localActive() }, func() {
@@ -159,11 +164,11 @@ func (a *App) sidebarHostArea() {
 				if ep := a.endpointIn.Get(); ep != "" {
 					return connHost(ep)
 				}
-				return "No host"
+				return T("No host")
 			}).Style(s.FontSize(12), s.Grow(1), s.SingleLine(true), s.Ellipsis("…"))
-			iconButton(iconPlug, "Connect to daemon").Tooltip("Connect to daemon").
-				OnClick(func() { a.connectDlg.Set(true) })
-			iconButton(iconRefresh, "Refresh").Tooltip("Refresh").
+			iconButton(iconPlug, "Connect to daemon").Tooltip(T("Connect to daemon")).
+				OnClick(a.openConnectDialog)
+			iconButton(iconRefresh, "Refresh").Tooltip(T("Refresh")).
 				OnClick(a.refreshActive)
 		})
 		// Built-in desktop host pinned below the current remote —
@@ -184,7 +189,7 @@ func (a *App) sidebarContent() {
 	ui.Column().Style(s.Width(s.Fill), s.Gap(a.densitySize(4, 3))).Children(func() {
 		a.sidebarHostArea()
 		ui.Show(func() bool { return a.sessionsErr.Get() != "" }, func() {
-			ui.Text(func() string { return "Session refresh failed: " + a.sessionsErr.Get() }).Style(smallMuted)
+			ui.Text(func() string { return Tf("Session refresh failed: %s", a.sessionsErr.Get()) }).Style(smallMuted)
 		})
 		ui.Show(func() bool { return a.needsErr.Get() != "" }, func() {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Align(s.Center), s.Padding(2, 4),
@@ -203,10 +208,10 @@ func (a *App) sidebarContent() {
 		// Workspaces: persisted host folders added through the directory
 		// browser, each collapsible and holding its matching sessions.
 		ui.Show(a.sidebarGrouped.Get, func() {
-			a.sectionHeader(func() string { return "Workspaces" }, func() {
+			a.sectionHeader(func() string { return T("Workspaces") }, func() {
 				ui.Row().Style(s.Gap(2), s.Align(s.Center)).Children(func() {
 					ghostPillButtonNamed("New Workspace", "+ New Workspace").
-						OnClick(func() { a.openDirBrowser(dirModeWorkspace, false) })
+						OnClick(a.openWorkspaceDialog)
 					a.phoneNewSessionButton()
 				})
 			})
@@ -295,7 +300,7 @@ func (a *App) workspacesSection() {
 			ui.DynamicOn(a.sessionsVer.Get, func(_ int) {
 				ws := a.workspaceList()
 				if len(ws) == 0 {
-					ui.Text("No workspace folders yet. Add one to group sessions.").Style(smallMuted)
+					ui.Text(T("No workspace folders yet. Add one to group sessions.")).Style(smallMuted)
 					return
 				}
 				owned := make([][]protocol.SessionInfo, len(ws))
@@ -343,6 +348,9 @@ func (a *App) workspaceList() []config.WorkspaceConfig {
 			out = append(out, w)
 		}
 	}
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i].Pinned && !out[j].Pinned
+	})
 	return out
 }
 
@@ -398,16 +406,18 @@ func (a *App) workspaceMeta(sessions []protocol.SessionInfo) (branch, meta strin
 			needs++
 		}
 	}
-	suffix := ""
-	if len(sessions) != 1 {
-		suffix = "s"
+	var sessionPart string
+	if len(sessions) == 1 {
+		sessionPart = T("1 session")
+	} else {
+		sessionPart = Tf("%d sessions", len(sessions))
 	}
-	parts := []string{fmt.Sprintf("%d session%s", len(sessions), suffix)}
+	parts := []string{sessionPart}
 	if running > 0 {
-		parts = append(parts, fmt.Sprintf("%d running", running))
+		parts = append(parts, Tf("%d running", running))
 	}
 	if needs > 0 {
-		parts = append(parts, fmt.Sprintf("%d needs you", needs))
+		parts = append(parts, Tf("%d needs you", needs))
 	}
 	if branch != "" {
 		parts = append([]string{branch}, parts...)
@@ -423,7 +433,7 @@ func (a *App) workspaceGroup(w config.WorkspaceConfig, sessions []protocol.Sessi
 	ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Align(s.Center), s.Height(a.densitySize(36, 32)),
 			s.Padding(0, 4), s.Radius(8), s.Hover(s.Background(hoverColor)), microMotion()).Group().Children(func() {
-			ui.ButtonBase().Label("Workspace: " + name).Style(s.Of(ghostStyle,
+			ui.ButtonBase().Label(Tf("Workspace: %s", name)).Style(s.Of(ghostStyle,
 				s.Grow(1), s.Justify(s.Start), s.Padding(0, 4), s.Height(30), s.MinWidth(0))).
 				OnClick(func() { a.toggleWorkspaceCollapsed(w) }).Children(func() {
 				ui.Dynamic(func() {
@@ -435,18 +445,34 @@ func (a *App) workspaceGroup(w config.WorkspaceConfig, sessions []protocol.Sessi
 				})
 				ui.Icon(iconFolder).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(0)).Children(func() {
+					if w.Pinned {
+						ui.Icon(iconCheck).Style(s.Width(10), s.Height(10), s.TextColor(s.Palette.Accent))
+					}
 					ui.Text(name).Style(s.FontSize(13), s.FontWeight(s.Medium),
 						s.SingleLine(true), s.Ellipsis("…"))
 					ui.Text(meta).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted),
 						s.SingleLine(true), s.Ellipsis("…"))
 				})
 			})
-			ui.Row().Style(s.Gap(2), s.Align(s.Center)).Children(func() {
-				iconButton(iconPlus, "New session in "+name).Tooltip("New session here").
+			ui.Row().Style(s.Gap(2), s.Align(s.Center)).Group().Children(func() {
+				ui.Row().Style(s.Of(s.Gap(2), s.Align(s.Center), groupActionsStyle())).Children(func() {
+					pinLabel := Tf("Pin workspace %s", name)
+					pinText := T("Pin")
+					if w.Pinned {
+						pinLabel = Tf("Unpin workspace %s", name)
+						pinText = T("Unpin")
+					}
+					ghostPillButtonNamed(pinLabel, pinText).OnClick(func() { a.toggleWorkspacePinned(w) })
+					ghostPillButtonNamed(Tf("Open workspace %s in external app", name), T("Open in")).
+						OnClick(func() { a.openWorkspaceIn(w) })
+					iconButton(iconEdit, Tf("Rename workspace %s", name)).Tooltip(T("Rename workspace")).
+						OnClick(func() { a.openRenameWorkspace(w) })
+				})
+				iconButton(iconPlus, Tf("New session in %s", name)).Tooltip(T("New session here")).
 					OnClick(func() {
 						a.openNewSessionDialogAt(w.Path)
 					})
-				iconButton(iconClose, "Close workspace "+name).Tooltip("Remove workspace group").
+				iconButton(iconClose, Tf("Close workspace %s", name)).Tooltip(T("Remove workspace group")).
 					OnClick(func() { a.removeWorkspace(w) })
 			})
 		})
@@ -508,7 +534,7 @@ func (a *App) sessionRow(si protocol.SessionInfo) {
 		if a.showBranchStatus != nil && !a.showBranchStatus.Get() {
 			return ""
 		}
-		s := string(info.Status)
+		s := statusLabel(info.Status)
 		if info.Branch != "" {
 			s = info.Branch + " · " + s
 		}
@@ -553,8 +579,9 @@ func (a *App) sessionRow(si protocol.SessionInfo) {
 		})
 		ui.Text(a.agentBadge(info.Agent)).Style(neutralBadge(), s.Font("monospace"))
 		ui.Row().Style(s.Gap(2), s.Align(s.Center), s.Dynamic(groupActionsStyle)).Children(func() {
-			iconButton(iconClose, "Close session: "+title).
-				Tooltip("Close session").OnClick(func() { a.deleteSession(si.ID) })
+			verb := sessionDismissVerb(info)
+			iconButton(iconClose, verb+": "+title).
+				Tooltip(verb).OnClick(func() { a.deleteSession(si.ID) })
 		})
 	})
 }

@@ -141,24 +141,24 @@ func (a *App) hostExecRow(name, path string, found, isShim, resolved bool) {
 // persisted path overrides, and default agent/approval choices.
 func (a *App) settingsAgents() {
 	ui.Column().Style(s.Gap(12), s.MaxWidth(620), s.Width(s.Fill)).Children(func() {
-		ui.Text("Detected executables").Style(s.FontSize(14), s.FontWeight(s.Semibold))
+		ui.Text(T("Detected executables")).Style(s.FontSize(14), s.FontWeight(s.Semibold))
 		ui.Show(func() bool { return a.hostInfoErr.Get() != "" }, func() {
 			ui.Text(a.hostInfoErr).Style(s.FontSize(12), s.TextColor(s.Palette.Warning))
 		})
 		ui.Show(a.hostInfoBusy.Get, func() {
 			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 				ui.Icon(iconDot).Style(s.Width(8), s.Height(8), s.TextColor(s.Palette.Accent))
-				ui.Text("Detecting pi and agy on the host…").Style(smallMuted)
+				ui.Text(T("Detecting pi and agy on the host…")).Style(smallMuted)
 			})
 		})
 		ui.DynamicOn(a.hostInfo.Get, func(infoPtr *protocol.HostInfo) {
 			if infoPtr == nil {
-				ui.Text("Connect to a host to inspect its installed agents.").Style(smallMuted)
+				ui.Text(T("Connect to a host to inspect its installed agents.")).Style(smallMuted)
 				return
 			}
 			info := *infoPtr
 			if info.OS == "" && info.PiPath == "" && info.AgyPath == "" {
-				ui.Text("Connect to a host to inspect its installed agents.").Style(smallMuted)
+				ui.Text(T("Connect to a host to inspect its installed agents.")).Style(smallMuted)
 				return
 			}
 			a.hostExecRow("pi", info.PiPath, info.PiFound, info.PiIsShim, info.PiShimResolved)
@@ -169,35 +169,42 @@ func (a *App) settingsAgents() {
 			}
 		})
 		ui.Box().Style(s.Height(1), s.Background(borderColor))
-		a.settingsAgentPaths()
+		a.anchorBlock("agents-paths", a.settingsAgentPaths)
+		a.anchorBlock("agent-skill", a.settingsSkill)
+		a.settingsExternalApps()
 		ui.Box().Style(s.Height(1), s.Background(borderColor))
-		ui.Column().Style(surfaceCard(14, 14), s.Width(s.Fill), s.Gap(10)).Children(func() {
-			ui.Text("Defaults").Style(s.FontSize(14), s.FontWeight(s.Semibold))
-			ui.Text("Default agent").Style(smallMuted)
-			segmentControl(a.agentSel, []string{"pi", "agy"},
-				[]string{"Default agent: pi", "Default agent: agy"},
-				"Default agent", false)
-			ui.Switch(a.manualAppr, "Manual approvals (default)")
-			ui.Text("Default new-session working directory").Style(s.FontWeight(s.Semibold))
-			ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
-				segmentControl(a.cwdStrategySel,
-					[]string{"Home", "Last directory", "Custom"}, nil,
-					"Default working directory", false)
+		a.anchorBlock("agent-defaults", func() {
+			ui.Column().Style(surfaceCard(14, 14), s.Width(s.Fill), s.Gap(10)).Children(func() {
+				ui.Text(T("Defaults")).Style(s.FontSize(14), s.FontWeight(s.Semibold))
+				ui.Text(T("Default agent")).Style(smallMuted)
+				segmentControl(a.agentSel, []string{"pi", "agy"},
+					[]string{"Default agent: pi", "Default agent: agy"},
+					"Default agent", false)
+				ui.Switch(a.manualAppr, T("Manual approvals (default)"))
+				a.anchorBlock("cwd-strategy", func() {
+					ui.Text(T("Default new-session working directory")).Style(s.FontWeight(s.Semibold))
+					ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+						segmentControl(a.cwdStrategySel,
+							[]string{T("Home"), T("Last directory"), T("Custom")}, nil,
+							"Default working directory", false)
+					})
+					ui.Show(func() bool { return a.cwdStrategySel.Get() == 2 }, func() {
+						directoryField("Custom working directory", "/home/you/code",
+							"Custom working directory", "Browse custom working directory", a.customCwdIn,
+							nil, func() { a.openDirBrowser(dirModeCustomCwd, false) })
+					})
+					ui.Text(func() string {
+						switch a.cwdStrategySel.Get() {
+						case 1:
+							return T("New sessions start in the last folder you used successfully on this host.")
+						case 2:
+							return T("New sessions start in the custom folder above.")
+						default:
+							return T("New sessions start in the host user's home directory.")
+						}
+					}).Style(smallMuted)
+				})
 			})
-			ui.Show(func() bool { return a.cwdStrategySel.Get() == 2 }, func() {
-				fieldLabel("Custom working directory")
-				ui.TextInput(a.customCwdIn).Placeholder("/home/you/code").Label("Custom working directory")
-			})
-			ui.Text(func() string {
-				switch a.cwdStrategySel.Get() {
-				case 1:
-					return "New sessions start in the last folder you used successfully on this host."
-				case 2:
-					return "New sessions start in the custom folder above."
-				default:
-					return "New sessions start in the host user's home directory."
-				}
-			}).Style(smallMuted)
 		})
 	})
 }
@@ -206,8 +213,8 @@ func (a *App) settingsAgents() {
 // read-only explanation on mobile, where paths belong to the remote host.
 func (a *App) settingsAgentPaths() {
 	if !a.localAvailable() {
-		ui.Text("Executable paths").Style(s.FontSize(14), s.FontWeight(s.Semibold))
-		ui.Text("Executable paths belong to the host. This device connects to remote daemons and uses their configured pi and agy paths.").Style(smallMuted)
+		ui.Text(T("Executable paths")).Style(s.FontSize(14), s.FontWeight(s.Semibold))
+		ui.Text(T("Executable paths belong to the host. This device connects to remote daemons and uses their configured pi and agy paths.")).Style(smallMuted)
 		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
 			ghostButton("Refresh detection").Disabled(a.hostInfoBusy.Get).OnClick(func() {
 				if a.backend != nil && a.connState.Peek() == "online" {
@@ -217,11 +224,11 @@ func (a *App) settingsAgentPaths() {
 		})
 		return
 	}
-	ui.Text("Path overrides").Style(s.FontSize(14), s.FontWeight(s.Semibold))
-	ui.Text("Overrides apply only to the desktop's built-in Local daemon. Remote hosts and mobile devices keep their own executable paths.").Style(smallMuted)
+	ui.Text(T("Path overrides")).Style(s.FontSize(14), s.FontWeight(s.Semibold))
+	ui.Text(T("Overrides apply only to the desktop's built-in Local daemon. Remote hosts and mobile devices keep their own executable paths.")).Style(smallMuted)
 	fieldLabel("pi executable override")
 	ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
-		ui.TextInput(a.piPathIn).Placeholder("/usr/local/bin/pi").Label("pi executable override").Style(s.Grow(1), s.MinWidth(180))
+		ui.TextInput(a.piPathIn).Placeholder("/usr/local/bin/pi").Label(T("pi executable override")).Style(s.Grow(1), s.MinWidth(180))
 		ghostPillButton("Reset pi to default").Style(s.Of(ghostPillStyle, s.MinHeight(28))).OnClick(func() {
 			a.piPathIn.Set("")
 			a.saveAgentPaths()
@@ -229,14 +236,14 @@ func (a *App) settingsAgentPaths() {
 	})
 	fieldLabel("agy executable override")
 	ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
-		ui.TextInput(a.agyPathIn).Placeholder("/usr/local/bin/agy").Label("agy executable override").Style(s.Grow(1), s.MinWidth(180))
+		ui.TextInput(a.agyPathIn).Placeholder("/usr/local/bin/agy").Label(T("agy executable override")).Style(s.Grow(1), s.MinWidth(180))
 		ghostPillButton("Reset agy to default").Style(s.Of(ghostPillStyle, s.MinHeight(28))).OnClick(func() {
 			a.agyPathIn.Set("")
 			a.saveAgentPaths()
 		})
 	})
 	ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
-		ui.PrimaryButton("Save agent paths").OnClick(a.saveAgentPaths)
+		primaryButton("Save agent paths").OnClick(a.saveAgentPaths)
 		ghostButton("Refresh detection").Disabled(a.hostInfoBusy.Get).OnClick(func() {
 			if a.backend != nil && a.connState.Peek() == "online" {
 				a.refreshHostInfo(a.connGen, a.backend)

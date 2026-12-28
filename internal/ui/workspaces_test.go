@@ -109,8 +109,8 @@ func TestWorkspaceGroupsCollapseAndRemove(t *testing.T) {
 // Session close button lives on every row and deletes only that row.
 func TestSidebarSessionRowCloseButton(t *testing.T) {
 	_, _, _, tt := seedWorkspaceApp(t)
-	waitUI(t, tt, func() bool { return textsHave(tt, "Close session: Repo one") })
-	click(t, tt, "Close session: Repo one")
+	waitUI(t, tt, func() bool { return textsHave(tt, "Stop session: Repo one") })
+	click(t, tt, "Stop session: Repo one")
 	waitUI(t, tt, func() bool {
 		return !textsHave(tt, "Session: Repo one") && textsHave(tt, "Session: Repo two") &&
 			!hasTextPrefix(tt, "Sessions (")
@@ -157,12 +157,12 @@ func TestWorkspaceAddAndModalCloseButtons(t *testing.T) {
 	a, _, store, tt := seedWorkspaceApp(t)
 	waitUI(t, tt, func() bool { return textsHave(tt, "New Workspace") })
 
-	click(t, tt, "New Workspace")
+	openWorkspaceFolderPicker(t, tt)
 	waitUI(t, tt, func() bool { return a.dirOpen.Peek() && textsHave(tt, "Close directory browser") })
 	click(t, tt, "Close directory browser")
 	waitUI(t, tt, func() bool { return !a.dirOpen.Peek() })
 
-	click(t, tt, "New Workspace")
+	openWorkspaceFolderPicker(t, tt)
 	waitUI(t, tt, func() bool { return textsHave(tt, "Directory: alpha") })
 	click(t, tt, "Directory: alpha")
 	waitUI(t, tt, func() bool { return textsHave(tt, "Directory: repo") })
@@ -223,6 +223,15 @@ func TestSidebarGroupedToggleAndUniqueness(t *testing.T) {
 		return !textsHave(tt, "Workspace: amate") && countPrefixText(tt, "Session: ") == 4 &&
 			textsHave(tt, "Sessions (4)")
 	})
+}
+
+// openWorkspaceFolderPicker opens the workspace dialog from the sidebar
+// and enters the directory browser on its existing-folder path.
+func openWorkspaceFolderPicker(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	click(t, tt, "New Workspace")
+	waitUI(t, tt, func() bool { return textsHave(tt, "Open folder…") })
+	click(t, tt, "Open folder…")
 }
 
 func hasTextPrefix(tt *ui.Tester, prefix string) bool {

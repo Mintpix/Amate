@@ -149,7 +149,8 @@ Local 显式传入带平台引号的 agy hook 命令。
   折叠 Details、`Retry` / `Open Settings`，桌面端另有
   `Switch to Local`。离线/关于页只显示 `connHost` 的 host:port，
   不显示原始端点 URL。Offline 卡与首启卡共用居中可滚动容器。
-- **Settings 中心**（整列替换工作区）：固定七分区左导航
+- **Settings 中心**（整列替换工作区）：顶部搜索框按标题/关键词过滤，结果点击后清除搜索、
+  打开所属页签并把对应控件滚动到视口内（锚点），无匹配显示说明；固定七分区左导航
   `Connections` / `Appearance` / `Agents` / `Chat & Composer` /
   `Sidebar` / `Shortcuts` / `About`（窄屏改为自动换行的分段
   导航，390 DIP 常规字号下两行、18 DIP 字号下三行，全部标签可见）；
@@ -170,7 +171,7 @@ Local 显式传入带平台引号的 agy hook 命令。
 ## 外壳布局（断点 `Wide(w)=w≥720`）
 
 **宽屏**：38 DIP chrome 标题栏（侧栏折叠、标题+分支芯片、
-`Chat|Terminal` ghost 分段、`+` 新建会话、检查器折叠、关闭会话）
+`Chat|Terminal` ghost 分段、`+` 新建会话、检查器折叠、停止会话）
 ＋三列 `ui.Split`：可拖拽/折叠左侧栏（180–360，默认 248）、
 中央工作区、可拖拽/折叠右侧检查器（220–480，默认 320）＋最右
 固定 40 DIP 图标轨道（Files/Git/Diff/Brief + agy PTY；点击已开
@@ -195,7 +196,7 @@ footer（顶边分隔线：设置/主题切换/连接状态词）。检查器
 
 **窄屏**：48 DIP 单行顶栏（抽屉、标题、可点击的 Needs-you 铃铛
 （打开抽屉）、`Chat|Terminal`、连接状态点（32 DIP 触控目标，主机名
-在抽屉）、Inspector、关闭会话）；侧栏在 `mobile.Drawer`（内含完整
+在抽屉）、Inspector、停止会话）；侧栏在 `mobile.Drawer`（内含完整
 host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
 向图标面板选择器 + 共享刷新 + 关闭，内容与宽屏检查器共享。
 
@@ -304,15 +305,52 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   章）、`Select Folder` 主按钮、`Cancel` 与右上角 `×`。加载中、
   失败或已关闭时清空旧路径/列表并禁用 `Select Folder`；序号使迟到
   响应失效；导航（Up/面包屑/快捷位置/子目录）清空上一层过滤词；
-  `×`/Cancel/Esc/遮罩关闭走同一清理（从 `Browse…` 进入时回到 New
-  session 并保留原输入）。弹窗宽度随窗口收敛，390/720/1280 下输入
-  框、面包屑、快捷位置与按钮均有非零尺寸且在窗口内。`+ New Workspace` 选择后持久化
-  当前主机工作区；New session 的 `Browse…` 选择后回填 cwd 并返回
-  新建会话弹窗。
+  `×`/Cancel/Esc/遮罩关闭走同一清理（从 New session 的 `Browse…`
+  进入时回到 New session 并保留原输入）。弹窗宽度随窗口收敛，
+  390/720/1280 下输入框、面包屑、快捷位置与按钮均有非零尺寸且在窗口内。
+  目录选择器内提供 `Folder path` 输入框与 `Open folder path`：
+  打开弹窗时从 trim 后的草稿/自定义路径启动，不自动回退到父目录或
+  Home；缺失或无效路径保留错误状态并清空当前列表，由用户直接输入
+  另一路径回车/点击 Go，或点击 `Go to home folder` 清空输入并重新
+  加载主机默认目录。`Select Folder` 仅在加载成功且输入框仍与该已加载
+  目录一致时启用，直接编辑路径但未 Go 不能提交旧目录；加载期间用户
+  的新输入不会被迟到响应覆盖（迟到响应只更新列表，不覆盖输入）。
+  加载中、失败、空目录与过滤无匹配提示均为响应式切换；失败状态面包屑
+  显示 `No folder loaded` 而不残留 `Loading…`，过滤框与列表隐藏；错误卡
+  固定在滚动内容区下方、操作行上方，详情限制高度并可滚动；`Retry` 重试
+  当前输入框中的路径，编辑失败路径后不会重载旧目标。取消/关闭始终保留
+  原草稿且不会改写设置。弹窗面板宽度覆盖主题缩放后的默认 MinWidth 并
+  保留 12-DIP 窗口边距，内容区可滚动、操作行固定在底部；`Cancel` /
+  `Select Folder` 触控高度 ≥32 DIP，快捷位置多盘符可换行。
+  390 DIP、18 DIP 界面字号 + Spacious 密度下 390×844 与 390×600
+  的长错误/多 Windows 盘符场景均保持面板、路径输入框、Go、错误恢复、
+  取消与选择按钮在窗口内（见
+  `TestDirectoryBrowserPathControlsFitPhoneLargeFont`、
+  `TestDirectoryBrowserLargeFontShortViewportWindowsRoots`、
+  `TestDirectoryBrowserRetryUsesEditedPath`、
+  `TestDirectoryBrowserLoadingEmptyStateReactive`、
+  `TestDirectoryBrowserFilterNoMatchReactive`、
+  `TestDirectoryBrowserSelectRequiresLoadedPath` 与
+  `TestDirectoryBrowserLateLoadDoesNotOverwriteTyping`；57–64 号手机截图
+  覆盖 worktree 新会话（57 为常规手机 fixture）、大字号目录选择器/错误/
+  短视口错误与 Home 恢复、Settings 自定义目录以及短视口 backend 错误
+  （58–64 为大字号 fixture））。
+  `+ New Workspace` 打开 **New workspace** 对话框，提供三条路径：
+  `Open folder…` 进入目录选择器并持久化当前主机工作区；
+  `Clone repository` 校验仓库 URL 后调用 `POST /api/v1/git/clone` 并加入工作区；
+  `Create folder` 调用 `POST /api/v1/fs/mkdir` 创建并在父目录下加入工作区。
+  工作区行支持 Pin/Unpin（置顶排序并持久化）、Rename 对话框和
+  Open in（主机检测到的编辑器/文件管理器，或自定义编辑器命令，
+  命中后关闭对话框，失败留在对话框内可读）；New session 的
+  `Browse…` 选择后回填 cwd 并返回新建会话弹窗；Settings → Agents 的
+  `Custom working directory` 提供 `Browse custom working directory`，
+  打开时从已输入的自定义路径起步，选择后回填 `customCwdIn`、落盘
+  `CwdStrategy` custom 路径并保持 Settings 打开，取消则原样保留输入
+  与已保存策略。
 - **统一关闭入口**：Connect / New session / Directory Browser 弹窗
   均有右上角 `×` + `Cancel`（保留 Esc/遮罩关闭）；Settings 视图
   除 `← Back` 外有右上角 `×`；侧栏每个会话行末尾有 `GroupHover`
-  （无悬停/触屏常显）的 `×` 关闭会话按钮（`Close session: …`）；
+  （无悬停/触屏常显）的 `×` 停止会话按钮（`Stop session: …`）；
   每个工作区组头有 `+`/`×`；检查器头部保持刷新与 `×`。
 
 ## Settings 中心（`settings.go`、`settings_preferences.go`、
@@ -358,10 +396,16 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   `Agent paths saved`，失败显示 `Could not save agent paths: …`
   （不再写到 Connections 专用信号）。可设默认 Agent `pi|agy` 与
   审批模式 `auto|manual`（持久化）；默认新会话工作目录策略
-  `Home` / `Last directory` / `Custom`（自定义目录输入持久化），
+  `Home` / `Last directory` / `Custom`（自定义目录输入持久化，带共享目录
+  选择器的 `Browse…` 按钮），
   新建会话弹窗按策略预填 `cwdIn`，成功创建后把实际 cwd 记入当前
   主机的 `LastCwds`；`Refresh detection` 重新拉取主机信息并显示
-  加载态。
+  加载态。`Agent skill` 卡片在连接后读取
+  `GET /api/v1/skill/status`，显示 `Installed` / `Outdated` /
+  `Not installed`、主机路径与 `Install skill` / `Update skill` /
+  `Reinstall skill` 一键安装（`POST /api/v1/skill/install`）；
+  失败持续显示可读错误且保留重试，离线时提示连接后再管理；
+  安装进行中状态刷新直接返回，不会覆盖或作废正在进行的安装。
 - **Chat & Composer**：发送快捷键 `Enter` / `Ctrl+Enter`（默认
   Enter 发送；Ctrl/Cmd+Enter 在任何模式都发送；Shift+Enter 始终
   换行；Ctrl+Enter 模式下普通 Enter 仅换行且保留草稿）、自动滚动
@@ -384,16 +428,109 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   `CreateSessionRequest` 使用草稿值；从 `Browse…` 返回保留草稿，
   重新打开从保存的默认值重置。选择 `pi`/`agy` 分段选项绝不会关闭
   弹窗；提交只触发创建请求，成功后才关闭并选中新会话。创建失败
-  （例如 agy 启动失败）时弹窗保持打开，保留 cwd/agent/审批草稿，
-  在弹窗内持久显示可读错误并允许重试；请求进行中禁用重复提交和
+  （包括空分支校验或 agy 启动失败）时弹窗保持打开，保留 cwd/agent/
+  审批草稿，错误卡固定显示在滚动区下方、操作行上方并立即可见，错误
+  详情限制高度并可滚动，允许重试；请求进行中禁用重复提交和
   `Browse…`，关闭/取消/重开/切换主机递增请求序号并取消在途上下文，
-  迟到的回调不得改写 UI 或会话列表。
+  迟到的回调不得改写 UI 或会话列表。弹窗提供可选会话名、
+  `Create in new git worktree` 开关及展开后的 branch/base ref 字段；
+  启用 worktree 时分支为空会持久报错且不发请求。创建成功后把仓库根
+  目录（从 worktree 路径按主机路径语法解析，支持跨平台 Windows/Unix
+  路径）而不是一次性 worktree 路径写入当前主机的 `LastCwds`。Working directory
+  使用共享 `directoryField`：标签行右侧为不收缩的 `Browse…` 按钮，输入框
+  单独占满整行，悬停显示完整路径；非空路径在下方以最多两行自动换行，
+  超出两行以省略号截断，完整路径仍可通过悬停/聚焦输入框横向查看或复制；
+  390 DIP 手机在 18 DIP 界面字号 + Spacious 密度下对无空格 Unix、
+  Windows 盘符与中文长路径均保持在窗口内且中文换行正常
+  （见 `TestNewSessionDirectoryInputFitsPhoneDialog`、
+  `TestNewSessionDirectoryFieldPathVariantsFitPhone` 与 57 号手机截图）。
+  弹窗面板覆盖缩放后的默认 MinWidth 并保留 12-DIP 窗口边距，最大高度
+  扣除遮罩内边距；内容区可滚动、错误行与操作行固定在滚动区下方，
+  `Cancel` / `Create session` 高度 ≥32 DIP。390×600 短视口展开 worktree
+  字段时按钮仍可点，空分支校验错误立即出现在滚动区下方
+  （`TestNewSessionDirectoryFieldShortViewportActions`、
+  `TestNewSessionShortViewportBlankBranchErrorVisible`）。短视口真实后端
+  创建失败（测试经 `mockBackend.CreateSession` 注入长错误）不推走固定
+  操作行，错误详情可滚动，字段区可滚回 worktree 字段；清除错误后可重试
+  成功（`TestNewSessionShortViewportBackendErrorAndRetry`）。
 - **Sidebar**：分组/平铺（`SidebarGrouped`）、显示分支与状态
   徽章（`ShowBranchStatus`，隐藏时侧栏元信息只保留会话计数）、
   显示 Needs You 区块/手机顶栏提醒（`ShowNeedsYou`）与
   `Reset split widths`（重置为 248/320）均即时生效、落盘并更新
   几何；宽度记忆仍走原有 `PaneWidths`。
-- **About**：显示 `Amate 0.2.12`（与 CLI/MCP 共享
+- **历史会话、命令面板与通知**：侧栏底部 `Past conversations` 或
+  `Ctrl/Cmd+Shift+O` 打开已停止会话列表，支持按标题/代理/目录/ID/
+  状态/branch 实时过滤、根据 `ListSessionsWithStopped` 刷新与失败重试；
+	打开停止会话时以只读历史呈现（保留在 `retainedHistory`，不被定时
+  刷新驱逐）：重放结束时强制 `status = stopped`、清空进度与待处理
+  审批、落定所有流式项，历史重放中的 `approval.requested` 不会弹出
+  可操作审批；输入区替换为 `Read-only history` 提示与
+  `New session here`，拒绝发送/重试/审批/PTY 软键，并隐藏
+  Chat/Terminal 模式切换、PTY 入口以及错误卡片上的 Retry/Open
+  Terminal。关闭只读历史只在本地取消流并移除线程，不发送
+  `DELETE /api/v1/sessions/{id}`；此时会话关闭控件/命令面板使用
+  `Close history` 文案，live 运行时使用 `Stop session`，运行中回合的
+  `Stop` 只中断当前回合（`Abort`），不停止会话运行时。历史对话框正在加载或加载失败时
+  不显示“没有历史”空态，只呈现错误与 Retry。`Ctrl/Cmd+K` 与
+  `Ctrl/Cmd+Shift+P` 打开命令面板，过滤并执行动作、设置分区/setting
+  跳转（打开对应设置页签）和会话跳转；从 Settings 执行非设置命令时
+  先关闭 Settings 再展示结果，`Ctrl/Cmd+,` 在 Settings 内不会重置当前
+  页签，`Ctrl/Cmd+B`/`Ctrl/Cmd+I` 在 Settings 内不改变背后工作区布局。
+  面板内 ↑/↓ 选择、Enter 执行、Esc 关闭；
+  键盘移动选中项时用 `ScrollIntoView` 保证列表超出视口后最后一项
+  不被裁剪（`TestCommandPaletteKeyboardSelectionScrollsLastMatch`）。
+  侧栏底部 `Open command palette` 按钮（手机抽屉同样可达）是命令面板
+  的可见入口。
+  Sidebar 设置中的 `Desktop notifications for background sessions`
+  （默认开启，持久化 `hide_notifications`，重置恢复）在后台会话进入
+  needs_you / done / error 时调用宿主通知回调（桌面端异步等待系统
+  授权，窗口重新激活时清除已展示通知），点击通知打开对应会话：冷
+  启动时先记为待打开目标并在首次会话列表到达后消费，已停止会话以
+  只读历史重开，已不存在时显示可读错误与 Retry；通知 ID 携带来源
+  主机身份与会话 ID（旧的无主机 ID 按当前主机兼容），点击其他主机
+  会话只显示明确提示且不打开；主机切换、选择会话/打开设置/历史/
+  命令面板/新建会话，或结果到达时存在模态弹窗都会丢弃待打开目标与
+  在途查找。初始加载和当前活动会话不通知。停止会话的 Git 窗格显示
+  `Managed worktree` 卡片与 `Remove worktree` 预览（`GET /api/v1/sessions/{id}/worktree`）：
+  预览显示未提交文件列表、分支名与未合并提交数；脏工作树把确认按钮改为
+  `Remove anyway (discard changes)` 并在确认后以 `force=1` 移除；分支删除开关
+  仅在无未合并提交时默认开启，未合并时禁用并说明分支保留；移除请求为
+  `DELETE /api/v1/sessions/{id}/worktree?force=…&delete_branch=…`，成功后更新
+  会话 cwd/路径并重载窗格，失败可读并可重试；重载 Git 窗格会清除旧的 scoped
+  patch 失败状态，后续 Git 写入失败后的 `Retry` 只重载 Git 状态，
+  不会重发过期 Patch。
+- **退出保护**：桌面 `OnBeforeQuit` 在存在运行中/待审批会话或未发送草稿时阻止普通退出并
+  显示确认对话框（`Quit Amate?` / `Cancel` / `Quit anyway`）；确认后放行并调用 `App.Quit`。
+  OS 会话结束（`SessionEnding`）不可阻止也不弹框；取消退出不触发回调。
+- **界面语言**：Appearance 的 Interface language 持久化 `en`/`zh-CN`，
+  切换后刷新界面；当前支持英语和简体中文，不宣称覆盖参考实现的四种语言。
+  `T`/`Tf` 与共享控件 helper（按钮、图标可访问名、`fieldLabel`、
+  `directoryField`、对话框标题等）调用点由 `i18n_test.go` 的 AST 扫描纳入
+  中文目录校验：所有被翻译的字符串字面量必须存在非空 `zh-CN` 条目；
+  路径示例、URL、品牌名、OS/版本指标、命令名与 agent 输出等非界面文案保持原样。
+- **窗口标题栏与更新**：桌面窗口设置 `TitleBarHiddenInset`，
+  视图标题栏与手机顶栏调用 `c.TitleBar()` 避开系统窗口控件
+  （macOS 交通灯与全屏变化自适应）并绑定 `DragWindow()`；
+  更新可用或待重启时，标题栏显示紧凑更新胶囊（`Update vX` /
+  `Restart to apply`），点击打开 About。打包桌面安装使用 MyGo
+	签名自更新器（下载/安装/重启）；签名检查不可用、公开 Release
+  缺少签名清单或检查失败时回退到公共 Release API 检查并打开下载
+  页（此模式不提供自安装）。发布 workflow 仅在 CI 提供
+  `MYGO_UPDATER_PRIVATE_KEY` 时以 `mygo build -upload` 发布签名
+  manifest/archive/delta，构建矩阵 `max-parallel: 1` 串行合并
+  `SHA256SUMS`；早期已发布二进制早于本次更新器实现，不含更新 UI/
+  自动检查/回退逻辑，且其发布物没有这些签名清单；尚无生产中签名
+  自安装实测，不宣称已有生产自安装。
+  每次新检查先清空旧 pending，回退结果永不保留可安装的过时签名更新；
+  更新就绪（`ready`）后检查入口禁用且再次调用不改变 pending，直到用户
+  重启；长发布说明按 UTF-8 rune 边界截断且不拆分多字节字符；
+  native `Check` 在清单缺失时返回错误（触发回退），清单存在但版本
+  不高于当前版本时返回 nil, nil（不再回退）；检查到的更新版本、说明与已回滚
+  版本在 About 展示。`Check for updates automatically on
+  launch` 默认开启，关闭后写入 `disable_auto_update_check` 并在
+  下次启动跳过自动检查；自动检查失败保持静默，手动检查失败
+  显示错误并允许重试。
+- **About**：显示 `Amate 0.2.13`（与 CLI/MCP 共享
   `internal/version.Number` 常量）、主机 OS/arch、home、daemon
   workspace root、经 `connHost` 脱敏的 `Daemon: host:port — healthy`
   状态、连接模式、当前偏好摘要与项目链接
@@ -404,13 +541,19 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   保留已保存主机、工作区、当前激活主机与 `LastCwds`。
 - **真实交互截图**：`AMATE_SCREENSHOT_DIR` 驱动
   `TestRenderScreenshots`、`TestRenderChatShotsV027`、
-  `TestRenderFullShots` 与 `TestRenderSettingsV0210Shots`，全部经真实
+	`TestRenderFullShots`、`TestRenderSettingsV0210Shots` 与
+  `TestRenderFeatureGapShots`，全部经真实
   `NewApp`/`View→Start`/`SetBackend` 生命周期与真实点击生成
   （桌面 Local、目录浏览器、Settings 七分区桌面/平板/390 手机
   全量、主题 swatches、连接延迟、二次确认、运行状态/复制反馈、
   Tokyo Night 工作台、Chatbox 与运行时诊断、终端、Files/Markdown、
-  Git/Patch、Brief 读写、Needs you 多项、平板工作台与 390 手机
-  抽屉/Chat/终端/Inspector/设置导航，移动端不注册 Local）。
+	Git/Patch、Brief 读写、Needs you 多项、只读历史、worktree 清理、
+  new-session worktree 表单（桌面/平板/390 手机，含长路径与展开的
+  worktree 选项）、命令面板与 Past conversations、平板
+  工作台/命令面板/worktree 表单与 390 手机抽屉/Chat/终端/
+  Inspector/设置导航，移动端不注册 Local；目录选择器大字号/错误/短视口
+  错误与恢复、Settings 自定义目录与短视口 backend 错误见 58–64 号截图。
+  48、55 号命令面板列表底部只显示当前视口可见的部分可滚动结果。
 
 ## 检查器契约
 
@@ -437,14 +580,21 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   `"conflicted"`）。分支显示在 `viewer_header` 元信息。写入成功后
   显示可关闭的成功提示（`Staged/Unstaged/Discarded/Committed …`），
   读取错误带 `Retry`；Patch 区头部可 `Dismiss patch` 清除选择。
+  Patch 加载失败后的 `Retry` 重新拉取该文件 scoped patch；任何后续
+  成功的窗格重载或 Git 写入失败都会清除 patch 失败状态，不会重放
+  旧 Patch。
 - **Diff**：`Workspace diff` 明确标注
   `Combined staged + worktree changes`，逐文件卡片显示增减计数与
   Show/Hide 补丁预览。
 - **Files**：Up 图标 + 横向可滚动可点击面包屑 + 文件过滤框
   （无匹配显示 Clear filter）+ 目录/文件图标行；查看器头部提供
   `Copy path`/`Copied path` 反馈，Markdown 默认渲染预览并可
-  `Show source`/`Preview Markdown` 切换；代码源为只读
-  `editor.View`（`LanguageFor` + `LineNumbersOn` + `SoftWrap`，
+  `Show source`/`Preview Markdown` 切换；文本源可在 `Edit file` 模式编辑
+  （`Save file` / `Cancel edit`，未保存状态实时显示 `Unsaved changes`），
+  保存走 `PUT /api/v1/sessions/{id}/files/write` 并携带打开时的
+  `base_version`；服务端发现文件已被其他进程改写返回 409（`file changed on disk`），
+  UI 保持编辑内容并显示 `Overwrite anyway`（`force=true`）与 `Reload from disk`。
+  代码视图使用 `editor.View`（`LanguageFor` + `LineNumbersOn` + `SoftWrap`，
   长行自动换行而不被右缘裁切），二进制/截断/
   空目录提示完整，读取错误带 `Retry`。
 - **Patch/Diff**：`patchView` 共用——`editor.ParsePatch` 逐文件
@@ -502,6 +652,46 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   `TestPhoneTerminalControlsHaveComfortableTargets` 与
   `TestCodeSurfacesWrapLongLines` 覆盖手机终端目标与代码换行。
 
+### 文件、Git、终端与工作区扩展
+
+- **Files 树操作**：New file / New folder / Rename / Delete / Copy path 走
+  带认证的 `/files/write|mkdir|rename|delete`；写入带 BASE SHA-256 版本，
+  冲突时提供 Overwrite anyway 与 Reload from disk；未保存编辑计入退出保护。
+- **Git 分支与提交详情**：检查器加载本地/远端分支并支持切换/创建，
+  History 行可点击查看逐文件 patch 与增删计数；分支名与 hash 在 daemon
+  侧校验并拒绝选项式参数。
+- **仓库 worktree 设置**：`.git/amate-worktree.json` 保存 include、setup、
+  teardown；新 worktree 复制匹配文件并运行 setup，移除前运行 teardown，
+  失败时保留 checkout 并提供 Remove without teardown。移除预览显示未提
+  交文件、未合并提交数与 teardown 状态。
+- **聊天补全与历史分页**：输入 `/` 补全内置斜杠命令，`@` 基于会话根目录
+  文件树补全并点击插入；Past conversations 搜索提交给 daemon
+  `/sessions?include_stopped=1&q=&limit=&offset=` 并支持 Load more 分页。
+- **终端查找/分屏与偏好**：工具栏 Find 打开查找条，按行匹配 Previous/Next
+  并显示计数与 No matches；Split 并排显示前两个终端标签；Appearance 新增
+  终端 shell、字体族、Option as Meta 与 copy-on-select，持久化到
+  `internal/config` 并传给新终端/已打开桌面终端。
+- **可重绑定快捷键**：Shortcuts 页用 MyGo `ShortcutRecorder` 录制 7 个全局
+  动作，覆盖写入 `config.json` 的 `keybindings`（空字符串表示禁用）；
+  启动时读取并注册，改动通过 `shortcutRev` 重建快捷键注册立即生效。
+- **聊天图片**：pi 会话输入栏支持附加 PNG/JPEG/GIF/WebP（8 MiB 限制），
+  待发送图片可移除；发送时经 `POST /api/v1/sessions/{id}/images` 校验并
+  存储到 sessions/<id>/images，prompt 请求只携带附件 ID，daemon 转成 pi
+  RPC 的 `images` 图片块；用户消息事件带图片元数据，聊天内用
+  `ui.DecodeBitmap` 缓存渲染缩略图并可点击打开图片预览对话框。agy 会话
+  不显示附加按钮，daemon 对非 pi runtime 返回 unsupported。
+- **界面语言**：Appearance 的中/英切换持久化 `Language`，所有界面字面量
+  通过 `T`/`Tf` 或共享控件 helper 翻译；AST 测试同时扫描 `T`/`Tf` 与 helper
+  调用点的字符串字面量并校验非空 `zh-CN` 条目，技术性路径/品牌/命令/OS 指标除外。
+- **外部编辑器与服务器**：Agents 页可添加/删除自定义编辑器（写入
+  `config.json` 的 `editors`，重名校验并出现在 Open in）、持久化自定义文件
+  管理器命令、`Open at login`（main.go 调用 `mygo.App.SetOpenAtLogin`）与
+  keep-server 偏好；Connections 页显示本地/远程服务器状态、host 信息并
+  可重启本地 daemon 后自动重连（main.go 重建 in-process daemon 并
+  `UpdateLocalEndpoint`）。keep-server 通过隐藏子进程 `--local-daemon` 启动独立
+  后台 daemon 并写入 endpoint 状态文件，重启本地服务器即可在进程内/后台
+  模式间切换。
+
 ## `internal/client` 契约
 
 `client.New(url, token)` 规范化 `host:port`→`http://…`；
@@ -514,7 +704,7 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   `internal/androidnet` 原生模块向合并后的 manifest/res 注入
   `usesCleartextTraffic=true` 与允许明文的 `networkSecurityConfig`
   （`mygo.json` 关闭仅限回环的 `android.cleartextLocalhost`）。真实
-  `amate-0.2.12.apk` 已用 `apkanalyzer`/`unzip` 实证：manifest
+  `amate-0.2.13.apk` 已用 `apkanalyzer`/`unzip` 实证：manifest
   的 `<application>` 带 `android:usesCleartextTraffic="true"` 与
   `android:networkSecurityConfig="@xml/amate_network_security"`，
   且该资源含 `base-config cleartextTrafficPermitted="true"`，因此

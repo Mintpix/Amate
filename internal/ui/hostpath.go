@@ -22,6 +22,17 @@ func hostPathBreadcrumbs(p string) (names, paths []string) {
 	return hostpath.Breadcrumbs(p)
 }
 
+// hostPathWorktreeRepo returns the repository root owning a managed
+// worktree path using the host path syntax, so a client on one OS can
+// handle a daemon path from another OS.
+func hostPathWorktreeRepo(worktreePath string) string {
+	_, paths := hostPathBreadcrumbs(worktreePath)
+	if len(paths) < 3 || hostPathBase(paths[len(paths)-2]) != ".amate-worktrees" {
+		return ""
+	}
+	return paths[len(paths)-3]
+}
+
 // hostPathSeparator returns the display/join separator for the host
 // path syntax (backslash on Windows, slash elsewhere).
 func hostPathSeparator(p string) string {

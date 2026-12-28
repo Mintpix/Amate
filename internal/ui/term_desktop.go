@@ -37,7 +37,9 @@ func (a *App) renderTerminalPlatform(ts *TerminalViewState) {
 		conn := a.newDesktopConn(ts)
 		term, err := terminal.New(terminal.Options{
 			Conn:          conn,
-			Font:          terminal.Font{Size: a.codeFontDIP()},
+			Font:          terminal.Font{Size: a.codeFontDIP(), Family: a.terminalFontFamily()},
+			OptionAsAlt:   a.optionAsMeta.Peek(),
+			CopyOnSelect:  terminalCopyOnSelect(a.copyOnSelect.Peek()),
 			NoExitMessage: false,
 			OnExit: func(code int) {
 				a.post(func() { ts.Alive.Set(false) })
@@ -62,11 +64,21 @@ func (a *App) renderTerminalPlatform(ts *TerminalViewState) {
 
 // applyDesktopTerminalFont updates already-open libghostty terminals so
 // a change to the terminal/code font size takes effect immediately.
+func terminalCopyOnSelect(enabled bool) terminal.CopyOnSelect {
+	if enabled {
+		return terminal.CopyOnSelectClipboard
+	}
+	return terminal.CopyOnSelectNone
+}
+
 func (a *App) applyDesktopTerminalFont(size float32) {
 	for _, ws := range a.termWS {
 		for _, ts := range ws.Tabs.Peek() {
 			if term, ok := ts.desktop.(*terminal.Terminal); ok {
-				term.SetFont(terminal.Font{Size: size})
+				term.SetFont(terminal.Font{Size: size, Family: a.terminalFontFamily()})
+				if a.copyOnSelect != nil {
+					term.SetCopyOnSelect(terminalCopyOnSelect(a.copyOnSelect.Peek()))
+				}
 			}
 		}
 	}

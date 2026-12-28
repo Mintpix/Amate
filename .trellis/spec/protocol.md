@@ -89,9 +89,16 @@ Store 串行化 seq 分配 + 文件追加，因此 `events.jsonl` 顺序始终�
 
 - `GET /healthz`——存活。M0 契约：设置 `--token` 时需要 Bearer；
   仅 GET（否则 405）。
-- `GET /api/v1/sessions`——列出会话。
-- `POST /api/v1/sessions`——创建会话（`agent`、`cwd`、
-  `approval_mode`、`worktree_branch`、`brief_id`、
+- `GET /api/v1/sessions`——默认只列出运行中的会话；
+  `?include_stopped=1` 合并运行时 live 会话与持久化历史条目（live
+  条目优先，按 `updated_at`/`created_at` 倒序），供历史列表与通知
+  重开停止会话使用；非 live 持久化条目在列表与
+  `GET /api/v1/sessions/{id}` 回退中都规范化为 `status: stopped` 并
+  清空 `needs_you_reason`（即使最后磁盘快照仍是 `running`）。这是
+  只读历史投影：Store 未提供独占生命周期锁，多个 Manager 可能打开同一
+  Store，因此读取/启动不得改写磁盘元数据。
+- `POST /api/v1/sessions`——创建会话（`agent`、`cwd`、`name`、
+  `approval_mode`、`worktree_branch`、`base_ref`、`brief_id`、
   `parent_session_id`）。
 - `GET /api/v1/sessions/{id}`——会话元数据。
 - `DELETE /api/v1/sessions/{id}`——停止运行时，保留历史
@@ -142,6 +149,44 @@ Store 串行化 seq 分配 + 文件追加，因此 `events.jsonl` 顺序始终�
 
 ### 主机信息与目录浏览（v0.2.3）
 
+- `GET /api/v1/skill/status` —— 报告主机上的捆绑代理技能状态
+  （`status` = `installed|outdated|missing`，`path` 为
+  `~/.agents/skills/amate/SKILL.md`）。
+- `POST /api/v1/skill/install` —— 原子写入捆绑技能并刷新状态；目标为
+  符号链接或非普通文件时返回 400 并拒绝跟随/截断。
+- 更新交付契约：`mygo.json` 配置 `updates.publicKey`/`github`；发布
+  workflow 仅在 CI 提供 `MYGO_UPDATER_PRIVATE_KEY` 时用
+  `mygo build -upload` 上传签名 update manifest/archive/delta 与安装
+  包，否则只发布安装包并让客户端走公共 Release API 检查（只显示版本
+  说明并打开下载页，不提供自安装）。没有 manifest 时 MyGo 的
+  `Updater.Check` 返回 HTTP/解析错误（不是 nil, nil）；manifest 存在
+  但版本不高于当前版本时返回 nil, nil（视为已是最新），`desktopUpdater`
+  只在 native 检查报错/未启用时回退 Release API，每次新检查先清除旧
+  pending。
+- `DELETE /api/v1/sessions/{id}/worktree` —— 只对已停止（从活动会话表
+  移除）且带受管 worktree 的会话生效：调用 `git worktree remove`
+  （不强制，脏 worktree 拒绝并返回 400），成功后把会话元数据的
+  `worktree_path` 清空、`cwd` 改回仓库根并持久化，返回更新后的
+  `SessionInfo`；默认的 `agent @ worktree_path` 会话名同步改为
+  `agent @ repo_root`，自定义会话名保持不变。活动会话返回 400，
+  再次移除返回 400；只移除 worktree，不删除对应 git 分支，脏
+  worktree 不会被强制删除。守护进程在
+  Manager 上用 checkout 锁串行化新会话检出准备/注册、`DeleteSession`
+  的停止状态落盘与 worktree 移除；移除前要求磁盘元数据 Status 已是
+  `stopped`（残留 running 元数据保持 worktree 不动，错误提示先在所属
+  守护进程停止该会话），并先校验请求的 `cwd` 是存在的目录（包括创建 worktree 前），
+  因此移除先赢时后续新会话会以 working directory 错误失败且不会重建
+  已删除目录。占用检查把会话 `cwd`/`worktree_path` 经文件系统符号链接
+  解析后比较，因此 worktree 的子目录、符号链接别名都会返回 400
+  `in use`，移除与并发新会话创建/停止落盘不会同时成功或覆盖元数据。
+  第二个 Manager 打开同一 Store 时不能证明第一个 Manager 的运行时已
+  停止，因此不会改写元数据；除本 Manager 内存中的 live 会话外，移除
+  前还会枚举 Store 中其他非 `stopped` 会话，按符号链接解析后的规范
+  路径检查其 `cwd`/`worktree_path` 是否位于该 worktree 内（两者都按
+  规范嵌套/别名包含判断，嵌套目录与别名同样拒绝），并使用严格枚举
+  `Store.LoadSessionsStrict`（任一会话元数据损坏/不可读即失败）在
+  枚举失败时 fail closed。历史视图中的 stopped 规范化不会授权清理。限制：`checkoutMu` 只序列化单个 Manager 进程内
+  的操作，无法跨进程串行化；跨进程保护依赖持久化非 stopped 会话检查。
 - `GET /api/v1/host/info` —— 返回 `HostInfo`：`os`、`arch`、
   `home_dir`、`default_root`、`pi_path`/`pi_found`/`pi_is_shim`、
   `agy_path`/`agy_found`/`agy_is_shim`（含 `pi_shim_resolved`/

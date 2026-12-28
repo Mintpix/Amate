@@ -98,6 +98,7 @@ type Event struct {
 	Detail     string            `json:"detail,omitempty"`
 	Approval   *ApprovalRequest  `json:"approval,omitempty"`
 	Decision   *ApprovalDecision `json:"decision,omitempty"`
+	Images     []ImageAttachment `json:"images,omitempty"`
 	Raw        json.RawMessage   `json:"raw,omitempty"`
 }
 
@@ -258,6 +259,28 @@ type GitLogResponse struct {
 	Commits []GitLogEntry `json:"commits"`
 }
 
+// GitBranchesResponse lists local and remote branches.
+type GitBranchesResponse struct {
+	Cwd     string   `json:"cwd"`
+	Branch  string   `json:"branch,omitempty"`
+	IsRepo  bool     `json:"is_repo"`
+	Local   []string `json:"local"`
+	Remotes []string `json:"remotes"`
+}
+
+// GitCheckoutRequest switches the session repository to Branch.
+type GitCheckoutRequest struct {
+	Branch string `json:"branch"`
+	Create bool   `json:"create,omitempty"`
+}
+
+// GitCommitDetailResponse describes one commit and its patch.
+type GitCommitDetailResponse struct {
+	Commit GitLogEntry `json:"commit"`
+	Files  []DiffFile  `json:"files"`
+	Patch  string      `json:"patch,omitempty"`
+}
+
 // --- Workspace files (M4) ------------------------------------------------
 
 // FileEntry is one child in a workspace directory listing. Path is a
@@ -278,7 +301,8 @@ type FileTreeResponse struct {
 
 // FileReadResponse returns a text file's content, marked Binary when
 // the content is not printable text (Content empty then), and
-// Truncated when the file exceeded the read cap.
+// Truncated when the file exceeded the read cap. Version identifies
+// the exact content snapshot for conflict-checked saves.
 type FileReadResponse struct {
 	Path      string `json:"path"`
 	Content   string `json:"content"`
@@ -286,6 +310,48 @@ type FileReadResponse struct {
 	LineCount int    `json:"line_count"`
 	Binary    bool   `json:"binary"`
 	Truncated bool   `json:"truncated"`
+	Version   string `json:"version,omitempty"`
+}
+
+// FileWriteRequest saves a text file. BaseVersion must match the file's
+// current version unless Force is set; Create refuses overwriting an
+// existing file.
+type FileWriteRequest struct {
+	Path        string `json:"path"`
+	Content     string `json:"content"`
+	BaseVersion string `json:"base_version,omitempty"`
+	Create      bool   `json:"create,omitempty"`
+	Force       bool   `json:"force,omitempty"`
+}
+
+// FileWriteResponse reports the saved file's new version and size.
+type FileWriteResponse struct {
+	Path    string `json:"path"`
+	Size    int64  `json:"size"`
+	Version string `json:"version"`
+}
+
+// FileMkdirRequest creates one directory inside a workspace. Path is
+// workspace-relative.
+type FileMkdirRequest struct {
+	Path string `json:"path"`
+}
+
+// FileRenameRequest renames or moves one workspace-relative path.
+type FileRenameRequest struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+// FileDeleteRequest deletes one workspace-relative file or directory.
+type FileDeleteRequest struct {
+	Path string `json:"path"`
+}
+
+// FileSearchResponse lists workspace files whose path matches Query.
+type FileSearchResponse struct {
+	Query   string      `json:"query"`
+	Entries []FileEntry `json:"entries"`
 }
 
 // --- Interactive terminal (M4) -------------------------------------------
@@ -310,6 +376,7 @@ type CreateTerminalRequest struct {
 	SessionID string `json:"session_id,omitempty"`
 	Name      string `json:"name,omitempty"`
 	Cwd       string `json:"cwd,omitempty"`
+	Shell     string `json:"shell,omitempty"`
 	Cols      int    `json:"cols,omitempty"`
 	Rows      int    `json:"rows,omitempty"`
 }
@@ -375,8 +442,26 @@ type CreateSessionRequest struct {
 // the message while the agent is streaming (pi) or is ignored by agents
 // without steering support (agy).
 type SendPromptRequest struct {
-	Message string `json:"message"`
-	Steer   bool   `json:"steer,omitempty"`
+	Message string            `json:"message"`
+	Steer   bool              `json:"steer,omitempty"`
+	Images  []ImageAttachment `json:"images,omitempty"`
+}
+
+// ImageUploadRequest uploads one base64 image to a session's store.
+type ImageUploadRequest struct {
+	Name     string `json:"name"`
+	MimeType string `json:"mime_type"`
+	Data     string `json:"data"`
+}
+
+// ImageAttachment is a stored chat image. Data is only populated on
+// upload payloads and runtime prompt blocks.
+type ImageAttachment struct {
+	ID       string `json:"id,omitempty"`
+	Name     string `json:"name,omitempty"`
+	MimeType string `json:"mime_type"`
+	Size     int64  `json:"size,omitempty"`
+	Data     string `json:"data,omitempty"`
 }
 
 // SendKeysRequest sends raw keystrokes or a named key to a PTY-backed
@@ -434,6 +519,8 @@ type SnapshotResponse struct {
 // SessionsResponse lists sessions.
 type SessionsResponse struct {
 	Sessions []SessionInfo `json:"sessions"`
+	Total    int           `json:"total,omitempty"`
+	HasMore  bool          `json:"has_more,omitempty"`
 }
 
 // EventsResponse returns persisted events after a cursor.
@@ -479,6 +566,13 @@ type HostInfo struct {
 	Warnings        []string `json:"warnings,omitempty"`
 }
 
+// SkillStatus reports the bundled agent skill's state on a host.
+// Status is "installed", "outdated" or "missing".
+type SkillStatus struct {
+	Status string `json:"status"`
+	Path   string `json:"path"`
+}
+
 // DirRoot is a quick location in the directory browser.
 type DirRoot struct {
 	Name string `json:"name"`
@@ -498,4 +592,74 @@ type FSDirsResponse struct {
 	Parent  string     `json:"parent"`
 	Entries []DirEntry `json:"entries"`
 	Roots   []DirRoot  `json:"roots"`
+}
+
+// FSMkdirRequest creates a new directory under Parent.
+type FSMkdirRequest struct {
+	Parent string `json:"parent"`
+	Name   string `json:"name"`
+}
+
+// FSMkdirResponse returns the created directory's absolute path.
+type FSMkdirResponse struct {
+	Path string `json:"path"`
+}
+
+// GitCloneRequest clones URL into Parent/Name.
+type GitCloneRequest struct {
+	URL    string `json:"url"`
+	Parent string `json:"parent"`
+	Name   string `json:"name,omitempty"`
+}
+
+// GitCloneResponse returns the cloned repository path.
+type GitCloneResponse struct {
+	Path string `json:"path"`
+	Name string `json:"name"`
+}
+
+// OpenTarget is one detected way to open a directory on the host.
+type OpenTarget struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// OpenTargetsResponse lists built-in open-in choices.
+type OpenTargetsResponse struct {
+	Targets []OpenTarget `json:"targets"`
+}
+
+// OpenPathRequest launches a host command for Path. Command is an
+// optional custom command line; built-in targets use TargetID.
+type OpenPathRequest struct {
+	Path     string `json:"path"`
+	TargetID string `json:"target_id,omitempty"`
+	Command  string `json:"command,omitempty"`
+	Reveal   bool   `json:"reveal,omitempty"`
+}
+
+// WorktreeRemovalPreview describes what removing one managed worktree
+// would discard and whether its branch can be deleted safely.
+type WorktreeRemovalPreview struct {
+	SessionID          string     `json:"session_id"`
+	Path               string     `json:"path"`
+	RepoRoot           string     `json:"repo_root"`
+	Branch             string     `json:"branch,omitempty"`
+	Changes            []DiffFile `json:"changes"`
+	Unmerged           int        `json:"unmerged"`
+	CanRemove          bool       `json:"can_remove"`
+	Reason             string     `json:"reason,omitempty"`
+	IsLive             bool       `json:"is_live,omitempty"`
+	Dirty              bool       `json:"dirty,omitempty"`
+	BranchBusy         bool       `json:"branch_busy,omitempty"`
+	TeardownConfigured bool       `json:"teardown_configured,omitempty"`
+}
+
+// WorktreeSettings configures managed worktree creation and removal for
+// one repository. Include lists repository-relative files copied into new
+// worktrees; Setup and Teardown are shell-free command lines.
+type WorktreeSettings struct {
+	Include  []string `json:"include,omitempty"`
+	Setup    string   `json:"setup,omitempty"`
+	Teardown string   `json:"teardown,omitempty"`
 }

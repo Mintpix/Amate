@@ -299,6 +299,30 @@ func (s *Store) LoadSessions() ([]protocol.SessionInfo, error) {
 	return out, nil
 }
 
+// LoadSessionsStrict is like LoadSessions but fails on malformed or
+// unreadable session metadata so safety checks can fail closed.
+func (s *Store) LoadSessionsStrict() ([]protocol.SessionInfo, error) {
+	ents, err := os.ReadDir(filepath.Join(s.dir, "sessions"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []protocol.SessionInfo
+	for _, e := range ents {
+		if !e.IsDir() {
+			continue
+		}
+		info, err := s.LoadSession(e.Name())
+		if err != nil {
+			return nil, fmt.Errorf("load session %s: %w", e.Name(), err)
+		}
+		out = append(out, info)
+	}
+	return out, nil
+}
+
 // SaveBrief writes briefs/<id>.json atomically, stamping UpdatedAt.
 func (s *Store) SaveBrief(b protocol.Brief) error {
 	if err := validID(b.ID); err != nil {

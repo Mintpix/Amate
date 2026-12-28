@@ -1,0 +1,51 @@
+//go:build android || ios
+
+package main
+
+import (
+	"context"
+	"errors"
+
+	"amate/internal/appupdate"
+	amateui "amate/internal/ui"
+	"amate/internal/version"
+
+	"github.com/egoist/mygo"
+)
+
+// mobileUpdater checks the public release feed and opens the release
+// page in the system browser; mobile installs are updated through the
+// platform package flow rather than in place.
+type mobileUpdater struct {
+	checker *appupdate.Checker
+}
+
+func newHostUpdater() amateui.AppUpdater {
+	return &mobileUpdater{checker: &appupdate.Checker{Current: version.Number}}
+}
+
+func (u *mobileUpdater) RolledBack() string { return "" }
+
+func (u *mobileUpdater) Check(ctx context.Context) (*amateui.UpdateInfo, error) {
+	rel, err := u.checker.Check(ctx)
+	if err != nil || rel == nil {
+		return nil, err
+	}
+	return &amateui.UpdateInfo{
+		Version:    rel.Version,
+		Notes:      rel.Notes,
+		Date:       rel.PublishedAt,
+		ReleaseURL: rel.URL,
+		CanInstall: false,
+	}, nil
+}
+
+func (u *mobileUpdater) Install(_ context.Context, _ func(int64, int64)) error {
+	return errors.New("open the release page to download this update")
+}
+
+func (u *mobileUpdater) Relaunch() {}
+
+func (u *mobileUpdater) OpenRelease(url string) error {
+	return mygo.Shell.OpenExternal(url)
+}

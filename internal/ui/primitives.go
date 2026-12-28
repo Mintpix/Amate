@@ -6,6 +6,7 @@
 package ui
 
 import (
+	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -114,14 +115,21 @@ func refreshStaticStyles() {
 // rest, label from the accessible name. The caller chains OnClick,
 // Disabled, Tooltip and Style for state variants.
 func ghostButton(label string) ui.Element {
+	label = T(label)
 	return ui.ButtonBase().Label(label).Style(ghostStyle).Children(func() {
 		ui.Text(label).Style(s.SingleLine(true))
 	})
 }
 
+// primaryButton translates the visible label of a primary action.
+func primaryButton(label string) ui.Element {
+	return ui.PrimaryButton(T(label))
+}
+
 // ghostPillButton is the tighter inline variant for one-word row
 // actions and confirm/cancel pairs.
 func ghostPillButton(label string) ui.Element {
+	label = T(label)
 	return ui.ButtonBase().Label(label).Style(ghostPillStyle).Children(func() {
 		ui.Text(label).Style(s.SingleLine(true))
 	})
@@ -130,6 +138,8 @@ func ghostPillButton(label string) ui.Element {
 // ghostPillButtonNamed keeps a short visible label while giving the
 // control a unique accessible name (e.g. "Connect" / "Connect box").
 func ghostPillButtonNamed(label, display string) ui.Element {
+	label = T(label)
+	display = T(display)
 	return ui.ButtonBase().Label(label).Style(ghostPillStyle).Children(func() {
 		ui.Text(display).Style(s.SingleLine(true))
 	})
@@ -139,6 +149,7 @@ func ghostPillButtonNamed(label, display string) ui.Element {
 // at rest, hover wash, pressed sink, focus ring. Replaces the old
 // ui.Button + iconBtnStyle combo that leaked the default grey box.
 func ghostIconButton(ic *ui.SVG, label string) ui.Element {
+	label = T(label)
 	return ui.ButtonBase().Label(label).Style(ghostIconStyle).Children(func() {
 		ui.Icon(ic).Style(s.Width(16), s.Height(16))
 	})
@@ -146,6 +157,7 @@ func ghostIconButton(ic *ui.SVG, label string) ui.Element {
 
 // ghostIconButtonNarrow is the 32 DIP phone-bar variant.
 func ghostIconButtonNarrow(ic *ui.SVG, label string) ui.Element {
+	label = T(label)
 	return ui.ButtonBase().Label(label).Style(ghostIconNarrow).Children(func() {
 		ui.Icon(ic).Style(s.Width(15), s.Height(15))
 	})
@@ -174,9 +186,46 @@ func borderlessInputStyle() s.Attr {
 // fieldLabel draws the 11px muted caption dialogs put above each
 // input: "Daemon URL", "Token (optional)"…
 func fieldLabel(text string) {
-	ui.Text(text).Style(s.FontSize(11), s.FontWeight(s.Medium),
+	ui.Text(T(text)).Style(s.FontSize(11), s.FontWeight(s.Medium),
 		s.LetterSpacing(0.2), s.TextColor(s.Palette.TextMuted),
 		s.Padding(0, 0, 3, 0))
+}
+
+// directoryField renders a labelled path input with a Browse action above
+// it, a full-width editable input, a full-path tooltip and a wrapped path
+// hint whenever the value is too long to stay visible in the field.
+func directoryField(labelText, placeholder, inputLabel, browseLabel string,
+	value *ui.Signal[string], disabled func() bool, onBrowse func()) {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.Text(T(labelText)).Style(s.FontSize(11), s.FontWeight(s.Medium),
+			s.LetterSpacing(0.2), s.TextColor(s.Palette.TextMuted),
+			s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
+		if disabled != nil {
+			ghostPillButton("Browse…").Label(T(browseLabel)).
+				Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(4, 12), s.Shrink(0))).
+				Disabled(disabled).OnClick(onBrowse)
+		} else {
+			ghostPillButton("Browse…").Label(T(browseLabel)).
+				Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(4, 12), s.Shrink(0))).
+				OnClick(onBrowse)
+		}
+	})
+	ui.TextInput(value).Placeholder(T(placeholder)).Label(T(inputLabel)).
+		Style(s.Width(s.Fill)).Tooltip(func() string {
+		if p := value.Peek(); p != "" {
+			return p
+		}
+		return Tf("Choose or type %s", strings.ToLower(T(labelText)))
+	})
+	ui.DynamicOn(value.Get, func(raw string) {
+		p := strings.TrimSpace(raw)
+		if p == "" {
+			return
+		}
+		ui.Text(p).Label(Tf("%s full path", inputLabel)).
+			Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted),
+				s.Wrap(true), s.MaxLines(2), s.Ellipsis("…"))
+	})
 }
 
 // surfaceCard is the shared elevated card: subtle fill, hairline

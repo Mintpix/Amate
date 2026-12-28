@@ -51,7 +51,11 @@ stdin。
   `auto`。MCP 的 `approval_mode` 与此一致：省略 = `auto`，显式
   `""` 是 `-32602` 坏枚举错误。
 - `send ID PROMPT-or-- [--steer] [--wait]`——
-  `POST /sessions/{id}/prompt`；`--wait` 随后 POST `/wait`。
+  `POST /sessions/{id}/prompt`；`SendPromptRequest.Images` 引用已上传的图片附件 ID，
+  仅 pi 会话支持，图片元数据也会出现在 `user.message` 事件的 `images` 字段中；
+  图片附件通过 `POST /api/v1/sessions/{id}/images` 上传（PNG/JPEG/GIF/WebP，8 MiB
+  上限），客户端用 `GET /api/v1/sessions/{id}/images/{imageID}` 取回缩略图/预览。
+  `--wait` 随后 POST `/wait`。
 - `wait ID [--timeout MS]`——`POST /sessions/{id}/wait`；当
   `settled=false` 时 rc 3。
 - `read ID [--mode summary|diff|full] [--after-seq N]`——`summary`
@@ -83,7 +87,7 @@ stdin。
 （无 `id`）永不回复。
 
 - `initialize` → `protocolVersion "2024-11-05"`、`capabilities.tools`、
-  `serverInfo {name: amate, version: 0.2.12}`
+  `serverInfo {name: amate, version: 0.2.13}`
 - `notifications/initialized`、`ping`、`tools/list`、`tools/call`
 - 错误：`-32700` 解析（仅当该行不是合法 JSON；null id）、`-32600`
   合法 JSON 但不是正确请求对象（标量/数组、缺少 `jsonrpc`、非字符串
@@ -109,10 +113,12 @@ stdin。
 ## `amate skill`
 
 `install [--dir]` 把内嵌 `SKILL.md`（`//go:embed` 于
-`skills/amate/embed.go`）写到 `--dir` 或 `~/.agents/skills/amate/`；
+`skills/amate/embed.go`）原子写到 `--dir` 或 `~/.agents/skills/amate/`；
 `status [--dir]` 通过字节比较报告 `installed` / `outdated` /
-`missing`。测试使用 `--dir` + `t.TempDir()`——绝不触碰真实
-`$HOME`。
+`missing`。CLI 与守护进程 `GET /api/v1/skill/status`、
+`POST /api/v1/skill/install` 共用 `internal/skillinstall`：拒绝
+符号链接或非普通目标，不跟随/截断已有文件。测试使用 `--dir` +
+`t.TempDir()`——绝不触碰真实 `$HOME`。
 
 ## 范围
 

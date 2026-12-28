@@ -14,8 +14,10 @@ import (
 )
 
 func (a *App) initPreferenceSignals() {
+	a.languageSel = ui.NewSignal(0)
 	a.codeFontSel = ui.NewSignal(config.DefaultCodeFontSize)
 	a.reduceMotion = ui.NewSignal(false)
+	a.notificationsOn = ui.NewSignal(true)
 	a.sendShortcutSel = ui.NewSignal(0)
 	a.autoScroll = ui.NewSignal(true)
 	a.expandThinking = ui.NewSignal(false)
@@ -24,6 +26,10 @@ func (a *App) initPreferenceSignals() {
 	a.showBranchStatus = ui.NewSignal(true)
 	a.cwdStrategySel = ui.NewSignal(0)
 	a.customCwdIn = ui.NewSignal("")
+	a.termShellIn = ui.NewSignal("")
+	a.termFontIn = ui.NewSignal("")
+	a.optionAsMeta = ui.NewSignal(false)
+	a.copyOnSelect = ui.NewSignal(false)
 	a.resetArmed = ui.NewSignal(false)
 	a.settingsNotice = ui.NewSignal("")
 	a.hostTesting = ui.NewSignal("")
@@ -76,8 +82,12 @@ func densityKey(idx int) string {
 
 // loadExtendedPrefs loads the preference fields added after v0.2.9.
 func (a *App) loadExtendedPrefs(s *config.Store) {
+	lang := s.Language()
+	setUILanguage(lang)
+	a.languageSel.Set(languageIndex(lang))
 	a.codeFontSel.Set(s.CodeFontSize())
 	a.reduceMotion.Set(s.ReduceMotion())
+	a.notificationsOn.Set(s.NotificationsEnabled())
 	if s.SendShortcut() == "ctrl-enter" {
 		a.sendShortcutSel.Set(1)
 	} else {
@@ -91,7 +101,30 @@ func (a *App) loadExtendedPrefs(s *config.Store) {
 	strategy, custom := s.CwdStrategy()
 	a.cwdStrategySel.Set(cwdStrategyIndex(strategy))
 	a.customCwdIn.Set(custom)
+	shell, fontFamily, optionMeta := s.TerminalPreferences()
+	a.termShellIn.Set(shell)
+	a.termFontIn.Set(fontFamily)
+	a.optionAsMeta.Set(optionMeta)
+	a.copyOnSelect.Set(s.TerminalCopyOnSelect())
+	a.loadShortcutOverrides(s)
+	a.loadAdminSettings(s)
 	a.applyCodeFontSize()
+}
+
+func (a *App) terminalShell() string {
+	if a.termShellIn != nil {
+		return strings.TrimSpace(a.termShellIn.Peek())
+	}
+	return ""
+}
+
+func (a *App) terminalFontFamily() string {
+	if a.termFontIn != nil {
+		if f := strings.TrimSpace(a.termFontIn.Peek()); f != "" {
+			return f + ", monospace"
+		}
+	}
+	return "monospace"
 }
 
 func (a *App) codeFontSize() float32 {
@@ -181,6 +214,44 @@ func (a *App) watchPreferences() {
 	if a.ctx != nil {
 		a.ctx.SetMotion(a.motionSetting())
 	}
+	a.watchLanguagePref()
+	a.watchAdminSettings()
+	termSeen := false
+	ui.Watch(a.termShellIn.Get, func(_, _ string) {
+		if termSeen {
+			a.cfgSave(func(s *config.Store) error {
+				return s.SetTerminalPreferences(a.termShellIn.Peek(), a.termFontIn.Peek(), a.optionAsMeta.Peek())
+			})
+		}
+		termSeen = true
+	})
+	termFontSeen := false
+	ui.Watch(a.termFontIn.Get, func(_, _ string) {
+		if termFontSeen {
+			a.cfgSave(func(s *config.Store) error {
+				return s.SetTerminalPreferences(a.termShellIn.Peek(), a.termFontIn.Peek(), a.optionAsMeta.Peek())
+			})
+			a.applyDesktopTerminalFont(a.codeFontDIP())
+		}
+		termFontSeen = true
+	})
+	optionSeen := false
+	ui.Watch(a.optionAsMeta.Get, func(_, _ bool) {
+		if optionSeen {
+			a.cfgSave(func(s *config.Store) error {
+				return s.SetTerminalPreferences(a.termShellIn.Peek(), a.termFontIn.Peek(), a.optionAsMeta.Peek())
+			})
+		}
+		optionSeen = true
+	})
+	copySelSeen := false
+	ui.Watch(a.copyOnSelect.Get, func(v, _ bool) {
+		if copySelSeen {
+			a.cfgSave(func(s *config.Store) error { return s.SetTerminalCopyOnSelect(v) })
+			a.applyDesktopTerminalFont(a.codeFontDIP())
+		}
+		copySelSeen = true
+	})
 	codeSeen := false
 	ui.Watch(a.codeFontSel.Get, func(v, _ float32) {
 		if codeSeen {
@@ -262,6 +333,43 @@ func (a *App) watchPreferences() {
 		}
 		customSeen = true
 	})
+	a.watchUpdatePref()
+}
+
+// watchLanguagePref persists the interface language and rebuilds the
+// view so translated labels update immediately.
+func (a *App) watchLanguagePref() {
+	langSeen := false
+	ui.Watch(a.languageSel.Get, func(sel, _ int) {
+		if langSeen {
+			code := languageKey(sel)
+			a.cfgSave(func(s *config.Store) error { return s.SetLanguage(code) })
+			setUILanguage(code)
+			if a.themeKey != nil {
+				a.themeKey.Set(a.themeKey.Peek() + 1)
+			}
+		}
+		langSeen = true
+	})
+}
+
+// watchUpdatePref persists the launch update-check toggle without
+// writing on the initial watch fire.
+func (a *App) watchUpdatePref() {
+	updateSeen := false
+	ui.Watch(a.autoUpdateCheck.Get, func(v, _ bool) {
+		if updateSeen {
+			a.cfgSave(func(s *config.Store) error { return s.SetAutoCheckUpdates(v) })
+		}
+		updateSeen = true
+	})
+	notifySeen := false
+	ui.Watch(a.notificationsOn.Get, func(v, _ bool) {
+		if notifySeen {
+			a.cfgSave(func(s *config.Store) error { return s.SetNotificationsEnabled(v) })
+		}
+		notifySeen = true
+	})
 }
 
 // newSessionCwd returns the default working directory for a new
@@ -301,6 +409,7 @@ func (a *App) restoreDefaults() {
 	a.fontSizeSel.Set(config.DefaultFontSize)
 	a.codeFontSel.Set(config.DefaultCodeFontSize)
 	a.reduceMotion.Set(false)
+	a.notificationsOn.Set(true)
 	a.sendShortcutSel.Set(0)
 	a.autoScroll.Set(true)
 	a.expandThinking.Set(false)
@@ -315,6 +424,11 @@ func (a *App) restoreDefaults() {
 	a.inspWidth.Set(config.DefaultInspectorWidth)
 	a.cwdStrategySel.Set(0)
 	a.customCwdIn.Set("")
+	a.termShellIn.Set("")
+	a.termFontIn.Set("")
+	a.optionAsMeta.Set(false)
+	a.copyOnSelect.Set(false)
+	a.autoUpdateCheck.Set(true)
 	a.piPathIn.Set("")
 	a.agyPathIn.Set("")
 	a.agentPathMsg.Set("")

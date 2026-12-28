@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -42,6 +43,14 @@ type WorkspaceConfig struct {
 	Path      string `json:"path"`
 	Name      string `json:"name,omitempty"`
 	Collapsed bool   `json:"collapsed,omitempty"`
+	Pinned    bool   `json:"pinned,omitempty"`
+}
+
+// EditorConfig is one external editor command configured by the user.
+// The path replaces {path} in Command, or is appended when absent.
+type EditorConfig struct {
+	Name    string `json:"name"`
+	Command string `json:"command"`
 }
 
 // Config is everything the client persists between runs.
@@ -49,8 +58,9 @@ type Config struct {
 	Hosts             []HostConfig      `json:"hosts,omitempty"`
 	Workspaces        []WorkspaceConfig `json:"workspaces,omitempty"`
 	ActiveHostID      string            `json:"active_host_id,omitempty"`
-	Theme             string            `json:"theme,omitempty"`   // legacy "dark"/"light" or a scheme key
-	Density           string            `json:"density,omitempty"` // compact | comfortable | spacious
+	Theme             string            `json:"theme,omitempty"`    // legacy "dark"/"light" or a scheme key
+	Language          string            `json:"language,omitempty"` // en | zh-CN
+	Density           string            `json:"density,omitempty"`  // compact | comfortable | spacious
 	FontSize          float32           `json:"font_size,omitempty"`
 	CodeFontSize      float32           `json:"code_font_size,omitempty"`
 	ReduceMotion      bool              `json:"reduce_motion,omitempty"`
@@ -58,6 +68,7 @@ type Config struct {
 	InspectorWidth    float32           `json:"inspector_width,omitempty"`
 	SidebarFlat       bool              `json:"sidebar_flat,omitempty"`
 	HideNeedsYou      bool              `json:"hide_needs_you,omitempty"`
+	HideNotifications bool              `json:"hide_notifications,omitempty"`
 	HideBranches      bool              `json:"hide_branch_status,omitempty"`
 	DefaultAgent      string            `json:"default_agent,omitempty"` // pi | agy
 	ApprovalMode      string            `json:"approval_mode,omitempty"` // auto | manual
@@ -71,6 +82,18 @@ type Config struct {
 	CwdStrategy       string            `json:"cwd_strategy,omitempty"` // home | last | custom
 	CustomCwd         string            `json:"custom_cwd,omitempty"`
 	LastCwds          map[string]string `json:"last_cwds,omitempty"`
+	DisableAutoUpdate bool              `json:"disable_auto_update_check,omitempty"`
+
+	TerminalShell      string            `json:"terminal_shell,omitempty"`
+	TerminalFontFamily string            `json:"terminal_font_family,omitempty"`
+	OptionAsMeta       bool              `json:"option_as_meta,omitempty"`
+	CopyOnSelect       bool              `json:"copy_on_select,omitempty"`
+	Editors            []EditorConfig    `json:"editors,omitempty"`
+	FileManagerOpen    string            `json:"file_manager_open,omitempty"`
+	FileManagerReveal  string            `json:"file_manager_reveal,omitempty"`
+	Keybindings        map[string]string `json:"keybindings,omitempty"`
+	OpenAtLogin        bool              `json:"open_at_login,omitempty"`
+	KeepServerRunning  bool              `json:"keep_server_running,omitempty"`
 }
 
 // Canonical theme scheme keys. Legacy "dark"/"light" remain accepted
@@ -163,12 +186,9 @@ func cloneConfig(cfg Config) Config {
 	out := cfg
 	out.Hosts = append([]HostConfig(nil), cfg.Hosts...)
 	out.Workspaces = append([]WorkspaceConfig(nil), cfg.Workspaces...)
-	if cfg.LastCwds != nil {
-		out.LastCwds = make(map[string]string, len(cfg.LastCwds))
-		for k, v := range cfg.LastCwds {
-			out.LastCwds[k] = v
-		}
-	}
+	out.LastCwds = maps.Clone(cfg.LastCwds)
+	out.Editors = append([]EditorConfig(nil), cfg.Editors...)
+	out.Keybindings = maps.Clone(cfg.Keybindings)
 	return out
 }
 
@@ -638,6 +658,129 @@ func (s *Store) SetCustomCwd(path string) error {
 	return s.update(func(c *Config) { c.CustomCwd = path })
 }
 
+// Language returns the persisted interface language ("en" or "zh-CN").
+func (s *Store) Language() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cfg.Language == "zh-CN" {
+		return "zh-CN"
+	}
+	return "en"
+}
+
+// SetLanguage persists the interface language.
+func (s *Store) SetLanguage(v string) error {
+	if v != "en" && v != "zh-CN" {
+		return fmt.Errorf("unknown language %q", v)
+	}
+	return s.update(func(c *Config) { c.Language = v })
+}
+
+// TerminalPreferences returns the configured shell override and font
+// family, plus whether Option acts as Meta in the terminal.
+func (s *Store) TerminalPreferences() (shell, fontFamily string, optionMeta bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return strings.TrimSpace(s.cfg.TerminalShell), strings.TrimSpace(s.cfg.TerminalFontFamily), s.cfg.OptionAsMeta
+}
+
+// SetTerminalPreferences persists terminal shell/font/key preferences.
+func (s *Store) SetTerminalPreferences(shell, fontFamily string, optionMeta bool) error {
+	return s.update(func(c *Config) {
+		c.TerminalShell = strings.TrimSpace(shell)
+		c.TerminalFontFamily = strings.TrimSpace(fontFamily)
+		c.OptionAsMeta = optionMeta
+	})
+}
+
+// TerminalCopyOnSelect reports whether selecting terminal text copies it.
+func (s *Store) TerminalCopyOnSelect() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cfg.CopyOnSelect
+}
+
+// SetTerminalCopyOnSelect persists the terminal copy-on-select preference.
+func (s *Store) SetTerminalCopyOnSelect(v bool) error {
+	return s.update(func(c *Config) { c.CopyOnSelect = v })
+}
+
+// OpenAtLogin reports whether the app should start at login.
+func (s *Store) OpenAtLogin() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cfg.OpenAtLogin
+}
+
+// SetOpenAtLogin persists the start-at-login preference.
+func (s *Store) SetOpenAtLogin(v bool) error {
+	return s.update(func(c *Config) { c.OpenAtLogin = v })
+}
+
+// KeepServerRunning reports whether the local daemon should outlive the UI.
+func (s *Store) KeepServerRunning() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cfg.KeepServerRunning
+}
+
+// SetKeepServerRunning persists the keep-server-running preference.
+func (s *Store) SetKeepServerRunning(v bool) error {
+	return s.update(func(c *Config) { c.KeepServerRunning = v })
+}
+
+// Editors returns the user-defined external editor commands.
+func (s *Store) Editors() []EditorConfig {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]EditorConfig(nil), s.cfg.Editors...)
+}
+
+// SetEditors replaces the configured external editor list.
+func (s *Store) SetEditors(list []EditorConfig) error {
+	return s.update(func(c *Config) { c.Editors = append([]EditorConfig(nil), list...) })
+}
+
+// FileManagerCommands returns optional custom file-manager commands.
+func (s *Store) FileManagerCommands() (open, reveal string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cfg.FileManagerOpen, s.cfg.FileManagerReveal
+}
+
+// SetFileManagerCommands persists custom file-manager commands.
+func (s *Store) SetFileManagerCommands(open, reveal string) error {
+	return s.update(func(c *Config) {
+		c.FileManagerOpen = strings.TrimSpace(open)
+		c.FileManagerReveal = strings.TrimSpace(reveal)
+	})
+}
+
+// Keybindings returns a copy of user shortcut overrides.
+func (s *Store) Keybindings() map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return maps.Clone(s.cfg.Keybindings)
+}
+
+// SetKeybindings persists shortcut overrides.
+func (s *Store) SetKeybindings(bindings map[string]string) error {
+	return s.update(func(c *Config) { c.Keybindings = maps.Clone(bindings) })
+}
+
+// AutoCheckUpdates reports whether the app checks for updates on launch
+// (default true).
+func (s *Store) AutoCheckUpdates() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.cfg.DisableAutoUpdate
+}
+
+// SetAutoCheckUpdates persists the launch update-check preference.
+func (s *Store) SetAutoCheckUpdates(v bool) error {
+	return s.update(func(c *Config) { c.DisableAutoUpdate = !v })
+}
+
 // LastCwd returns the last successful new-session directory for hostKey.
 func (s *Store) LastCwd(hostKey string) string {
 	s.mu.Lock()
@@ -842,6 +985,33 @@ func (s *Store) SetWorkspaceCollapsed(host, path string, collapsed bool) error {
 	})
 }
 
+// RenameWorkspace persists a custom display name for one workspace.
+// An empty name restores the directory basename.
+func (s *Store) RenameWorkspace(host, path, name string) error {
+	host = workspaceHost(host)
+	return s.update(func(c *Config) {
+		for i, old := range c.Workspaces {
+			if workspaceHost(old.Host) == host && hostpath.Equal(old.Path, path) {
+				c.Workspaces[i].Name = strings.TrimSpace(name)
+				return
+			}
+		}
+	})
+}
+
+// SetWorkspacePinned persists one workspace's pinned state.
+func (s *Store) SetWorkspacePinned(host, path string, pinned bool) error {
+	host = workspaceHost(host)
+	return s.update(func(c *Config) {
+		for i, old := range c.Workspaces {
+			if workspaceHost(old.Host) == host && hostpath.Equal(old.Path, path) {
+				c.Workspaces[i].Pinned = pinned
+				return
+			}
+		}
+	})
+}
+
 // SidebarGrouped reports whether sessions are grouped by workspace
 // folder (the default).
 func (s *Store) SidebarGrouped() bool {
@@ -865,6 +1035,19 @@ func (s *Store) ShowNeedsYou() bool {
 // SetShowNeedsYou persists the Needs you section visibility.
 func (s *Store) SetShowNeedsYou(show bool) error {
 	return s.update(func(c *Config) { c.HideNeedsYou = !show })
+}
+
+// NotificationsEnabled reports whether background session alerts are
+// shown as desktop notifications (the default).
+func (s *Store) NotificationsEnabled() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.cfg.HideNotifications
+}
+
+// SetNotificationsEnabled persists the desktop notification toggle.
+func (s *Store) SetNotificationsEnabled(v bool) error {
+	return s.update(func(c *Config) { c.HideNotifications = !v })
 }
 
 // Persisted reports whether the store actually writes to disk

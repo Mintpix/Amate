@@ -42,7 +42,7 @@ func seedSettingsApp(t *testing.T, setup func(*config.Store, *mockBackend)) (*Ap
 	t.Cleanup(a.Close)
 	tt := newTester(t, a.View, 1280, 800)
 	tt.Frame()
-	waitUI(t, tt, func() bool { return a.online.Peek() && len(a.sessions.Peek()) == 1 })
+	waitUI(t, tt, func() bool { return a.online.Peek() && len(a.sessions.Peek()) >= 1 })
 	return a, m, store, path, tt
 }
 
@@ -141,7 +141,9 @@ func TestSettingsAgentsDetectionOverridesAndDefaults(t *testing.T) {
 			gotPi == pi && gotAgy == agy
 	})
 	// Flip defaults through the real Settings controls.
+	scrollSettingsToLabel(t, tt, "Default agent: pi")
 	click(t, tt, "Default agent: pi")
+	scrollSettingsToLabel(t, tt, "Manual approvals (default)")
 	click(t, tt, "Manual approvals (default)")
 	waitUI(t, tt, func() bool {
 		agent, approval := store.AgentDefaults()
@@ -750,6 +752,7 @@ func TestPhoneSettingsNavTouchTargetsAtFont18Spacious(t *testing.T) {
 			t.Fatalf("settings nav %q clipped or too small at 390: %+v", sec.title, r)
 		}
 	}
+	scrollSettingsToLabel(t, tt, "18")
 	for _, size := range []string{"12", "13", "14", "15", "16", "17", "18"} {
 		r, ok := tt.Find(size)
 		if !ok || r.W <= 0 || r.H < 30 || r.X < -0.5 || r.X+r.W > 391 || r.Y+r.H > 845 {

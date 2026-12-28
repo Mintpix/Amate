@@ -64,7 +64,7 @@ func TestDeleteSessionFailurePersistsAndRetry(t *testing.T) {
 	m.mu.Lock()
 	m.deleteErr = errors.New("daemon busy")
 	m.mu.Unlock()
-	click(t, tt, "Close session: Repo two")
+	click(t, tt, "Stop session: Repo two")
 	waitUI(t, tt, func() bool {
 		return a.actionErr.Peek() != "" &&
 			textsHave(tt, "Could not delete session: daemon busy") &&
@@ -100,7 +100,7 @@ func TestDirBrowserFailureShowsErrorAndRetries(t *testing.T) {
 	}
 	m.dirErrs["/bad"] = errors.New("permission denied")
 	m.mu.Unlock()
-	click(t, tt, "New Workspace")
+	openWorkspaceFolderPicker(t, tt)
 	waitUI(t, tt, func() bool { return a.dirReady.Peek() && textsHave(tt, "Directory: bad") })
 	click(t, tt, "Directory: bad")
 	waitUI(t, tt, func() bool {

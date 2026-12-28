@@ -370,6 +370,31 @@ func TestRenderFullShots(t *testing.T) {
 	}
 }
 
+// renderAboutUpdateShot captures About with an available update, the
+// rollback notice and the title-bar update pill.
+func renderAboutUpdateShot(t *testing.T, dir string) {
+	t.Helper()
+	a, _, tt := fullShotSeed(t, 1280, 800, false, nil)
+	a.SetUpdater(&fakeUpdater{
+		rolledBack: "0.2.11",
+		info: &UpdateInfo{Version: "9.9.9", Notes: "Faster startup and smoother streaming.",
+			ReleaseURL: "https://example.test/v9.9.9", CanInstall: true},
+	})
+	tt.Frame()
+	click(t, tt, "Settings")
+	waitUI(t, tt, func() bool { return textsHave(tt, "Connections") })
+	click(t, tt, "About")
+	waitUI(t, tt, func() bool { return textsHave(tt, "Updates") })
+	scrollSettingsToLabel(t, tt, "Check for updates")
+	click(t, tt, "Check for updates")
+	waitUI(t, tt, func() bool {
+		return a.updateState.Peek() == "available" && textsHave(tt, "Update available: v9.9.9")
+	})
+	scrollSettingsToLabel(t, tt, "Download & install")
+	tt.Frame()
+	saveShot(t, tt, dir, "47-desktop-settings-about-update.png", 1280, 800)
+}
+
 // TestRenderSettingsV0210Shots renders the v0.2.10 settings center and
 // micro-interaction states across desktop, tablet and phone.
 func TestRenderSettingsV0210Shots(t *testing.T) {
@@ -457,6 +482,8 @@ func TestRenderSettingsV0210Shots(t *testing.T) {
 		tt.Frame()
 		saveShot(t, tt, dir, "26-desktop-settings-about-reset.png", 1280, 800)
 	}
+	// 47) About with an available update and title-bar update pill.
+	renderAboutUpdateShot(t, dir)
 	// 27) Chat live status strip with breathing dots and Copied feedback.
 	{
 		a, _, tt := fullShotSeed(t, 1280, 720, false, nil)

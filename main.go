@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"os"
 
@@ -27,6 +28,9 @@ func nativeThemeFor(store *config.Store) mygo.ThemeSource {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "--local-daemon" {
+		os.Exit(runDetachedLocalDaemon())
+	}
 	// Dedicated hook argument dispatch happens before MyGo or Local
 	// initialization so an agent hook never opens the GUI window.
 	if handled, code := maybeForwardHook(os.Args, os.Stdin, os.Stdout); handled {
@@ -50,26 +54,60 @@ func main() {
 	// conflicts. Mobile builds get a no-op. Registered as the built-in
 	// host; the app auto-connects to it on first run when no env
 	// endpoint and no saved host are set.
-	localCtx, cancelLocal := context.WithCancel(context.Background())
-	defer cancelLocal()
-	var stopLocal func()
-	var updateLocalPaths func(string, string)
 	piOverride, agyOverride := store.AgentPaths()
-	localURL, localToken, update, stop, lerr := startLocalDaemonManaged(localCtx, piOverride, agyOverride)
-	if lerr != nil {
-		log.Printf("amate: local daemon unavailable: %v", lerr)
-	} else {
-		stopLocal = stop
-		updateLocalPaths = update
-		a.SetLocalEndpoint(localURL, localToken)
-	}
-	a.SetOnAgentPathsChange(func(piPath, agyPath string) {
-		// Update the running Local manager in place: endpoint, token and
-		// live sessions stay intact; only HostInfo and new sessions see
-		// the new executable paths.
-		if updateLocalPaths != nil {
-			updateLocalPaths(piPath, agyPath)
+	local := newLocalDaemonRunner(a, store, piOverride, agyOverride)
+	local.start()
+	defer local.close()
+	a.SetOnRestartServer(local.restart)
+	a.SetOnKeepServerRunning(func(bool) {
+		if a.LocalAvailable() {
+			local.restart()
 		}
+	})
+	configureOpenAtLogin(a, store)
+	configureImagePicker(a)
+	a.SetUpdater(newHostUpdater())
+	a.SetOnAgentPathsChange(local.updateAgentPaths)
+
+	notifyCtx, cancelNotify := context.WithCancel(context.Background())
+	defer cancelNotify()
+	a.SetOnNotify(func(id, title, body string) {
+		if !mygo.NotificationsSupported() {
+			return
+		}
+		// Show waits for the macOS permission answer; keep it off the
+		// UI thread so the first status change never freezes the window.
+		go func() {
+			err := mygo.NewNotification(mygo.NotificationOptions{
+				ID:    id,
+				Title: title,
+				Body:  body,
+				Group: "amate-sessions",
+			}).ShowContext(notifyCtx)
+			if err == nil || errors.Is(err, mygo.ErrNotificationsDenied) ||
+				errors.Is(err, context.Canceled) {
+				return
+			}
+			log.Printf("amate: notification failed: %v", err)
+		}()
+	})
+	mygo.App.OnNotificationClick(func(id string) {
+		a.OpenNotificationID(id)
+	})
+	mygo.App.OnDidBecomeActive(func() { mygo.ClearNotifications() })
+	quitConfirmed := false
+	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
+		if e.SessionEnding || quitConfirmed {
+			return
+		}
+		if reason := a.QuitRiskText(); reason != "" {
+			e.PreventDefault()
+			a.OpenQuitConfirm(reason)
+		}
+	})
+	a.SetOnQuit(func() {
+		quitConfirmed = true
+		mygo.App.Quit()
 	})
 
 	// The saved theme drives the native window's appearance so the
@@ -95,17 +133,17 @@ func main() {
 			MinWidth:        360,
 			MinHeight:       480,
 			StateKey:        "main",
+			TitleBarStyle:   mygo.TitleBarHiddenInset,
+			TitleBarHeight:  38,
 			BackgroundColor: "light-dark(#f5f5f7, #0d1117)",
 			Content:         ui.View(a.View),
 		})
 	})
 	runErr := mygo.App.Run()
 	// Always release resources, even when the run returned an error.
+	cancelNotify()
 	a.Close()
-	cancelLocal()
-	if stopLocal != nil {
-		stopLocal()
-	}
+	local.close()
 	if runErr != nil {
 		log.Printf("amate: %v", runErr)
 		os.Exit(1)

@@ -11,11 +11,13 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"amate/internal/protocol"
+	"amate/internal/skillinstall"
 )
 
 // Server is the amated HTTP/SSE API surface.
@@ -93,25 +95,44 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /healthz", s.healthz)
 	s.mux.HandleFunc("GET /api/v1/sessions", s.listSessions)
 	s.mux.HandleFunc("GET /api/v1/host/info", s.hostInfo)
+	s.mux.HandleFunc("GET /api/v1/skill/status", s.skillStatus)
+	s.mux.HandleFunc("POST /api/v1/skill/install", s.installSkill)
 	s.mux.HandleFunc("GET /api/v1/fs/dirs", s.fsDirs)
+	s.mux.HandleFunc("POST /api/v1/fs/mkdir", s.fsMkdir)
+	s.mux.HandleFunc("GET /api/v1/fs/open-targets", s.openTargets)
+	s.mux.HandleFunc("POST /api/v1/git/clone", s.gitClone)
+	s.mux.HandleFunc("POST /api/v1/open", s.openPath)
 	s.mux.HandleFunc("POST /api/v1/sessions", s.createSession)
 	s.mux.HandleFunc("GET /api/v1/sessions/{id}", s.getSession)
 	s.mux.HandleFunc("DELETE /api/v1/sessions/{id}", s.deleteSession)
+	s.mux.HandleFunc("GET /api/v1/sessions/{id}/worktree", s.previewWorktree)
+	s.mux.HandleFunc("DELETE /api/v1/sessions/{id}/worktree", s.removeWorktree)
 	s.mux.HandleFunc("GET /api/v1/sessions/{id}/events", s.sessionEvents)
 	s.mux.HandleFunc("GET /api/v1/sessions/{id}/stream", s.sessionStream)
 	s.mux.HandleFunc("POST /api/v1/sessions/{id}/prompt", s.sendPrompt)
+	s.mux.HandleFunc("POST /api/v1/sessions/{id}/images", s.uploadImage)
+	s.mux.HandleFunc("GET /api/v1/sessions/{id}/images/{imageID}", s.getImage)
 	s.mux.HandleFunc("POST /api/v1/sessions/{id}/abort", s.abortSession)
 	s.mux.HandleFunc("POST /api/v1/sessions/{id}/keys", s.sendKeys)
 	s.mux.HandleFunc("GET /api/v1/sessions/{id}/snapshot", s.snapshot)
 	s.mux.HandleFunc("GET /api/v1/sessions/{id}/diff", s.diff)
 	s.mux.HandleFunc("GET /api/v1/sessions/{id}/git/status", s.gitStatus)
 	s.mux.HandleFunc("GET /api/v1/sessions/{id}/git/log", s.gitLog)
+	s.mux.HandleFunc("GET /api/v1/sessions/{id}/git/branches", s.gitBranches)
+	s.mux.HandleFunc("POST /api/v1/sessions/{id}/git/checkout", s.gitCheckout)
+	s.mux.HandleFunc("GET /api/v1/sessions/{id}/git/commit", s.gitCommitDetail)
+	s.mux.HandleFunc("GET /api/v1/sessions/{id}/git/worktree-settings", s.gitWorktreeSettingsGet)
+	s.mux.HandleFunc("PUT /api/v1/sessions/{id}/git/worktree-settings", s.gitWorktreeSettingsPut)
 	s.mux.HandleFunc("POST /api/v1/sessions/{id}/git/stage", s.gitStage)
 	s.mux.HandleFunc("POST /api/v1/sessions/{id}/git/unstage", s.gitUnstage)
 	s.mux.HandleFunc("POST /api/v1/sessions/{id}/git/discard", s.gitDiscard)
 	s.mux.HandleFunc("POST /api/v1/sessions/{id}/git/commit", s.gitCommit)
 	s.mux.HandleFunc("GET /api/v1/sessions/{id}/files/tree", s.filesTree)
 	s.mux.HandleFunc("GET /api/v1/sessions/{id}/files/read", s.filesRead)
+	s.mux.HandleFunc("PUT /api/v1/sessions/{id}/files/write", s.filesWrite)
+	s.mux.HandleFunc("POST /api/v1/sessions/{id}/files/mkdir", s.filesMkdir)
+	s.mux.HandleFunc("POST /api/v1/sessions/{id}/files/rename", s.filesRename)
+	s.mux.HandleFunc("DELETE /api/v1/sessions/{id}/files/delete", s.filesDelete)
 	s.mux.HandleFunc("GET /api/v1/sessions/{id}/pty/stream", s.sessionPTYStream)
 	s.mux.HandleFunc("POST /api/v1/sessions/{id}/pty/input", s.sessionPTYInput)
 	s.mux.HandleFunc("POST /api/v1/sessions/{id}/pty/resize", s.sessionPTYResize)
@@ -162,12 +183,122 @@ func (s *Server) hostInfo(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, http.StatusOK, s.mgr.HostInfo())
 }
 
+func (s *Server) skillStatus(w http.ResponseWriter, r *http.Request) {
+	st, err := skillinstall.Status("")
+	if err != nil {
+		s.err(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.writeJSON(w, http.StatusOK, st)
+}
+
+func (s *Server) installSkill(w http.ResponseWriter, r *http.Request) {
+	st, err := skillinstall.Install("")
+	if err != nil {
+		s.err(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.writeJSON(w, http.StatusOK, st)
+}
+
 func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 	sessions := s.mgr.ListSessions()
+	if r.URL.Query().Get("include_stopped") == "1" {
+		stored, err := s.mgr.Store().LoadSessions()
+		if err != nil {
+			s.err(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		sessions = mergeHistorySessions(sessions, stored)
+	}
+	q := r.URL.Query()
+	if query := strings.ToLower(strings.TrimSpace(q.Get("q"))); query != "" {
+		filtered := sessions[:0]
+		for _, info := range sessions {
+			haystack := strings.ToLower(info.Name + " " + string(info.Agent) + " " +
+				info.Cwd + " " + info.ID + " " + string(info.Status) + " " + info.Branch)
+			if strings.Contains(haystack, query) {
+				filtered = append(filtered, info)
+			}
+		}
+		sessions = filtered
+	}
+	if cwd := strings.TrimSpace(q.Get("cwd")); cwd != "" {
+		filtered := sessions[:0]
+		for _, info := range sessions {
+			if strings.TrimSpace(info.Cwd) == cwd {
+				filtered = append(filtered, info)
+			}
+		}
+		sessions = filtered
+	}
+	total := len(sessions)
+	offset, _ := strconv.Atoi(q.Get("offset"))
+	if offset < 0 {
+		offset = 0
+	}
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	if offset > total {
+		offset = total
+	}
+	end := offset + limit
+	if end > total {
+		end = total
+	}
+	sessions = sessions[offset:end]
 	if sessions == nil {
 		sessions = []protocol.SessionInfo{}
 	}
-	s.writeJSON(w, http.StatusOK, protocol.SessionsResponse{Sessions: sessions})
+	s.writeJSON(w, http.StatusOK, protocol.SessionsResponse{
+		Sessions: sessions, Total: total, HasMore: end < total,
+	})
+}
+
+// normalizeStoredSession reports a persisted non-live session as stopped
+// even if its last snapshot was written while still running.
+func normalizeStoredSession(info protocol.SessionInfo) protocol.SessionInfo {
+	info.Status = protocol.StatusStopped
+	info.NeedsYouReason = ""
+	return info
+}
+
+// mergeHistorySessions adds stored sessions that are not live right now,
+// keeping live state authoritative and ordering newest activity first.
+func mergeHistorySessions(live, stored []protocol.SessionInfo) []protocol.SessionInfo {
+	out := make([]protocol.SessionInfo, 0, len(live)+len(stored))
+	seen := make(map[string]bool, len(live))
+	for _, info := range live {
+		out = append(out, info)
+		seen[info.ID] = true
+	}
+	for _, info := range stored {
+		if info.ID == "" || seen[info.ID] {
+			continue
+		}
+		seen[info.ID] = true
+		out = append(out, normalizeStoredSession(info))
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		ti := out[i].UpdatedAt
+		if ti.IsZero() {
+			ti = out[i].CreatedAt
+		}
+		tj := out[j].UpdatedAt
+		if tj.IsZero() {
+			tj = out[j].CreatedAt
+		}
+		if ti.Equal(tj) {
+			return out[i].ID > out[j].ID
+		}
+		return ti.After(tj)
+	})
+	return out
 }
 
 func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
@@ -187,9 +318,9 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 	info, ok := s.mgr.GetSession(r.PathValue("id"))
 	if !ok {
-		// Fall back to persisted metadata for finished/deleted sessions.
+		// Fall back to persisted metadata for finished/stopped sessions.
 		if stored, err := s.mgr.Store().LoadSession(r.PathValue("id")); err == nil {
-			s.writeJSON(w, http.StatusOK, stored)
+			s.writeJSON(w, http.StatusOK, normalizeStoredSession(stored))
 			return
 		}
 		s.err(w, http.StatusNotFound, "session not found")
@@ -204,6 +335,24 @@ func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) removeWorktree(w http.ResponseWriter, r *http.Request) {
+	opts := WorktreeRemoveOptions{
+		Force:        r.URL.Query().Get("force") == "1",
+		DeleteBranch: r.URL.Query().Get("delete_branch") == "1",
+		SkipTeardown: r.URL.Query().Get("skip_teardown") == "1",
+	}
+	info, err := s.mgr.RemoveWorktreeOptions(r.Context(), r.PathValue("id"), opts)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			s.err(w, http.StatusNotFound, "session not found")
+			return
+		}
+		s.err(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.writeJSON(w, http.StatusOK, info)
 }
 
 func (s *Server) afterSeq(r *http.Request) int64 {
@@ -330,11 +479,11 @@ func writeSSEEvent(w io.Writer, seq int64, event string, data []byte) error {
 
 func (s *Server) sendPrompt(w http.ResponseWriter, r *http.Request) {
 	var req protocol.SendPromptRequest
-	if err := s.decode(r, &req); err != nil || req.Message == "" {
+	if err := s.decode(r, &req); err != nil || (req.Message == "" && len(req.Images) == 0) {
 		s.err(w, http.StatusBadRequest, "message required")
 		return
 	}
-	if err := s.mgr.SendPrompt(r.Context(), r.PathValue("id"), req.Message, req.Steer); err != nil {
+	if err := s.mgr.SendPromptImages(r.Context(), r.PathValue("id"), req.Message, req.Steer, req.Images); err != nil {
 		s.writeErr(w, err)
 		return
 	}

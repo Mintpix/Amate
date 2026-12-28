@@ -67,6 +67,94 @@ func (s *Server) gitLog(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, http.StatusOK, res)
 }
 
+func (s *Server) gitWorktreeSettingsGet(w http.ResponseWriter, r *http.Request) {
+	cwd, ok := s.sessionCwd(r.PathValue("id"))
+	if !ok {
+		s.err(w, http.StatusNotFound, "session not found")
+		return
+	}
+	root, err := repoRootForCwd(r.Context(), cwd)
+	if err != nil {
+		s.err(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	st, err := ReadWorktreeSettings(r.Context(), root)
+	if err != nil {
+		s.err(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.writeJSON(w, http.StatusOK, st)
+}
+
+func (s *Server) gitWorktreeSettingsPut(w http.ResponseWriter, r *http.Request) {
+	cwd, ok := s.sessionCwd(r.PathValue("id"))
+	if !ok {
+		s.err(w, http.StatusNotFound, "session not found")
+		return
+	}
+	root, err := repoRootForCwd(r.Context(), cwd)
+	if err != nil {
+		s.err(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var st protocol.WorktreeSettings
+	if err := s.decode(r, &st); err != nil {
+		s.err(w, http.StatusBadRequest, "bad body: "+err.Error())
+		return
+	}
+	if err := WriteWorktreeSettings(r.Context(), root, st); err != nil {
+		s.err(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.writeJSON(w, http.StatusOK, st)
+}
+
+func (s *Server) gitBranches(w http.ResponseWriter, r *http.Request) {
+	cwd, ok := s.sessionCwd(r.PathValue("id"))
+	if !ok {
+		s.err(w, http.StatusNotFound, "session not found")
+		return
+	}
+	res, err := ReadGitBranches(r.Context(), cwd)
+	if err != nil {
+		s.err(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) gitCheckout(w http.ResponseWriter, r *http.Request) {
+	cwd, ok := s.sessionCwd(r.PathValue("id"))
+	if !ok {
+		s.err(w, http.StatusNotFound, "session not found")
+		return
+	}
+	var req protocol.GitCheckoutRequest
+	if err := s.decode(r, &req); err != nil {
+		s.err(w, http.StatusBadRequest, "bad body: "+err.Error())
+		return
+	}
+	if err := GitCheckout(r.Context(), cwd, req.Branch, req.Create); err != nil {
+		s.err(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.writeJSON(w, http.StatusOK, map[string]any{"ok": true, "branch": req.Branch})
+}
+
+func (s *Server) gitCommitDetail(w http.ResponseWriter, r *http.Request) {
+	cwd, ok := s.sessionCwd(r.PathValue("id"))
+	if !ok {
+		s.err(w, http.StatusNotFound, "session not found")
+		return
+	}
+	res, err := ReadGitCommitDetail(r.Context(), cwd, r.URL.Query().Get("hash"))
+	if err != nil {
+		s.err(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.writeJSON(w, http.StatusOK, res)
+}
+
 func (s *Server) gitStage(w http.ResponseWriter, r *http.Request) {
 	s.gitPathsOp(w, r, "stage")
 }
@@ -174,6 +262,83 @@ func (s *Server) filesRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) filesWrite(w http.ResponseWriter, r *http.Request) {
+	cwd, ok := s.sessionCwd(r.PathValue("id"))
+	if !ok {
+		s.err(w, http.StatusNotFound, "session not found")
+		return
+	}
+	var req protocol.FileWriteRequest
+	if err := s.decode(r, &req); err != nil {
+		s.err(w, http.StatusBadRequest, "bad body: "+err.Error())
+		return
+	}
+	res, err := WriteFile(cwd, req.Path, req)
+	if err != nil {
+		if errors.Is(err, ErrFileConflict) {
+			s.err(w, http.StatusConflict, err.Error())
+			return
+		}
+		s.writePathErr(w, err)
+		return
+	}
+	s.writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) filesMkdir(w http.ResponseWriter, r *http.Request) {
+	cwd, ok := s.sessionCwd(r.PathValue("id"))
+	if !ok {
+		s.err(w, http.StatusNotFound, "session not found")
+		return
+	}
+	var req protocol.FileMkdirRequest
+	if err := s.decode(r, &req); err != nil {
+		s.err(w, http.StatusBadRequest, "bad body: "+err.Error())
+		return
+	}
+	if err := FileMkdir(cwd, req.Path); err != nil {
+		s.writePathErr(w, err)
+		return
+	}
+	s.writeJSON(w, http.StatusOK, map[string]any{"ok": true, "path": posixRel(req.Path)})
+}
+
+func (s *Server) filesRename(w http.ResponseWriter, r *http.Request) {
+	cwd, ok := s.sessionCwd(r.PathValue("id"))
+	if !ok {
+		s.err(w, http.StatusNotFound, "session not found")
+		return
+	}
+	var req protocol.FileRenameRequest
+	if err := s.decode(r, &req); err != nil {
+		s.err(w, http.StatusBadRequest, "bad body: "+err.Error())
+		return
+	}
+	if err := FileRename(cwd, req.From, req.To); err != nil {
+		s.writePathErr(w, err)
+		return
+	}
+	s.writeJSON(w, http.StatusOK, map[string]any{"ok": true, "from": posixRel(req.From), "to": posixRel(req.To)})
+}
+
+func (s *Server) filesDelete(w http.ResponseWriter, r *http.Request) {
+	cwd, ok := s.sessionCwd(r.PathValue("id"))
+	if !ok {
+		s.err(w, http.StatusNotFound, "session not found")
+		return
+	}
+	rel := r.URL.Query().Get("path")
+	if rel == "" {
+		s.err(w, http.StatusBadRequest, "path required")
+		return
+	}
+	if err := FileDelete(cwd, rel); err != nil {
+		s.writePathErr(w, err)
+		return
+	}
+	s.writeJSON(w, http.StatusOK, map[string]any{"ok": true, "path": posixRel(rel)})
 }
 
 // writePathErr maps a workspace path error to 404 (missing) or 400

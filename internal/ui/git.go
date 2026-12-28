@@ -22,11 +22,17 @@ type GitView struct {
 	SelectedPath   *ui.Signal[string]
 	SelectedStaged *ui.Signal[bool]
 	Patch          *ui.Signal[*protocol.WorkspaceDiff]
+	PatchFailed    *ui.Signal[bool]
 	CommitMsg      *ui.Signal[string]
 	ConfirmDiscard *ui.Signal[string]
 	Busy           *ui.Signal[bool]
 	Writing        *ui.Signal[bool]
 	Notice         *ui.Signal[string]
+	Branches       *ui.Signal[*protocol.GitBranchesResponse]
+	BranchOpen     *ui.Signal[bool]
+	NewBranch      *ui.Signal[string]
+	SelectedCommit *ui.Signal[string]
+	CommitDetail   *ui.Signal[*protocol.GitCommitDetailResponse]
 
 	noticeCancel func()
 }
@@ -40,11 +46,17 @@ func newGitView() *GitView {
 		SelectedPath:   ui.NewSignal(""),
 		SelectedStaged: ui.NewSignal(false),
 		Patch:          ui.NewSignal[*protocol.WorkspaceDiff](nil),
+		PatchFailed:    ui.NewSignal(false),
 		CommitMsg:      ui.NewSignal(""),
 		ConfirmDiscard: ui.NewSignal(""),
 		Busy:           ui.NewSignal(false),
 		Writing:        ui.NewSignal(false),
 		Notice:         ui.NewSignal(""),
+		Branches:       ui.NewSignal[*protocol.GitBranchesResponse](nil),
+		BranchOpen:     ui.NewSignal(false),
+		NewBranch:      ui.NewSignal(""),
+		SelectedCommit: ui.NewSignal(""),
+		CommitDetail:   ui.NewSignal[*protocol.GitCommitDetailResponse](nil),
 	}
 }
 
@@ -55,9 +67,11 @@ func (a *App) loadGitPane(gen int, id string, tv *ThreadView, pseq int, ctx cont
 		return
 	}
 	var (
-		st  protocol.GitStatus
-		log protocol.GitLogResponse
-		err error
+		st   protocol.GitStatus
+		log  protocol.GitLogResponse
+		brs  protocol.GitBranchesResponse
+		berr error
+		err  error
 	)
 	a.guardedDone(gen, done, func() {
 		var lerr error
@@ -66,17 +80,73 @@ func (a *App) loadGitPane(gen int, id string, tv *ThreadView, pseq int, ctx cont
 		if err == nil {
 			err = lerr
 		}
+		brs, berr = b.GitBranches(ctx, id)
 	}, func() bool {
 		return a.activeID.Peek() == id && a.gitSeq == pseq
 	}, func() {
 		tv.Git.Busy.Set(false)
 		if err != nil && ctx.Err() == nil {
+			tv.Git.PatchFailed.Set(false)
 			tv.Git.Err.Set(err.Error())
 			return
 		}
+		tv.Git.PatchFailed.Set(false)
 		tv.Git.Err.Set("")
 		tv.Git.Status.Set(&st)
 		tv.Git.Log.Set(&log)
+		if berr == nil {
+			tv.Git.Branches.Set(&brs)
+		}
+	})
+}
+
+func (a *App) gitCheckoutBranch(sid, branch string, create bool) {
+	branch = strings.TrimSpace(branch)
+	if branch == "" {
+		return
+	}
+	notice := "Switched to " + branch
+	if create {
+		notice = "Created branch " + branch
+	}
+	var tv *ThreadView
+	a.gitMutation(sid, notice, func(ctx context.Context, b Backend) error {
+		return b.GitCheckout(ctx, sid, protocol.GitCheckoutRequest{Branch: branch, Create: create})
+	}, func() {
+		tv = a.views[sid]
+		if tv != nil {
+			tv.Git.BranchOpen.Set(false)
+			tv.Git.NewBranch.Set("")
+			tv.Git.SelectedCommit.Set("")
+			tv.Git.CommitDetail.Set(nil)
+		}
+	})
+}
+
+func (a *App) gitSelectCommit(tv *ThreadView, hash string) {
+	id := tv.Thread.Info.ID
+	b := a.backend
+	if b == nil || tv == nil || hash == "" {
+		return
+	}
+	tv.Git.SelectedCommit.Set(hash)
+	tv.Git.CommitDetail.Set(nil)
+	gen := a.connGen
+	a.gitDiffSeq++
+	seq := a.gitDiffSeq
+	ctx := a.workCtxOrBG()
+	var detail protocol.GitCommitDetailResponse
+	var derr error
+	a.guarded(gen, func() {
+		detail, derr = b.GitCommitDetail(ctx, id, hash)
+	}, func() bool {
+		return a.views[id] == tv && tv.Git.SelectedCommit.Peek() == hash && a.gitDiffSeq == seq
+	}, func() {
+		if derr != nil {
+			tv.Git.Err.Set(derr.Error())
+			return
+		}
+		tv.Git.CommitDetail.Set(&detail)
 	})
 }
 
@@ -92,8 +162,23 @@ func (a *App) gitSelect(sid string, staged bool, path string) {
 	tv.Git.SelectedPath.Set(path)
 	tv.Git.SelectedStaged.Set(staged)
 	tv.Git.Patch.Set(nil)
+	tv.Git.PatchFailed.Set(false)
+	tv.Git.Err.Set("")
 	tv.Git.ConfirmDiscard.Set("")
 	a.loadGitDiff(sid, staged, path)
+}
+
+// retryGitError reissues the failed scoped patch load when that was
+// the failure, otherwise it reloads the Git status pane.
+func (a *App) retryGitError(tv *ThreadView) {
+	g := tv.Git
+	if g.PatchFailed.Peek() {
+		if path := g.SelectedPath.Peek(); path != "" {
+			a.loadGitDiff(tv.Thread.Info.ID, g.SelectedStaged.Peek(), path)
+			return
+		}
+	}
+	a.loadPane(paneGit)
 }
 
 func (a *App) loadGitDiff(sid string, staged bool, path string) {
@@ -117,9 +202,12 @@ func (a *App) loadGitDiff(sid string, staged bool, path string) {
 		return a.activeID.Peek() == sid && a.gitDiffSeq == seq
 	}, func() {
 		if derr != nil && ctx.Err() == nil {
+			tv.Git.PatchFailed.Set(true)
 			tv.Git.Err.Set(derr.Error())
 			return
 		}
+		tv.Git.PatchFailed.Set(false)
+		tv.Git.Err.Set("")
 		tv.Git.Patch.Set(&d)
 	})
 }
@@ -190,6 +278,7 @@ func (a *App) gitMutation(sid, notice string, fn func(context.Context, Backend) 
 	}
 	tv.Git.Writing.Set(true)
 	tv.Git.Err.Set("")
+	tv.Git.PatchFailed.Set(false)
 	tv.Git.Notice.Set("")
 	tv.Git.ConfirmDiscard.Set("")
 	tv.Git.Patch.Set(nil)
@@ -236,6 +325,10 @@ func (a *App) setGitNotice(tv *ThreadView, msg string) {
 func (a *App) gitInspector() {
 	tv := a.threadView(a.activeID.Peek())
 	g := tv.Git
+	ui.Dynamic(func() {
+		a.threadsVer.Get()
+		a.worktreeCard(tv)
+	})
 	// ahead/behind next to the segmented control; reload lives in the
 	// shared viewer header, so no duplicate refresh button here.
 	ui.Show(func() bool {
@@ -263,7 +356,7 @@ func (a *App) gitInspector() {
 			ui.Icon(iconAlert).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.Danger))
 			ui.Text(g.Err).Style(s.FontSize(12), s.TextColor(s.Palette.Danger),
 				s.Grow(1), s.MinWidth(0), s.Wrap(true))
-			ghostPillButton("Retry").OnClick(func() { a.loadPane(paneGit) })
+			ghostPillButton("Retry").OnClick(func() { a.retryGitError(tv) })
 		})
 	})
 	ui.Show(func() bool { return g.Notice.Get() != "" }, func() {
@@ -272,15 +365,15 @@ func (a *App) gitInspector() {
 			ui.Icon(iconCheck).Style(s.Width(12), s.Height(12), s.TextColor(successColor))
 			ui.Text(g.Notice).Style(s.FontSize(12), s.TextColor(successColor),
 				s.Grow(1), s.MinWidth(0), s.Wrap(true))
-			iconButton(iconClose, "Dismiss git notice").Tooltip("Dismiss").
+			iconButton(iconClose, "Dismiss git notice").Tooltip(T("Dismiss")).
 				OnClick(func() { g.Notice.Set("") })
 		})
 	})
 	ui.Show(func() bool { return g.Busy.Get() || g.Writing.Get() }, func() {
-		ui.Text("Working…").Style(smallMuted)
+		ui.Text(T("Working…")).Style(smallMuted)
 	})
 	ui.Show(func() bool { return g.Status.Get() == nil }, func() {
-		ui.Text("Loading Git status…").Style(muted)
+		ui.Text(T("Loading Git status…")).Style(muted)
 	}, func() {
 		ui.Dynamic(func() {
 			st := g.Status.Get()
@@ -288,13 +381,14 @@ func (a *App) gitInspector() {
 				return
 			}
 			if !st.IsRepo {
-				ui.Text("Not a git repository: " + st.Cwd).Style(muted)
+				ui.Text(Tf("Not a git repository: %s", st.Cwd)).Style(muted)
 				return
 			}
 			// Vertical rhythm: segmented switch, commit row and the file
 			// list keep an 8px gap between them.
 			ui.Column().Style(s.Gap(8), s.Width(s.Fill)).Children(func() {
-				segmentControl(g.Tab, []string{"Changes", "History"}, nil, "Git view", true)
+				segmentControl(g.Tab, []string{T("Changes"), T("History")}, nil, "Git view", true)
+				a.gitBranchBar(tv, st)
 				ui.Show(func() bool { return g.Tab.Get() == 1 }, func() {
 					a.gitHistory(tv)
 				}, func() {
@@ -305,12 +399,218 @@ func (a *App) gitInspector() {
 	})
 }
 
+// worktreeCard surfaces a managed worktree and offers cleanup once the
+// session has ended; live sessions must be stopped first.
+func (a *App) worktreeCard(tv *ThreadView) {
+	info := tv.Thread.Info
+	if info.WorktreePath == "" {
+		return
+	}
+	ui.Column().Style(surfaceCard(10, 12), s.Width(s.Fill), s.Gap(8)).Children(func() {
+		ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
+			ui.Icon(iconGitCommit).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.Accent))
+			ui.Text(T("Managed worktree")).Style(s.FontSize(12), s.FontWeight(s.Semibold))
+			if info.Branch != "" {
+				ui.Text(info.Branch).Style(softBadge(s.Palette.Accent))
+			}
+		})
+		ui.Text(info.WorktreePath).Style(s.Font("monospace"), s.FontSize(11),
+			s.TextColor(s.Palette.TextMuted), s.Wrap(true))
+		ui.Show(func() bool { return tv.WorktreeErr.Get() != "" }, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Padding(6, 8),
+				s.Radius(8), s.Background(dangerSoftColor)).Children(func() {
+				ui.Icon(iconAlert).Style(s.Width(11), s.Height(11), s.TextColor(dangerColor))
+				ui.Text(tv.WorktreeErr).Style(s.FontSize(11), s.TextColor(s.Palette.Danger),
+					s.Grow(1), s.MinWidth(0), s.Wrap(true))
+			})
+		})
+		ui.Show(tv.WorktreeConfirm, func() {
+			a.worktreeRemovalPanel(tv)
+		}, func() {
+			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
+				ghostPillButton("Remove worktree").Disabled(func() bool {
+					return tv.WorktreeBusy.Get() || tv.Thread.Info.Status != protocol.StatusStopped
+				}).OnClick(func() { a.openWorktreeRemoval(tv) })
+				ghostPillButton("Worktree settings").OnClick(func() {
+					tv.WorktreeSettingsOpen.Set(!tv.WorktreeSettingsOpen.Peek())
+					if tv.WorktreeSettingsOpen.Peek() {
+						a.worktreeLoadSettings(tv)
+					}
+				})
+				if tv.Thread.Info.Status != protocol.StatusStopped {
+					ui.Text(T("Stop this session before removing its worktree.")).Style(smallMuted)
+				}
+			})
+		})
+		ui.Show(tv.WorktreeSettingsOpen, func() {
+			a.worktreeSettingsPanel(tv)
+		})
+	})
+}
+
+// worktreeRemovalPanel shows the dirty-file preview, unmerged commits,
+// branch-deletion choice and the confirm button for worktree removal.
+func (a *App) worktreeRemovalPanel(tv *ThreadView) {
+	ui.DynamicOn(tv.WorktreePreview.Get, func(preview *protocol.WorktreeRemovalPreview) {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Padding(8), s.Radius(8),
+			s.Background(warningSoftColor), s.BorderWidth(1), s.BorderColor(warningColor)).Children(func() {
+			ui.Text(T("Remove this worktree?")).Style(s.FontSize(12), s.FontWeight(s.Semibold))
+			if preview == nil {
+				ui.Text(T("Checking changes and branch safety…")).Style(smallMuted)
+			} else {
+				a.worktreeRemovalPreview(tv, preview)
+			}
+			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
+				primaryButton(worktreeRemoveLabel(preview)).Disabled(func() bool {
+					return tv.WorktreeBusy.Get() || preview == nil || !preview.CanRemove
+				}).OnClick(func() { a.removeActiveWorktree(tv, false) })
+				ui.Show(tv.WorktreeTeardownFail, func() {
+					ghostPillButton("Remove without teardown").Disabled(tv.WorktreeBusy.Get).
+						OnClick(func() { a.removeActiveWorktree(tv, true) })
+				})
+				ghostButton("Cancel").OnClick(func() {
+					tv.WorktreeConfirm.Set(false)
+					tv.WorktreePreview.Set(nil)
+					tv.WorktreeTeardownFail.Set(false)
+				})
+			})
+		})
+	})
+}
+
+func worktreeRemoveLabel(preview *protocol.WorktreeRemovalPreview) string {
+	if preview != nil && preview.Dirty {
+		return T("Remove anyway (discard changes)")
+	}
+	return T("Confirm removal")
+}
+
+func (a *App) worktreeRemovalPreview(tv *ThreadView, preview *protocol.WorktreeRemovalPreview) {
+	if preview.Branch != "" {
+		ui.Text(Tf("Branch: %s", preview.Branch)).Style(s.FontSize(11),
+			s.Font("monospace"), s.Wrap(true))
+	}
+	if preview.Reason != "" && !preview.CanRemove {
+		ui.Text(T(preview.Reason)).Style(s.FontSize(11), s.TextColor(s.Palette.Danger), s.Wrap(true))
+	}
+	if len(preview.Changes) > 0 {
+		ui.Text(Tf("%d uncommitted file(s) will be discarded:", len(preview.Changes))).
+			Style(s.FontSize(11), s.Wrap(true))
+		ui.Column().Style(s.Width(s.Fill), s.Gap(2), s.MaxHeight(150),
+			s.Overflow(s.Clip)).Children(func() {
+			ui.ScrollView().Label(T("Changed files")).Style(s.Width(s.Fill)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+					for _, f := range preview.Changes {
+						file := f
+						ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+							ui.Text(file.Path).Style(s.Font("monospace"), s.FontSize(11),
+								s.Grow(1), s.MinWidth(0), s.Ellipsis("…"))
+							ui.Text(Tf("+%d −%d", file.Added, file.Removed)).
+								Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted))
+						})
+					}
+				})
+			})
+		})
+	}
+	if preview.Unmerged > 0 {
+		ui.Text(Tf("%d commit(s) on this branch are not on the base branch.", preview.Unmerged)).
+			Style(s.FontSize(11), s.TextColor(s.Palette.Danger), s.Wrap(true))
+	}
+	if preview.TeardownConfigured {
+		ui.Text(T("Teardown command will run in the worktree before removal.")).Style(smallMuted)
+	}
+	if preview.Branch != "" {
+		canDelete := preview.Unmerged == 0 && !preview.BranchBusy
+		ui.Switch(tv.WorktreeDeleteBranch, T("Delete the worktree branch")).
+			Disabled(func() bool { return !canDelete })
+		if preview.Unmerged > 0 {
+			ui.Text(T("The branch has unmerged commits and will be kept.")).Style(smallMuted)
+		}
+	}
+}
+
+func (a *App) openWorktreeRemoval(tv *ThreadView) {
+	id := tv.Thread.Info.ID
+	b := a.backend
+	if b == nil || id == "" {
+		tv.WorktreeErr.Set(T("Not connected to a daemon."))
+		return
+	}
+	tv.WorktreeErr.Set("")
+	tv.WorktreePreview.Set(nil)
+	tv.WorktreeDeleteBranch.Set(false)
+	tv.WorktreeTeardownFail.Set(false)
+	tv.WorktreeConfirm.Set(true)
+	gen := a.connGen
+	ctx := a.workCtxOrBG()
+	var preview protocol.WorktreeRemovalPreview
+	var err error
+	a.guarded(gen, func() {
+		preview, err = b.PreviewWorktreeRemoval(ctx, id)
+	}, func() bool { return a.views[id] == tv }, func() {
+		if err != nil {
+			tv.WorktreeConfirm.Set(false)
+			tv.WorktreeErr.Set(Tf("Could not inspect worktree: %v", err))
+			return
+		}
+		p := preview
+		tv.WorktreeDeleteBranch.Set(p.Unmerged == 0 && p.Branch != "" && !p.BranchBusy)
+		tv.WorktreePreview.Set(&p)
+	})
+}
+
+func (a *App) removeActiveWorktree(tv *ThreadView, skipTeardown bool) {
+	id := tv.Thread.Info.ID
+	b := a.backend
+	if b == nil || id == "" || tv.WorktreeBusy.Peek() {
+		return
+	}
+	preview := tv.WorktreePreview.Peek()
+	if preview == nil || !preview.CanRemove {
+		return
+	}
+	force := preview.Dirty
+	deleteBranch := tv.WorktreeDeleteBranch.Peek() && preview.Unmerged == 0
+	gen := a.connGen
+	tv.WorktreeBusy.Set(true)
+	tv.WorktreeErr.Set("")
+	ctx := a.workCtxOrBG()
+	var updated protocol.SessionInfo
+	var err error
+	a.guarded(gen, func() {
+		updated, err = b.RemoveWorktreeOptions(ctx, id, force, deleteBranch, skipTeardown)
+	}, func() bool { return a.views[id] == tv }, func() {
+		tv.WorktreeBusy.Set(false)
+		if err != nil {
+			tv.WorktreeErr.Set(Tf("Could not remove worktree: %v", err))
+			if strings.Contains(err.Error(), "teardown failed") {
+				tv.WorktreeTeardownFail.Set(true)
+				return
+			}
+			tv.WorktreeConfirm.Set(false)
+			tv.WorktreePreview.Set(nil)
+			return
+		}
+		tv.Thread.Info = updated
+		tv.WorktreeConfirm.Set(false)
+		tv.WorktreePreview.Set(nil)
+		tv.WorktreeTeardownFail.Set(false)
+		tv.WorktreeErr.Set("")
+		tv.Git.Notice.Set(T("Worktree removed · ") + updated.Cwd)
+		a.threadsVer.Set(a.threadsVer.Peek() + 1)
+		if a.activeID.Peek() == id {
+			a.loadPane(paneGit)
+		}
+	})
+}
+
 func (a *App) gitChanges(tv *ThreadView, st *protocol.GitStatus) {
 	g := tv.Git
 	ui.ScrollView().Style(s.Grow(1)).Children(func() {
 		ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Padding(0, 0, 8, 0)).Children(func() {
-			ui.TextInput(g.CommitMsg).Placeholder("Commit message").Label("Commit message").Style(s.Grow(1))
-			ui.PrimaryButton("Commit").Disabled(func() bool {
+			ui.TextInput(g.CommitMsg).Placeholder(T("Commit message")).Label(T("Commit message")).Style(s.Grow(1))
+			primaryButton("Commit").Disabled(func() bool {
 				return strings.TrimSpace(g.CommitMsg.Get()) == "" || len(st.Staged) == 0 || g.Busy.Get() || g.Writing.Get()
 			}).OnClick(func() { a.gitCommit(tv.Thread.Info.ID) })
 		})
@@ -329,7 +629,7 @@ func (a *App) gitChanges(tv *ThreadView, st *protocol.GitStatus) {
 		if len(st.Staged) > 0 {
 			paths := entryPaths(st.Staged)
 			a.gitSection("Staged", len(st.Staged), s.TextColor(s.Palette.TextMuted), func() {
-				iconButton(iconSquareMinus, "Unstage all").Tooltip("Unstage all").
+				iconButton(iconSquareMinus, "Unstage all").Tooltip(T("Unstage all")).
 					OnClick(func() { a.gitUnstage(tv.Thread.Info.ID, paths, false) })
 			})
 			for _, f := range st.Staged {
@@ -339,7 +639,7 @@ func (a *App) gitChanges(tv *ThreadView, st *protocol.GitStatus) {
 		if len(st.Unstaged) > 0 {
 			paths := entryPaths(st.Unstaged)
 			a.gitSection("Changes", len(st.Unstaged), s.TextColor(s.Palette.TextMuted), func() {
-				iconButton(iconSquarePlus, "Stage all unstaged").Tooltip("Stage all").
+				iconButton(iconSquarePlus, "Stage all unstaged").Tooltip(T("Stage all")).
 					OnClick(func() { a.gitStage(tv.Thread.Info.ID, paths, false) })
 			})
 			for _, f := range st.Unstaged {
@@ -349,7 +649,7 @@ func (a *App) gitChanges(tv *ThreadView, st *protocol.GitStatus) {
 		if len(st.Untracked) > 0 {
 			paths := entryPaths(st.Untracked)
 			a.gitSection("Untracked", len(st.Untracked), s.TextColor(s.Palette.TextMuted), func() {
-				iconButton(iconSquarePlus, "Stage all untracked").Tooltip("Stage all").
+				iconButton(iconSquarePlus, "Stage all untracked").Tooltip(T("Stage all")).
 					OnClick(func() { a.gitStage(tv.Thread.Info.ID, paths, false) })
 			})
 			for _, f := range st.Untracked {
@@ -357,7 +657,7 @@ func (a *App) gitChanges(tv *ThreadView, st *protocol.GitStatus) {
 			}
 		}
 		if len(st.Staged)+len(st.Unstaged)+len(st.Untracked)+len(st.Conflicted) == 0 {
-			ui.Text("Working tree clean").Style(muted)
+			ui.Text(T("Working tree clean")).Style(muted)
 		}
 		ui.Show(func() bool { return g.Patch.Get() != nil }, func() {
 			ui.Column().Style(s.BorderWidth(s.Pad(1, 0, 0, 0)), s.BorderColor(borderColor),
@@ -368,8 +668,8 @@ func (a *App) gitChanges(tv *ThreadView, st *protocol.GitStatus) {
 						return
 					}
 					ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
-						ui.Text("Patch").Style(s.FontWeight(s.Semibold), s.Grow(1))
-						iconButton(iconClose, "Dismiss patch").Tooltip("Dismiss patch").
+						ui.Text(T("Patch")).Style(s.FontWeight(s.Semibold), s.Grow(1))
+						iconButton(iconClose, "Dismiss patch").Tooltip(T("Dismiss patch")).
 							OnClick(func() {
 								g.Patch.Set(nil)
 								g.SelectedPath.Set("")
@@ -382,7 +682,7 @@ func (a *App) gitChanges(tv *ThreadView, st *protocol.GitStatus) {
 						a.patchView(file.Patch, 220)
 					}
 					if len(p.Files) == 0 {
-						ui.Text("No patch for this file").Style(smallMuted)
+						ui.Text(T("No patch for this file")).Style(smallMuted)
 					}
 				})
 			})
@@ -403,7 +703,7 @@ func entryPaths(files []protocol.GitFileEntry) []string {
 // count pill, and an optional icon batch action.
 func (a *App) gitSection(name string, count int, color s.Attr, action func()) {
 	ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-		ui.Text(name).Style(gitSectionStyle, color)
+		ui.Text(T(name)).Style(gitSectionStyle, color)
 		ui.Textf("%d", count).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted),
 			s.Padding(1, 6), s.Radius(8),
 			s.BorderWidth(1), s.BorderColor(borderColor))
@@ -434,7 +734,7 @@ func (a *App) gitFileRow(tv *ThreadView, f protocol.GitFileEntry, staged, confli
 			mark, markColor = iconAlert, s.TextColor(dangerColor)
 		}
 		ui.Icon(mark).Style(s.Width(14), s.Height(14), markColor)
-		ui.ButtonBase().Label("Open patch " + f.Path).Style(s.Of(s.Grow(1), s.MinWidth(0),
+		ui.ButtonBase().Label(Tf("Open patch %s", f.Path)).Style(s.Of(s.Grow(1), s.MinWidth(0),
 			s.Justify(s.Start), s.Align(s.Center),
 			s.Hover(s.TextColor(s.Palette.Text)))).OnClick(func() {
 			a.gitSelect(tv.Thread.Info.ID, staged, f.Path)
@@ -449,8 +749,8 @@ func (a *App) gitFileRow(tv *ThreadView, f protocol.GitFileEntry, staged, confli
 			ui.Textf("−%d", f.Removed).Style(s.FontSize(11), s.TextColor(dangerColor),
 				s.SingleLine(true))
 		}
-		iconButton(iconDiff, fmt.Sprintf("Patch %s %s", f.Path, patchSide(staged))).
-			Tooltip("Patch").OnClick(func() { a.gitSelect(tv.Thread.Info.ID, staged, f.Path) })
+		iconButton(iconDiff, Tf("Patch %s %s", f.Path, patchSide(staged))).
+			Tooltip(T("Patch")).OnClick(func() { a.gitSelect(tv.Thread.Info.ID, staged, f.Path) })
 		if conflicted {
 			return
 		}
@@ -471,19 +771,19 @@ func (a *App) gitFileRow(tv *ThreadView, f protocol.GitFileEntry, staged, confli
 					s.GroupFocusWithin(s.Opacity(1)))
 			})).Children(func() {
 			if staged {
-				iconButton(iconSquareMinus, fmt.Sprintf("Unstage %s", f.Path)).Tooltip("Unstage").
+				iconButton(iconSquareMinus, Tf("Unstage %s", f.Path)).Tooltip(T("Unstage")).
 					OnClick(func() { a.gitUnstage(tv.Thread.Info.ID, []string{f.Path}, false) })
 				return
 			}
-			iconButton(iconSquarePlus, fmt.Sprintf("Stage %s", f.Path)).Tooltip("Stage").
+			iconButton(iconSquarePlus, Tf("Stage %s", f.Path)).Tooltip(T("Stage")).
 				OnClick(func() { a.gitStage(tv.Thread.Info.ID, []string{f.Path}, false) })
 			ui.Show(func() bool { return g.ConfirmDiscard.Get() == key }, func() {
-				ghostPillButton("Yes").Label(fmt.Sprintf("Confirm discard %s", f.Path)).
+				ghostPillButton("Yes").Label(Tf("Confirm discard %s", f.Path)).
 					OnClick(func() { a.gitDiscard(tv.Thread.Info.ID, f.Path) })
-				ghostPillButton("No").Label(fmt.Sprintf("Cancel discard %s", f.Path)).
+				ghostPillButton("No").Label(Tf("Cancel discard %s", f.Path)).
 					OnClick(func() { g.ConfirmDiscard.Set("") })
 			}, func() {
-				iconButton(iconClose, fmt.Sprintf("Discard %s", f.Path)).Tooltip("Discard").
+				iconButton(iconClose, Tf("Discard %s", f.Path)).Tooltip(T("Discard")).
 					OnClick(func() { g.ConfirmDiscard.Set(key) })
 			})
 		})
@@ -593,10 +893,69 @@ func patchSide(staged bool) string {
 	return "worktree"
 }
 
+func (a *App) gitBranchBar(tv *ThreadView, st *protocol.GitStatus) {
+	g := tv.Git
+	ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
+		label := Tf("Branch: %s", st.Branch)
+		if st.Branch == "" {
+			label = T("Branches")
+		}
+		ghostPillButton(label).Label(T("Toggle branches")).OnClick(func() {
+			g.BranchOpen.Set(!g.BranchOpen.Peek())
+		})
+	})
+	ui.Show(g.BranchOpen, func() {
+		ui.DynamicOn(g.Branches.Get, func(brs *protocol.GitBranchesResponse) {
+			if brs == nil || !brs.IsRepo {
+				return
+			}
+			ui.Column().Style(surfaceCard(8, 10), s.Width(s.Fill), s.Gap(4)).Children(func() {
+				if len(brs.Local) > 0 {
+					ui.Text(T("Local branches")).Style(smallMuted)
+					for _, name := range brs.Local {
+						branch := name
+						ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+							ui.Text(branch).Style(s.Font("monospace"), s.FontSize(12), s.Grow(1), s.MinWidth(0), s.Ellipsis("…"))
+							if branch == brs.Branch {
+								ui.Text(T("Current")).Style(softBadge(s.Palette.Accent))
+							} else {
+								ghostPillButton("Switch").Label(Tf("Switch to %s", branch)).
+									Disabled(g.Writing.Get).
+									OnClick(func() { a.gitCheckoutBranch(tv.Thread.Info.ID, branch, false) })
+							}
+						})
+					}
+				}
+				if len(brs.Remotes) > 0 {
+					ui.Text(T("Remote branches")).Style(smallMuted)
+					for _, name := range brs.Remotes[:min(len(brs.Remotes), 8)] {
+						branch := name
+						ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+							ui.Text(branch).Style(s.Font("monospace"), s.FontSize(11),
+								s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0), s.Ellipsis("…"))
+							ghostPillButton("Switch").Label(Tf("Switch to %s", branch)).
+								Disabled(g.Writing.Get).OnClick(func() { a.gitCheckoutBranch(tv.Thread.Info.ID, branch, false) })
+						})
+					}
+				}
+				ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
+					ui.TextInput(g.NewBranch).Placeholder(T("New branch name")).Label(T("New branch name")).
+						Style(s.Grow(1), s.MinWidth(120))
+					primaryButton("Create & switch").Disabled(func() bool {
+						return strings.TrimSpace(g.NewBranch.Get()) == "" || g.Writing.Get()
+					}).OnClick(func() {
+						a.gitCheckoutBranch(tv.Thread.Info.ID, g.NewBranch.Get(), true)
+					})
+				})
+			})
+		})
+	})
+}
+
 func (a *App) gitHistory(tv *ThreadView) {
 	g := tv.Git
 	ui.Show(func() bool { return g.Log.Get() == nil }, func() {
-		ui.Text("Loading history…").Style(muted)
+		ui.Text(T("Loading history…")).Style(muted)
 	}, func() {
 		ui.Dynamic(func() {
 			log := g.Log.Get()
@@ -604,23 +963,71 @@ func (a *App) gitHistory(tv *ThreadView) {
 				return
 			}
 			if !log.IsRepo {
-				ui.Text("Not a git repository").Style(muted)
+				ui.Text(T("Not a git repository")).Style(muted)
 				return
 			}
 			if len(log.Commits) == 0 {
-				ui.Text("No commits").Style(muted)
+				ui.Text(T("No commits")).Style(muted)
 				return
 			}
 			ui.ScrollView().Style(s.Grow(1)).Children(func() {
 				for _, commit := range log.Commits {
-					ui.Textf("%s %s", commit.ShortHash, commit.Subject).Style(s.FontSize(13))
-					meta := fmt.Sprintf("%s · %s", commit.Author, commit.Date.Format("2006-01-02 15:04"))
-					if len(commit.Refs) > 0 {
-						meta = strings.Join(commit.Refs, ", ") + " · " + meta
-					}
-					ui.Text(meta).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+					c := commit
+					ui.Column().Style(s.Gap(1)).Children(func() {
+						ghostPillButton(c.ShortHash + " " + c.Subject).
+							Label(Tf("Open commit %s", c.ShortHash)).
+							OnClick(func() { a.gitSelectCommit(tv, c.Hash) })
+						meta := fmt.Sprintf("%s · %s", c.Author, c.Date.Format("2006-01-02 15:04"))
+						if len(c.Refs) > 0 {
+							meta = strings.Join(c.Refs, ", ") + " · " + meta
+						}
+						ui.Text(meta).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+					})
 				}
 			})
+			ui.Show(func() bool { return g.SelectedCommit.Get() != "" }, func() {
+				a.gitCommitDetail(tv)
+			})
+		})
+	})
+}
+
+func (a *App) gitCommitDetail(tv *ThreadView) {
+	g := tv.Git
+	ui.DynamicOn(g.CommitDetail.Get, func(detail *protocol.GitCommitDetailResponse) {
+		ui.Column().Style(surfaceCard(8, 10), s.Width(s.Fill), s.Gap(6)).Children(func() {
+			if detail == nil {
+				ui.Text(T("Loading commit…")).Style(smallMuted)
+				return
+			}
+			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
+				ui.Text(detail.Commit.ShortHash).Style(s.Font("monospace"), s.FontSize(12), s.FontWeight(s.Bold))
+				ui.Text(detail.Commit.Subject).Style(s.FontSize(12), s.Grow(1), s.MinWidth(0), s.Wrap(true))
+				ghostPillButton("Close").OnClick(func() {
+					g.SelectedCommit.Set("")
+					g.CommitDetail.Set(nil)
+				})
+			})
+			if len(detail.Files) == 0 && detail.Patch == "" {
+				ui.Text(T("No file changes in this commit.")).Style(smallMuted)
+			}
+			for _, file := range detail.Files {
+				f := file
+				ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+					ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+						ui.Text(f.Path).Style(s.Font("monospace"), s.FontSize(11), s.Grow(1), s.MinWidth(0), s.Ellipsis("…"))
+						if f.Added > 0 || f.Removed > 0 {
+							ui.Text(Tf("+%d −%d", f.Added, f.Removed)).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted))
+						}
+					})
+					if f.Patch != "" {
+						a.patchView(f.Patch, 200)
+					}
+				})
+			}
+			if len(detail.Files) == 0 && detail.Patch != "" {
+				a.patchView(detail.Patch, 240)
+			}
 		})
 	})
 }

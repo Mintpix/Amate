@@ -501,5 +501,8 @@ func ReadFile(root, rel string, maxBytes int64) (protocol.FileReadResponse, erro
 	}
 	res.Content = string(data)
 	res.LineCount = countTextLines(res.Content)
+	if !res.Truncated {
+		res.Version = contentVersion(data)
+	}
 	return res, nil
 }

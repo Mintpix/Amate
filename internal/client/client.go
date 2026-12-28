@@ -116,6 +116,24 @@ func (c *Client) Health(ctx context.Context) (map[string]any, error) {
 	return out, nil
 }
 
+// SkillStatus reports the bundled agent skill state on the host.
+func (c *Client) SkillStatus(ctx context.Context) (protocol.SkillStatus, error) {
+	var st protocol.SkillStatus
+	if err := c.doJSON(ctx, http.MethodGet, "/api/v1/skill/status", nil, &st); err != nil {
+		return protocol.SkillStatus{}, err
+	}
+	return st, nil
+}
+
+// InstallSkill installs or updates the bundled agent skill on the host.
+func (c *Client) InstallSkill(ctx context.Context) (protocol.SkillStatus, error) {
+	var st protocol.SkillStatus
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/skill/install", nil, &st); err != nil {
+		return protocol.SkillStatus{}, err
+	}
+	return st, nil
+}
+
 // ListSessions fetches all active sessions.
 func (c *Client) ListSessions(ctx context.Context) ([]protocol.SessionInfo, error) {
 	var res protocol.SessionsResponse
@@ -123,6 +141,35 @@ func (c *Client) ListSessions(ctx context.Context) ([]protocol.SessionInfo, erro
 		return nil, err
 	}
 	return res.Sessions, nil
+}
+
+// ListSessionsWithStopped fetches live sessions plus stored history.
+func (c *Client) ListSessionsWithStopped(ctx context.Context) ([]protocol.SessionInfo, error) {
+	var res protocol.SessionsResponse
+	if err := c.doJSON(ctx, http.MethodGet, "/api/v1/sessions?include_stopped=1", nil, &res); err != nil {
+		return nil, err
+	}
+	return res.Sessions, nil
+}
+
+// SearchSessions queries live plus stored history with pagination.
+func (c *Client) SearchSessions(ctx context.Context, query string, limit, offset int) (protocol.SessionsResponse, error) {
+	q := url.Values{}
+	q.Set("include_stopped", "1")
+	if strings.TrimSpace(query) != "" {
+		q.Set("q", query)
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	if offset > 0 {
+		q.Set("offset", strconv.Itoa(offset))
+	}
+	var res protocol.SessionsResponse
+	if err := c.doJSON(ctx, http.MethodGet, "/api/v1/sessions?"+q.Encode(), nil, &res); err != nil {
+		return protocol.SessionsResponse{}, err
+	}
+	return res, nil
 }
 
 // CreateSession spawns a new pi or agy session on amated.
@@ -148,6 +195,17 @@ func (c *Client) DeleteSession(ctx context.Context, id string) error {
 	return c.doJSON(ctx, http.MethodDelete, "/api/v1/sessions/"+url.PathEscape(id), nil, nil)
 }
 
+// RemoveWorktree removes a stopped session's managed worktree and
+// returns the updated session metadata.
+func (c *Client) RemoveWorktree(ctx context.Context, id string) (protocol.SessionInfo, error) {
+	var info protocol.SessionInfo
+	path := "/api/v1/sessions/" + url.PathEscape(id) + "/worktree"
+	if err := c.doJSON(ctx, http.MethodDelete, path, nil, &info); err != nil {
+		return protocol.SessionInfo{}, err
+	}
+	return info, nil
+}
+
 // Events fetches persisted events with seq > afterSeq.
 func (c *Client) Events(ctx context.Context, id string, afterSeq int64) (protocol.EventsResponse, error) {
 	var res protocol.EventsResponse
@@ -162,6 +220,42 @@ func (c *Client) Events(ctx context.Context, id string, afterSeq int64) (protoco
 func (c *Client) SendPrompt(ctx context.Context, id, message string, steer bool) error {
 	return c.doJSON(ctx, http.MethodPost, "/api/v1/sessions/"+url.PathEscape(id)+"/prompt",
 		protocol.SendPromptRequest{Message: message, Steer: steer}, nil)
+}
+
+// SendPromptImages sends a user prompt with stored image attachments.
+func (c *Client) SendPromptImages(ctx context.Context, id, message string, steer bool, images []protocol.ImageAttachment) error {
+	return c.doJSON(ctx, http.MethodPost, "/api/v1/sessions/"+url.PathEscape(id)+"/prompt",
+		protocol.SendPromptRequest{Message: message, Steer: steer, Images: images}, nil)
+}
+
+// UploadImage validates and stores one base64 image for a session.
+func (c *Client) UploadImage(ctx context.Context, id, name, mimeType, data string) (protocol.ImageAttachment, error) {
+	var res protocol.ImageAttachment
+	err := c.doJSON(ctx, http.MethodPost, "/api/v1/sessions/"+url.PathEscape(id)+"/images",
+		protocol.ImageUploadRequest{Name: name, MimeType: mimeType, Data: data}, &res)
+	return res, err
+}
+
+// GetImage fetches stored image bytes for thumbnail and preview rendering.
+func (c *Client) GetImage(ctx context.Context, id, imageID string) ([]byte, string, error) {
+	urlPath := "/api/v1/sessions/" + url.PathEscape(id) + "/images/" + url.PathEscape(imageID)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoint(urlPath), nil)
+	if err != nil {
+		return nil, "", err
+	}
+	if c.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Token)
+	}
+	resp, err := c.httpClient().Do(req)
+	if err != nil {
+		return nil, "", err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, "", fmt.Errorf("image %s: HTTP %d", imageID, resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 9<<20))
+	return raw, resp.Header.Get("Content-Type"), err
 }
 
 // Abort interrupts an active session turn.

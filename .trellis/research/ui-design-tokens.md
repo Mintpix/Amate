@@ -106,7 +106,7 @@ popover 与 chrome 不在 20 色槽位中：chrome 由 `internal/ui/theme.go`
 | 部位 | 值 |
 | --- | --- |
 | 默认窗口 | 1280×720 DIP |
-| 标题栏 | 36 DIP |
+| 标题栏 | 38 DIP |
 | 左侧栏宽 | 初始 248，范围 180–360，可折叠隐藏 |
 | 右侧检查器宽 | 初始 320，范围 220–480 |
 | 右侧图标轨道 | 40 DIP |
@@ -126,9 +126,10 @@ popover 与 chrome 不在 20 色槽位中：chrome 由 `internal/ui/theme.go`
 
 ## 4. 组件实现映射
 
-- **顶栏（36 DIP）**：chrome 底 + 底边 1px border；左段与侧栏同宽
-  （折叠图标、会话标题/分支）；中段 `Chat|Terminal` 分段切换；右段
-  连接胶囊、`+`、检查器折叠与关闭会话。
+- **顶栏（38 DIP）**：chrome 底 + 底边 1px border；左段与侧栏同宽
+  （折叠图标、会话标题/分支与更新胶囊）；中段 `Chat|Terminal` 分段
+  切换；右段 `+`、检查器折叠与关闭会话；连接状态只显示在侧栏。
+  顶栏通过 `c.TitleBar()` 避让系统窗口控件，并用 `DragWindow()` 支持拖动。
 - **左侧栏（chrome 底）**：分区标题 xs semibold、muted 色并带
   trailing 动作；`Needs you` 仅在非空且启用时渲染；Workspace 分组
   头部使用 12×12 居中 chevron + 文件夹图标 + 名称/摘要 + hover

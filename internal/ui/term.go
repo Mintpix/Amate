@@ -28,13 +28,20 @@ type TerminalViewState struct {
 
 	Emu *termemu.Emulator
 
-	InputLine *ui.Signal[string]
-	Err       *ui.Signal[string]
-	Alive     *ui.Signal[bool]
-	Rev       *ui.Signal[int]
-	Copied    *ui.Signal[bool]
+	InputLine  *ui.Signal[string]
+	Err        *ui.Signal[string]
+	Alive      *ui.Signal[bool]
+	Rev        *ui.Signal[int]
+	Copied     *ui.Signal[bool]
+	FindOpen   *ui.Signal[bool]
+	FindQuery  *ui.Signal[string]
+	FindStatus *ui.Signal[string]
+	Scroll     *ui.ScrollState
 
 	copyCancel func()
+	findLines  []int
+	findPos    int
+	findQuery  string
 
 	Cols int
 	Rows int
@@ -120,6 +127,7 @@ type TerminalWorkspace struct {
 	Active   *ui.Signal[string]
 	Creating *ui.Signal[bool]
 	Err      *ui.Signal[string]
+	Split    *ui.Signal[bool]
 }
 
 func newTerminalWorkspace() *TerminalWorkspace {
@@ -129,6 +137,7 @@ func newTerminalWorkspace() *TerminalWorkspace {
 		Active:   ui.NewSignal(""),
 		Creating: ui.NewSignal(false),
 		Err:      ui.NewSignal(""),
+		Split:    ui.NewSignal(false),
 	}
 }
 
@@ -168,6 +177,9 @@ func (a *App) SetTerminalMode(sid string, mode int) {
 	if mode != 0 {
 		mode = 1
 	}
+	if mode != 0 && a.sessionReadOnly(sid) {
+		return
+	}
 	ws := a.terminalWorkspace(sid)
 	ws.Mode.Set(mode)
 	if mode == 1 {
@@ -177,7 +189,7 @@ func (a *App) SetTerminalMode(sid string, mode int) {
 
 func (a *App) ensureTerminalForSession(sid string) {
 	th := a.threads[sid]
-	if th == nil || a.backend == nil {
+	if th == nil || a.backend == nil || a.sessionReadOnly(sid) {
 		return
 	}
 	ws := a.terminalWorkspace(sid)
@@ -185,22 +197,7 @@ func (a *App) ensureTerminalForSession(sid string) {
 		return
 	}
 	if th.Info.Agent == protocol.AgentAgy {
-		ts := &TerminalViewState{
-			Key:        termKeySession(sid),
-			SessionID:  sid,
-			SessionPTY: true,
-			Cwd:        th.Info.Cwd,
-			Emu:        termemu.New(120, 40),
-			InputLine:  ui.NewSignal(""),
-			Err:        ui.NewSignal(""),
-			Alive:      ui.NewSignal(true),
-			Rev:        ui.NewSignal(0),
-			Copied:     ui.NewSignal(false),
-			Cols:       120,
-			Rows:       40,
-		}
-		ws.Tabs.Set([]*TerminalViewState{ts})
-		ws.Active.Set(ts.Key)
+		a.seedAgySessionPTY(ws, sid, th.Info.Cwd)
 		return
 	}
 	if ws.Creating.Peek() {
@@ -210,6 +207,7 @@ func (a *App) ensureTerminalForSession(sid string) {
 	ws.Err.Set("")
 	gen := a.connGen
 	b := a.backend
+	cwd := th.Info.Cwd
 	ctx := a.workCtx
 	if ctx == nil {
 		ctx = context.Background()
@@ -228,7 +226,7 @@ func (a *App) ensureTerminalForSession(sid string) {
 		}
 		if info.ID == "" {
 			info, err = b.CreateTerminal(ctx, protocol.CreateTerminalRequest{
-				SessionID: sid, Cwd: th.Info.Cwd, Cols: 120, Rows: 40,
+				SessionID: sid, Cwd: cwd, Shell: a.terminalShell(), Cols: 120, Rows: 40,
 			})
 		}
 		a.post(func() {
@@ -243,6 +241,29 @@ func (a *App) ensureTerminalForSession(sid string) {
 			a.addTerminalTab(ws, sid, info)
 		})
 	})
+}
+
+func (a *App) seedAgySessionPTY(ws *TerminalWorkspace, sid, cwd string) {
+	ts := &TerminalViewState{
+		Key:        termKeySession(sid),
+		SessionID:  sid,
+		SessionPTY: true,
+		Cwd:        cwd,
+		Emu:        termemu.New(120, 40),
+		InputLine:  ui.NewSignal(""),
+		Err:        ui.NewSignal(""),
+		Alive:      ui.NewSignal(true),
+		Rev:        ui.NewSignal(0),
+		Copied:     ui.NewSignal(false),
+		FindOpen:   ui.NewSignal(false),
+		FindQuery:  ui.NewSignal(""),
+		FindStatus: ui.NewSignal(""),
+		Scroll:     ui.NewScrollState(),
+		Cols:       120,
+		Rows:       40,
+	}
+	ws.Tabs.Set([]*TerminalViewState{ts})
+	ws.Active.Set(ts.Key)
 }
 
 func (a *App) addShellTerminal(sid string) {
@@ -262,7 +283,7 @@ func (a *App) addShellTerminal(sid string) {
 	cwd := th.Info.Cwd
 	a.run(func() {
 		info, err := b.CreateTerminal(ctx, protocol.CreateTerminalRequest{
-			SessionID: sid, Cwd: cwd, Cols: 120, Rows: 40,
+			SessionID: sid, Cwd: cwd, Shell: a.terminalShell(), Cols: 120, Rows: 40,
 		})
 		a.post(func() {
 			if !a.live(gen) || a.termWS[sid] != ws {
@@ -301,6 +322,10 @@ func (a *App) addTerminalTab(ws *TerminalWorkspace, sid string, info protocol.Te
 		Alive:      ui.NewSignal(info.Alive),
 		Rev:        ui.NewSignal(0),
 		Copied:     ui.NewSignal(false),
+		FindOpen:   ui.NewSignal(false),
+		FindQuery:  ui.NewSignal(""),
+		FindStatus: ui.NewSignal(""),
+		Scroll:     ui.NewScrollState(),
 		Cols:       cols,
 		Rows:       rows,
 	}
@@ -841,6 +866,68 @@ func (a *App) pasteTerminal(ts *TerminalViewState) {
 	a.sendTerminalInput(ts, []byte(text))
 }
 
+func terminalFindLines(text, query string) []int {
+	query = strings.ToLower(strings.TrimSpace(query))
+	if query == "" {
+		return nil
+	}
+	var out []int
+	for i, line := range strings.Split(text, "\n") {
+		if strings.Contains(strings.ToLower(line), query) {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+func (a *App) terminalFindStep(ts *TerminalViewState, delta int) {
+	if ts == nil || ts.Emu == nil {
+		return
+	}
+	query := ts.FindQuery.Peek()
+	fresh := query != ts.findQuery
+	if fresh {
+		ts.findQuery = query
+		ts.findPos = 0
+	}
+	ts.findLines = terminalFindLines(ts.Emu.ScreenText(), query)
+	if len(ts.findLines) == 0 {
+		ts.FindStatus.Set(T("No matches"))
+		return
+	}
+	if !fresh {
+		ts.findPos = (ts.findPos + delta + len(ts.findLines)) % len(ts.findLines)
+	} else if delta < 0 {
+		ts.findPos = len(ts.findLines) - 1
+	}
+	ts.FindStatus.Set(Tf("%d of %d", ts.findPos+1, len(ts.findLines)))
+	lineH := a.codeFontDIP() * 1.45
+	if ts.Scroll != nil {
+		ts.Scroll.ScrollTo(0, float32(ts.findLines[ts.findPos])*lineH)
+	}
+}
+
+func (a *App) terminalFindBar(ts *TerminalViewState) {
+	ui.Show(ts.FindOpen, func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Padding(4, 8),
+			s.Background(raisedColor)).Children(func() {
+			in := ui.TextInput(ts.FindQuery).Placeholder(T("Find in terminal"))
+			in.OnSubmit(func() { a.terminalFindStep(ts, 1) })
+			in.Label(T("Find in terminal"))
+			in.Style(s.Grow(1), s.MinWidth(80))
+			ghostPillButton("Previous").Label(T("Previous match")).
+				OnClick(func() { a.terminalFindStep(ts, -1) })
+			ghostPillButton("Next").Label(T("Next match")).OnClick(func() { a.terminalFindStep(ts, 1) })
+			ui.Show(func() bool { return ts.FindStatus.Get() != "" }, func() {
+				ui.Text(ts.FindStatus).Style(smallMuted)
+			})
+			ghostIconButton(iconClose, T("Close terminal find")).OnClick(func() {
+				ts.FindOpen.Set(false)
+			})
+		})
+	})
+}
+
 func (a *App) clearTerminal(ts *TerminalViewState) {
 	if ts == nil {
 		return
@@ -863,17 +950,17 @@ func (a *App) renderPureTerminal(ts *TerminalViewState) {
 			ui.Text(ts.Err).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
 		})
 		ui.Show(func() bool { return !ts.Alive.Get() }, func() {
-			ui.Text("Terminal closed").Style(smallMuted)
+			ui.Text(T("Terminal closed")).Style(smallMuted)
 		})
-		ui.ScrollView().Style(s.Grow(1), s.Padding(6), s.Background(deepTerminalBg)).Children(func() {
+		ui.ScrollView().TrackScroll(ts.Scroll).Style(s.Grow(1), s.Padding(6), s.Background(deepTerminalBg)).Children(func() {
 			ui.Text(func() string {
 				ts.Rev.Get()
 				screen := ts.Emu.ScreenText()
 				if screen == "" {
-					return "Starting terminal…"
+					return T("Starting terminal…")
 				}
 				return screen
-			}).Selectable().Style(s.Font("monospace"), s.FontSize(a.codeFontDIP()), s.TextColor(terminalFg))
+			}).Selectable().Style(s.Font(a.terminalFontFamily()), s.FontSize(a.codeFontDIP()), s.TextColor(terminalFg))
 		})
 		// A soft top border separates the scrollable terminal surface
 		// from the control strip below it.
@@ -894,11 +981,11 @@ func (a *App) renderPureTerminal(ts *TerminalViewState) {
 			s.Radius(10), s.Background(raisedColor),
 			s.Align(s.Center), s.Margin(0, 6, 8, 6),
 		).Children(func() {
-			in := ui.TextInput(ts.InputLine).Placeholder("Type a command, Enter to send")
+			in := ui.TextInput(ts.InputLine).Placeholder(T("Type a command, Enter to send"))
 			in.OnSubmit(func() { a.sendTerminalText(ts) })
-			in.Label("Terminal input")
+			in.Label(T("Terminal input"))
 			in.Style(s.Of(borderlessInputStyle(), s.Grow(1)))
-			ui.ButtonBase().Label("Send").Style(s.Of(ghostIconStyle, s.Width(32), s.Height(32))).
+			ui.ButtonBase().Label(T("Send")).Style(s.Of(ghostIconStyle, s.Width(32), s.Height(32))).
 				OnClick(func() { a.sendTerminalText(ts) }).Children(func() {
 				ui.Icon(iconSend).Style(s.Width(16), s.Height(16), s.Dynamic(func() s.Attr {
 					if strings.TrimSpace(ts.InputLine.Get()) == "" {
@@ -984,13 +1071,13 @@ func (a *App) terminalBody() {
 					})
 				})
 			})
-			ui.ButtonBase().Label("+ Shell").Style(s.Of(s.Padding(4, 8), s.MinHeight(30), s.Gap(4), s.Radius(6),
+			ui.ButtonBase().Label(T("+ Shell")).Style(s.Of(s.Padding(4, 8), s.MinHeight(30), s.Gap(4), s.Radius(6),
 				s.Align(s.Center), s.FontSize(12),
 				s.TextColor(s.Palette.TextMuted),
 				s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)))).
 				OnClick(func() { a.addShellTerminal(id) }).Children(func() {
 				ui.Icon(iconPlus).Style(s.Width(12), s.Height(12))
-				ui.Text("Shell").Style(s.FontSize(12), s.SingleLine(true))
+				ui.Text(T("Shell")).Style(s.FontSize(12), s.SingleLine(true))
 			})
 		})
 		// Context strip: makes the agy session PTY and workspace shell
@@ -1003,9 +1090,9 @@ func (a *App) terminalBody() {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center),
 				s.Overflow(s.ScrollX), s.Padding(4, 8), s.Background(raisedColor),
 				s.BorderWidth(s.Pad(0, 0, 1, 0)), s.BorderColor(borderColor)).Children(func() {
-				kind := "Workspace Shell"
+				kind := T("Workspace Shell")
 				if ts != nil && ts.SessionPTY {
-					kind = "agy session PTY"
+					kind = T("agy session PTY")
 				}
 				ui.Text(kind).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.SingleLine(true))
 				cwd := ""
@@ -1022,22 +1109,30 @@ func (a *App) terminalBody() {
 				ui.Show(func() bool { return ts != nil }, func() {
 					ui.ButtonBase().Label(func() string {
 						if ts.Copied != nil && ts.Copied.Get() {
-							return "Copied"
+							return T("Copied")
 						}
-						return "Copy"
-					}).Style(s.Of(ghostPillStyle, s.MinHeight(30), s.Padding(4, 8))).Tooltip("Copy terminal screen").
+						return T("Copy")
+					}).Style(s.Of(ghostPillStyle, s.MinHeight(30), s.Padding(4, 8))).Tooltip(T("Copy terminal screen")).
 						OnClick(func() { a.copyTerminal(ts) }).Children(func() {
 						ui.Text(func() string {
 							if ts.Copied != nil && ts.Copied.Get() {
-								return "Copied"
+								return T("Copied")
 							}
-							return "Copy"
+							return T("Copy")
 						}).Style(s.SingleLine(true))
 					})
-					ghostPillButton("Paste").Style(s.Of(ghostPillStyle, s.MinHeight(30), s.Padding(4, 8))).Tooltip("Paste from clipboard").OnClick(func() { a.pasteTerminal(ts) })
-					ghostPillButton("Clear").Style(s.Of(ghostPillStyle, s.MinHeight(30), s.Padding(4, 8))).Tooltip("Clear the terminal screen").OnClick(func() { a.clearTerminal(ts) })
+					ghostPillButton("Find").Style(s.Of(ghostPillStyle, s.MinHeight(30), s.Padding(4, 8))).Tooltip(T("Find in terminal")).
+						OnClick(func() {
+							ts.FindOpen.Set(!ts.FindOpen.Peek())
+							ts.FindStatus.Set("")
+						})
+					ghostPillButton("Paste").Style(s.Of(ghostPillStyle, s.MinHeight(30), s.Padding(4, 8))).Tooltip(T("Paste from clipboard")).OnClick(func() { a.pasteTerminal(ts) })
+					ghostPillButton("Clear").Style(s.Of(ghostPillStyle, s.MinHeight(30), s.Padding(4, 8))).Tooltip(T("Clear the terminal screen")).OnClick(func() { a.clearTerminal(ts) })
+					ghostPillButton("Split").Style(s.Of(ghostPillStyle, s.MinHeight(30), s.Padding(4, 8))).
+						Tooltip(T("Toggle split terminal view")).
+						OnClick(func() { ws.Split.Set(!ws.Split.Peek()) })
 					ui.Show(func() bool { return !ts.SessionPTY }, func() {
-						ghostPillButton("Restart").Style(s.Of(ghostPillStyle, s.MinHeight(30), s.Padding(4, 8))).Tooltip("Start a fresh workspace shell in the same directory").
+						ghostPillButton("Restart").Style(s.Of(ghostPillStyle, s.MinHeight(30), s.Padding(4, 8))).Tooltip(T("Start a fresh workspace shell in the same directory")).
 							OnClick(func() { a.restartTerminalTab(id, ts.Key) })
 					})
 				})
@@ -1047,15 +1142,33 @@ func (a *App) terminalBody() {
 			ui.Text(ws.Err).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
 		})
 		ui.Show(func() bool { return ws.Creating.Get() }, func() {
-			ui.Text("Starting terminal…").Style(muted)
+			ui.Text(T("Starting terminal…")).Style(muted)
 		})
 		ui.DynamicOn(ws.Active.Get, func(key string) {
-			ts := ws.find(key)
+			if ts := ws.find(key); ts != nil {
+				a.terminalFindBar(ts)
+			}
+		})
+		ui.Dynamic(func() {
+			tabs := ws.Tabs.Get()
+			activeKey := ws.Active.Get()
+			if ws.Split.Get() && len(tabs) >= 2 {
+				ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(1)).Children(func() {
+					for _, t := range tabs[:2] {
+						ts := t
+						ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
+							a.renderTerminalPlatform(ts)
+						})
+					}
+				})
+				return
+			}
+			ts := ws.find(activeKey)
 			if ts == nil {
 				ts = ws.active()
 			}
 			if ts == nil {
-				ui.Text("No terminal yet — open + Shell.").Style(muted)
+				ui.Text(T("No terminal yet — open + Shell.")).Style(muted)
 				return
 			}
 			a.renderTerminalPlatform(ts)

@@ -33,6 +33,7 @@ func (a *App) refreshSessions(gen int, b Backend) {
 		seen := make(map[string]bool, len(list))
 		for i, info := range list {
 			seen[info.ID] = true
+			delete(a.retainedHistory, info.ID)
 			th := a.threads[info.ID]
 			if th == nil {
 				th = NewSessionThread(info)
@@ -50,16 +51,18 @@ func (a *App) refreshSessions(gen int, b Backend) {
 			if tv := a.views[info.ID]; tv != nil {
 				a.syncThread(tv)
 			}
+			a.maybeNotifySession(th.Info)
 		}
 		a.sessions.Set(list)
 		for id := range a.threads {
-			if seen[id] {
+			if seen[id] || a.retainedHistory[id] {
 				continue
 			}
 			a.forgetSession(id)
 		}
 		a.threadsVer.Set(a.threadsVer.Peek() + 1)
 		a.sessionsVer.Set(a.sessionsVer.Peek() + 1)
+		a.consumePendingOpenSession()
 	})
 }
 
@@ -134,6 +137,10 @@ func (a *App) selectSession(id string) {
 	if id == "" {
 		return
 	}
+	a.invalidateNotificationLookup()
+	if a.settingsOpen != nil && a.settingsOpen.Peek() {
+		a.closeSettings()
+	}
 	old := a.activeID.Peek()
 	if old != id {
 		if old != "" {
@@ -143,6 +150,7 @@ func (a *App) selectSession(id string) {
 		a.clearActionError()
 		a.activeID.Set(id)
 		a.composer.Set(a.drafts[id])
+		a.pendingImages.Set(nil)
 	}
 	a.drawerOpen.Set(false)
 	a.sheetOpen.Set(false)
@@ -160,6 +168,13 @@ func (a *App) selectSession(id string) {
 	a.threadView(id)
 	if tv := a.views[id]; tv != nil {
 		tv.Git.ConfirmDiscard.Set("")
+		tv.WorktreeConfirm.Set(false)
+		tv.WorktreeErr.Set("")
+		tv.WorktreePreview.Set(nil)
+		tv.WorktreeDeleteBranch.Set(false)
+	}
+	if a.sessionReadOnly(id) {
+		a.terminalWorkspace(id).Mode.Set(0)
 	}
 	// Keep the open inspector across session switches,
 	// downgrading a stale PTY pane to Git, then reload the actually
@@ -189,10 +204,11 @@ func (a *App) startStream(gen int, b Backend, th *SessionThread) {
 	seq := a.streamSeq
 	a.stream = streamCtl{ctx: ctx, cancel: cancel, sid: th.Info.ID, seq: seq,
 		replayDone: make(chan struct{})}
-	a.replayAndStream(gen, b, th, ctx, seq)
+	follow := th.Info.Status != protocol.StatusStopped && !a.sessionReadOnly(th.Info.ID)
+	a.replayAndStream(gen, b, th, ctx, seq, follow)
 }
 
-func (a *App) replayAndStream(gen int, b Backend, th *SessionThread, sctx context.Context, sseq int) {
+func (a *App) replayAndStream(gen int, b Backend, th *SessionThread, sctx context.Context, sseq int, follow bool) {
 	sid := th.Info.ID
 	done := a.stream.replayDone
 	a.run(func() {
@@ -203,16 +219,55 @@ func (a *App) replayAndStream(gen int, b Backend, th *SessionThread, sctx contex
 			}
 			if err == nil {
 				th.ApplyEvents(res.Events)
+				if !follow {
+					// Historical replay may contain old running or
+					// approval events; the session stays stopped and
+					// read-only regardless of its recorded transitions.
+					th.Info.Status = protocol.StatusStopped
+					th.Info.NeedsYouReason = ""
+					th.Progress = ""
+					th.Pending = nil
+					th.finalizeStreaming()
+				}
 				a.clearActionErrorScope("stream:" + sid)
 				a.syncThreadByID(sid)
+				return
 			}
+			sidCopy, genCopy, bCopy := sid, gen, b
+			a.showActionError("Could not load conversation: "+err.Error(), "stream:"+sid,
+				func() { a.retryStreamReplay(genCopy, bCopy, sidCopy, sseq, follow) })
 		})
 		close(done)
-		if sctx.Err() != nil || !a.async {
+		if sctx.Err() != nil || !a.async || !follow {
 			return
 		}
 		go a.streamLoop(gen, b, th, sid, sctx, sseq)
 	})
+}
+
+// retryStreamReplay reconnects replay for the failed active stream;
+// stopped history sessions still replay without subscribing to SSE.
+func (a *App) retryStreamReplay(gen int, b Backend, sid string, expected int, follow bool) {
+	if !a.live(gen) || a.activeID.Peek() != sid || a.stream.seq != expected {
+		return
+	}
+	th := a.threads[sid]
+	if th == nil {
+		return
+	}
+	if a.stream.cancel != nil {
+		a.stream.cancel()
+	}
+	parent := a.workCtx
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithCancel(parent)
+	a.streamSeq++
+	seq := a.streamSeq
+	a.stream = streamCtl{ctx: ctx, cancel: cancel, sid: sid, seq: seq,
+		replayDone: make(chan struct{})}
+	a.replayAndStream(gen, b, th, ctx, seq, follow)
 }
 
 func (a *App) streamLoop(gen int, b Backend, th *SessionThread, sid string, ctx context.Context, sseq int) {
@@ -257,6 +312,7 @@ func (a *App) streamLoop(gen int, b Backend, th *SessionThread, sid string, ctx 
 }
 
 func (a *App) forgetSession(id string) {
+	delete(a.retainedHistory, id)
 	delete(a.threads, id)
 	delete(a.views, id)
 	delete(a.drafts, id)
@@ -297,9 +353,19 @@ func (a *App) createSession() {
 	if a.newAgentSel.Peek() == 1 {
 		agent = protocol.AgentAgy
 	}
-	req := protocol.CreateSessionRequest{Agent: agent, Cwd: a.cwdIn.Peek()}
+	req := protocol.CreateSessionRequest{Agent: agent, Cwd: a.cwdIn.Peek(),
+		Name: strings.TrimSpace(a.newSessName.Peek())}
 	if a.newManualAppr.Peek() {
 		req.ApprovalMode = protocol.ApprovalManual
+	}
+	if a.newSessWT.Peek() {
+		branch := strings.TrimSpace(a.newSessBranch.Peek())
+		if branch == "" {
+			a.newSessErr.Set("Enter a branch name for the new git worktree, or turn off worktree creation.")
+			return
+		}
+		req.WorktreeBranch = branch
+		req.BaseRef = strings.TrimSpace(a.newSessBaseRef.Peek())
 	}
 	ctx, cancel := context.WithCancel(a.workCtxOrBG())
 	a.newSessCancel = cancel
@@ -340,23 +406,67 @@ func (a *App) createSession() {
 			a.threads[info.ID] = NewSessionThread(info)
 		}
 		a.noteSessionMeta(info)
-		if store := a.cfg(); store != nil {
-			cwd := firstNonEmpty(info.Cwd, req.Cwd)
-			if cwd != "" {
-				if err := store.SetLastCwd(hostKey, cwd); err != nil {
-					a.persistErr.Set("Could not remember the last working directory")
-				}
-			}
-		}
+		a.rememberCreatedCwd(hostKey, req, info)
 		a.threadsVer.Set(a.threadsVer.Peek() + 1)
 		a.sessionsVer.Set(a.sessionsVer.Peek() + 1)
 		a.selectSession(info.ID)
 	})
 }
 
+// rememberCreatedCwd stores the repository directory for a worktree
+// session rather than the disposable worktree path, so a later Last-
+// directory session returns to the repository. Non-worktree sessions
+// use the daemon-normalized session cwd when available.
+func (a *App) rememberCreatedCwd(hostKey string, req protocol.CreateSessionRequest, info protocol.SessionInfo) {
+	store := a.cfg()
+	if store == nil {
+		return
+	}
+	cwd := info.Cwd
+	if info.WorktreePath != "" {
+		if root := hostPathWorktreeRepo(info.WorktreePath); root != "" {
+			cwd = root
+		}
+	} else if cwd == "" {
+		cwd = req.Cwd
+	}
+	if cwd == "" {
+		return
+	}
+	if err := store.SetLastCwd(hostKey, cwd); err != nil {
+		a.persistErr.Set("Could not remember the last working directory")
+	}
+}
+
+func sessionDismissVerb(info protocol.SessionInfo) string {
+	if info.Status == protocol.StatusStopped {
+		return "Close history"
+	}
+	return "Stop session"
+}
+
+func (a *App) activeDismissVerb() string {
+	if a.activeReadOnly() {
+		return "Close history"
+	}
+	return "Stop session"
+}
+
 func (a *App) deleteSession(id string) {
 	b := a.backend
 	if b == nil {
+		return
+	}
+	if a.sessionReadOnly(id) {
+		// Stopped history has no live runtime; closing it only dismisses
+		// the local read-only view without a DELETE request.
+		if a.stream.sid == id && a.stream.cancel != nil {
+			a.stream.cancel()
+			a.stream = streamCtl{}
+		}
+		a.forgetSession(id)
+		a.threadsVer.Set(a.threadsVer.Peek() + 1)
+		a.sessionsVer.Set(a.sessionsVer.Peek() + 1)
 		return
 	}
 	gen := a.connGen
@@ -368,6 +478,7 @@ func (a *App) deleteSession(id string) {
 		a.deleteSession(id)
 	}
 	onSuccess := func() {
+		delete(a.retainedHistory, id)
 		a.forgetSession(id)
 		list := a.sessions.Peek()
 		out := make([]protocol.SessionInfo, 0, len(list))
@@ -403,26 +514,35 @@ func (a *App) noteSessionMeta(info protocol.SessionInfo) bool {
 }
 
 func (a *App) sendPrompt() {
+	if a.activeReadOnly() {
+		return
+	}
 	text := strings.TrimSpace(a.composer.Peek())
+	pending := append([]protocol.ImageAttachment(nil), a.pendingImages.Peek()...)
 	id := a.activeID.Peek()
 	th := a.threads[id]
-	if text == "" || id == "" || th == nil {
+	if (text == "" && len(pending) == 0) || id == "" || th == nil {
 		return
 	}
 	running := th.Info.Status == protocol.StatusRunning
 	if a.backend == nil {
 		a.showActionError("Could not send message: not connected to a daemon", "prompt:"+id, func() {
-			a.sendPromptTo(id, text, running)
+			a.sendPromptToImages(id, text, running, pending)
 		})
 		return
 	}
 	a.composer.Set("")
 	a.drafts[id] = ""
-	a.sendPromptTo(id, text, running)
+	a.pendingImages.Set(nil)
+	a.sendPromptToImages(id, text, running, pending)
 }
 
 func (a *App) sendPromptTo(id, text string, running bool) {
-	if id == "" {
+	a.sendPromptToImages(id, text, running, nil)
+}
+
+func (a *App) sendPromptToImages(id, text string, running bool, images []protocol.ImageAttachment) {
+	if id == "" || a.sessionReadOnly(id) {
 		return
 	}
 	b := a.backend
@@ -449,21 +569,39 @@ func (a *App) sendPromptTo(id, text string, running bool) {
 			a.composer.Set("")
 			a.drafts[id] = ""
 		}
-		a.sendPromptTo(id, text, running)
+		a.sendPromptToImages(id, text, running, images)
 	}
 	onFail := func(error) {
 		if a.activeID.Peek() == id && a.composer.Peek() == "" {
 			a.composer.Set(text)
 			a.drafts[id] = text
 		}
+		if a.activeID.Peek() == id && len(a.pendingImages.Peek()) == 0 && len(images) > 0 {
+			a.pendingImages.Set(images)
+		}
 	}
 	a.callError(gen, "Could not send message", scope, valid, func(ctx context.Context) error {
-		return b.SendPrompt(ctx, id, text, running)
+		return deliverPrompt(ctx, b, id, text, running, images)
 	}, retry, func() {
 		if a.backend != nil {
 			a.refreshNeedsYou(a.connGen, a.backend)
 		}
 	}, onFail)
+}
+
+func deliverPrompt(ctx context.Context, b Backend, id, text string, running bool, images []protocol.ImageAttachment) error {
+	if len(images) == 0 {
+		return b.SendPrompt(ctx, id, text, running)
+	}
+	stored := make([]protocol.ImageAttachment, 0, len(images))
+	for _, im := range images {
+		att, err := b.UploadImage(ctx, id, im.Name, im.MimeType, im.Data)
+		if err != nil {
+			return err
+		}
+		stored = append(stored, att)
+	}
+	return b.SendPromptImages(ctx, id, text, running, stored)
 }
 
 func (a *App) abortActive() {
@@ -489,7 +627,7 @@ func (a *App) abortSession(id string) {
 			a.abortSession(id)
 		}
 	}
-	a.callError(gen, "Could not stop session", scope, valid, func(ctx context.Context) error {
+	a.callError(gen, "Could not interrupt turn", scope, valid, func(ctx context.Context) error {
 		return b.Abort(ctx, id)
 	}, retry, func() {
 		if a.backend != nil {
@@ -499,10 +637,11 @@ func (a *App) abortSession(id string) {
 }
 
 func (a *App) sendKeys(keys string) {
-	if a.backend == nil || a.activeID.Peek() == "" {
+	id := a.activeID.Peek()
+	if a.backend == nil || id == "" || a.sessionReadOnly(id) {
 		return
 	}
-	a.sendKeysTo(a.activeID.Peek(), keys)
+	a.sendKeysTo(id, keys)
 }
 
 func (a *App) sendKeysTo(id, keys string) {
@@ -537,6 +676,9 @@ func (a *App) approvalSignal(id string) *ui.Signal[string] {
 
 func (a *App) resolveApproval(req *protocol.ApprovalRequest, dec protocol.ResolveApprovalRequest) {
 	if a.backend == nil || req == nil {
+		return
+	}
+	if id := a.activeID.Peek(); id != "" && a.sessionReadOnly(id) {
 		return
 	}
 	gen := a.connGen

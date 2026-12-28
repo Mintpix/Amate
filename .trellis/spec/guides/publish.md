@@ -39,13 +39,20 @@ git tag vX.Y.Z
 git push origin vX.Y.Z
 ```
 
-`.github/workflows/release.yml` 按 `mygo.json` 的 version 查找 tag，并行构建三个平台，
-先把产物上传到 **draft** release。等待整次 workflow 成功（`gh run watch`），
-任何 job 失败都必须先修复再重新触发。
+`.github/workflows/release.yml` 按 `mygo.json` 的 version 查找 tag，构建三个平台，
+先把产物上传到 **draft** release。桌面作业在提供 `MYGO_UPDATER_PRIVATE_KEY`
+时运行 `go tool mygo build -platform <target> -upload`，MyGo 会上传安装包、
+`install.sh`/`install.ps1`、`SHA256SUMS`、签名 archive/delta 与
+`update-<target>.json`（Windows 为 `windows-amd64`，macOS 为
+`darwin-universal`），其中 manifest 最后上传；作业随后再上传各安装包的
+`.sha256`。构建矩阵设置 `max-parallel: 1`，让各平台作业串行执行/上传，
+避免两个作业同时读取并合并 release 的 `SHA256SUMS` 时互相覆盖。
+等待整次 workflow 成功（`gh run watch`），任何 job 失败都必须先修复再
+重新触发。
 
-## 4. 等全部平台 6/6 资产齐全
+## 4. 等全部平台 6/6 安装包资产齐全
 
-draft 必须包含且仅包含以下 6 个资产（三平台产物 + 各自 `.sha256`）：
+draft 必须包含以下 6 个安装包资产（三平台产物 + 各自 `.sha256`）：
 
 - `amate-X.Y.Z.dmg`、`amate-X.Y.Z.dmg.sha256`
 - `amate-setup-X.Y.Z-amd64.exe`、`amate-setup-X.Y.Z-amd64.exe.sha256`
@@ -58,7 +65,20 @@ gh release view vX.Y.Z --repo Mintpix/Amate --json isDraft,isPrerelease,assets \
   --jq '{isDraft, isPrerelease, assets: [.assets[].name]}'
 ```
 
-数量不足 6 或命名不符时禁止继续。
+以上 6 个安装包缺一或命名不符时禁止继续。当 CI 配置了
+`MYGO_UPDATER_PRIVATE_KEY` 时，桌面构建使用 `mygo build -upload`，
+draft 还允许并必须包含 MyGo 发布的更新资产：
+
+- `update-darwin-universal.json`、`amate-X.Y.Z-darwin-universal.tar.gz`
+- `update-windows-amd64.json`、`amate-X.Y.Z-windows-amd64.tar.gz`
+- 可用旧版本产生的 `.delta`、`install.sh`、`install.ps1`、`SHA256SUMS`
+
+这些更新资产不是多余文件，禁止按“仅 6 个资产”旧规则删除或拒绝；
+核验方式是六个安装包全部存在，且两个 `update-*.json` 与对应 archive
+存在。`release.yml` 的构建 matrix 设 `max-parallel: 1`，避免两个桌面
+作业同时读取/合并/上传 `SHA256SUMS` 时互相覆盖。没有签名密钥的本地
+构建只生成安装包，不会生成 manifest/archive；生产自安装必须在带密钥的
+CI 发布后实测验证，未实测前不得宣称已交付生产自更新。
 
 ## 5. 公开 release 并实测下载
 
@@ -106,7 +126,9 @@ git push origin main
 ## 7. 完成判定（缺一不可）
 
 - `isDraft=false`、`isPrerelease=false` 且 `releases/latest` 指向 `vX.Y.Z`
-- 6/6 资产齐全，且 exe/dmg/apk 三个公开链接 `curl -fsIL` 全部 200
+- 6/6 安装包资产齐全，且 exe/dmg/apk 三个公开链接 `curl -fsIL` 全部 200；
+  有签名密钥的发布还需核对 `update-darwin-universal.json`、
+  `update-windows-amd64.json` 与对应 archive
 - `scoop/amate.json` 的 `hash` 等于线上 `.sha256` 且 `jq` 校验通过并已推送
 - 工作区干净、`git rev-parse HEAD` 与 `origin/main` 一致、tag 未被移动
 

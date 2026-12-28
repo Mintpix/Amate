@@ -1,12 +1,12 @@
 # Release pipeline, after mygo-music's canonical flow.
 #
 # Push a v* tag — or dispatch manually — and the draft release of the
-# version in mygo.json gets exactly three artifacts plus .sha256
-# checksums: the macOS DMG, the Windows NSIS installer, and the
-# upload-signed Android APK. `mygo build -upload` is deliberately not
-# used — it would also ship update manifests, install scripts and
-# tarballs; here each row uploads its single artifact to the draft by
-# hand.
+# version in mygo.json gets the macOS DMG, the Windows NSIS installer,
+# and the upload-signed Android APK plus .sha256 checksums. When the
+# MYGO_UPDATER_PRIVATE_KEY secret is configured, desktop builds also use
+# `mygo build -upload` so the signed update archives, deltas and
+# manifests are published to the draft for the in-app updater. Without
+# the secret, only the release-page fallback artifacts are shipped.
 #
 # Manual dispatch without a matching tag creates the tag on the
 # dispatched commit first (same as mygo-music). Publishing stays a
@@ -114,6 +114,10 @@ jobs:
     needs: draft-release
     strategy:
       fail-fast: false
+      # One uploader at a time: each desktop build merges the release's
+      # SHA256SUMS before uploading it, and parallel merges could lose
+      # the other platform's line.
+      max-parallel: 1
       matrix:
         include:
           ${{ fromJSON(needs.draft-release.outputs.matrix).include }}
@@ -141,7 +145,16 @@ jobs:
       # ---- Windows: NSIS installer, uploaded by -upload itself ----
       - name: Build NSIS installer (windows/amd64)
         if: matrix.p == 'windows'
-        run: go tool mygo build -platform windows/amd64
+        shell: bash
+        run: |
+          if [ -n "${MYGO_UPDATER_PRIVATE_KEY:-}" ]; then
+            go tool mygo build -platform windows/amd64 -upload
+            version=$(jq -r .version mygo.json)
+            test -s "build/windows-amd64/update-windows-amd64.json"
+            test -s "build/windows-amd64/amate-${version}-windows-amd64.tar.gz"
+          else
+            go tool mygo build -platform windows/amd64
+          fi
 
       - name: Upload installer + checksum to the draft
         if: matrix.p == 'windows'
@@ -158,7 +171,17 @@ jobs:
       # ---- macOS: .app + DMG, uploaded by -upload itself ----
       - name: Build .app + DMG (darwin/universal)
         if: matrix.p == 'macos'
-        run: go tool mygo build -platform darwin/universal
+        shell: bash
+        run: |
+          if [ -n "${MYGO_UPDATER_PRIVATE_KEY:-}" ]; then
+            go tool mygo build -platform darwin/universal -upload
+            version=$(jq -r .version mygo.json)
+            test -s "build/darwin-universal/update-darwin-universal.json"
+            archive="amate-${version}-darwin-universal.tar.gz"
+            test -s "build/darwin-universal/$archive"
+          else
+            go tool mygo build -platform darwin/universal
+          fi
 
       - name: Upload DMG + checksum to the draft
         if: matrix.p == 'macos'
@@ -179,8 +202,8 @@ jobs:
           [ -n "$sdk" ] || {
             echo "::error::no ANDROID_SDK_ROOT on runner"; exit 1; }
           sdkmanager=$(
-            ls -d "$sdk"/cmdline-tools/*/bin/sdkmanager 2>/dev/null \
-              | sort -V | tail -1)
+            find "$sdk/cmdline-tools" -path '*/bin/sdkmanager' \
+              -type f 2>/dev/null | sort -V | tail -1)
           [ -x "$sdkmanager" ] || {
             echo "::error::sdkmanager not under $sdk/cmdline-tools"
             exit 1; }
@@ -233,8 +256,9 @@ jobs:
         if: matrix.p == 'android'
         run: |
           apksigner=$(
-            ls -d "$ANDROID_SDK_ROOT"/build-tools/35.*/apksigner \
-              2>/dev/null | sort -V | tail -1)
+            find "$ANDROID_SDK_ROOT/build-tools" -maxdepth 2 \
+              -path '*/35.*/apksigner' -type f 2>/dev/null \
+              | sort -V | tail -1)
           [ -x "$apksigner" ] || {
             echo "::error::no apksigner under build-tools/35.*"; exit 1; }
           version=$(jq -r .version mygo.json)

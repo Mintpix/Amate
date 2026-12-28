@@ -12,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -866,6 +867,102 @@ func ReadGitLog(ctx context.Context, cwd string, limit int) (protocol.GitLogResp
 	return res, nil
 }
 
+// ReadGitBranches lists local and remote branches of the repository at cwd.
+func ReadGitBranches(ctx context.Context, cwd string) (protocol.GitBranchesResponse, error) {
+	res := protocol.GitBranchesResponse{Cwd: cwd, Local: []string{}, Remotes: []string{}}
+	inside, err := runGit(ctx, cwd, "rev-parse", "--is-inside-work-tree")
+	if err != nil || strings.TrimSpace(string(inside)) != "true" {
+		return res, nil
+	}
+	res.IsRepo = true
+	res.Branch = currentBranch(ctx, cwd)
+	out, err := runGit(ctx, cwd, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes")
+	if err != nil {
+		return res, err
+	}
+	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+		line = strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(line, "refs/heads/"):
+			res.Local = append(res.Local, strings.TrimPrefix(line, "refs/heads/"))
+		case strings.HasPrefix(line, "refs/remotes/"):
+			name := strings.TrimPrefix(line, "refs/remotes/")
+			if strings.HasSuffix(name, "/HEAD") {
+				continue
+			}
+			res.Remotes = append(res.Remotes, name)
+		}
+	}
+	return res, nil
+}
+
+// GitCheckout switches cwd to branch, optionally creating it with -b.
+func GitCheckout(ctx context.Context, cwd, branch string, create bool) error {
+	branch = strings.TrimSpace(branch)
+	if branch == "" || strings.HasPrefix(branch, "-") {
+		return errors.New("branch name required")
+	}
+	if _, err := runGit(ctx, cwd, "check-ref-format", "--branch", branch); err != nil {
+		return fmt.Errorf("invalid branch name %q", branch)
+	}
+	args := []string{"checkout"}
+	if create {
+		args = append(args, "-b")
+	}
+	args = append(args, branch)
+	_, err := runGit(ctx, cwd, args...)
+	return err
+}
+
+// ReadGitCommitDetail returns one commit's metadata and per-file patches.
+func ReadGitCommitDetail(ctx context.Context, cwd, hash string) (protocol.GitCommitDetailResponse, error) {
+	var res protocol.GitCommitDetailResponse
+	if !gitHashPattern.MatchString(hash) {
+		return res, errors.New("invalid commit hash")
+	}
+	if _, err := runGit(ctx, cwd, "cat-file", "-e", hash+"^{commit}"); err != nil {
+		return res, fmt.Errorf("commit %s not found", hash)
+	}
+	meta, err := runGit(ctx, cwd, "log", "-1", "--format=%H"+logSep+"%h"+logSep+"%P"+logSep+"%an"+logSep+"%aI"+logSep+"%D"+logSep+"%s", hash)
+	if err != nil {
+		return res, err
+	}
+	fields := strings.Split(strings.TrimRight(string(meta), "\n"), logSep)
+	if len(fields) >= 7 {
+		res.Commit = protocol.GitLogEntry{Hash: fields[0], ShortHash: fields[1], Author: fields[3], Subject: fields[6]}
+		if fields[2] != "" {
+			res.Commit.Parents = strings.Fields(fields[2])
+		}
+		if t, err := time.Parse(time.RFC3339, fields[4]); err == nil {
+			res.Commit.Date = t
+		}
+		if fields[5] != "" {
+			for r := range strings.SplitSeq(fields[5], ", ") {
+				res.Commit.Refs = append(res.Commit.Refs, strings.TrimSpace(r))
+			}
+		}
+	}
+	patchOut, err := runGit(ctx, cwd, "show", "--format=", "--patch", "--no-color", hash)
+	if err != nil {
+		return res, err
+	}
+	res.Patch = truncate(string(patchOut), maxPatchBytes)
+	patches := splitPatch(patchOut)
+	ns, _ := runGit(ctx, cwd, "show", "--format=", "--numstat", "-z", hash)
+	counts := parseNumstatZ(ns)
+	for p, patch := range patches {
+		df := protocol.DiffFile{Path: p, Patch: truncate(patch, maxPatchBytes)}
+		if c, ok := counts[p]; ok {
+			df.Added, df.Removed = c[0], c[1]
+		}
+		res.Files = append(res.Files, df)
+	}
+	sort.Slice(res.Files, func(i, j int) bool { return res.Files[i].Path < res.Files[j].Path })
+	return res, nil
+}
+
+var gitHashPattern = regexp.MustCompile(`^[0-9a-fA-F]{4,64}$`)
+
 // unsafeBranchChars are replaced with "-" in worktree directory names.
 var unsafeBranchChars = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
 
@@ -908,6 +1005,16 @@ func CreateWorktree(ctx context.Context, repoDir, branch, baseRef string) (strin
 			return "", err
 		}
 	}
+	settings, err := ReadWorktreeSettings(ctx, repoDir)
+	if err != nil {
+		return path, err
+	}
+	if err := copyWorktreeIncludes(repoDir, path, settings.Include); err != nil {
+		return path, fmt.Errorf("copy worktree files: %w", err)
+	}
+	if err := runWorktreeCommand(ctx, path, settings.Setup); err != nil {
+		return path, fmt.Errorf("worktree setup failed: %w", err)
+	}
 	return path, nil
 }
 
@@ -915,6 +1022,13 @@ func CreateWorktree(ctx context.Context, repoDir, branch, baseRef string) (strin
 // CreateWorktree. It refuses paths outside <repoDir>/.amate-worktrees
 // and refuses to force-remove a worktree with local modifications.
 func RemoveWorktree(ctx context.Context, repoDir, worktreePath string) error {
+	return RemoveWorktreeWithOptions(ctx, repoDir, worktreePath, false)
+}
+
+// RemoveWorktreeWithOptions removes a managed worktree. Force permits
+// removing a worktree that still has local changes after the user has
+// reviewed them in the removal preview.
+func RemoveWorktreeWithOptions(ctx context.Context, repoDir, worktreePath string, force bool) error {
 	base := filepath.Join(repoDir, WorktreesDir)
 	abs, err := filepath.Abs(worktreePath)
 	if err != nil {
@@ -927,6 +1041,11 @@ func RemoveWorktree(ctx context.Context, repoDir, worktreePath string) error {
 	if filepath.Dir(abs) != absBase {
 		return fmt.Errorf("refusing to remove %q: not under %s", worktreePath, absBase)
 	}
-	_, err = runGit(ctx, repoDir, "worktree", "remove", abs)
+	args := []string{"worktree", "remove"}
+	if force {
+		args = append(args, "--force")
+	}
+	args = append(args, abs)
+	_, err = runGit(ctx, repoDir, args...)
 	return err
 }

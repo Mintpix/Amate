@@ -219,6 +219,17 @@ func (a *App) begin(b Backend) {
 }
 
 func (a *App) beginWith(b Backend, req connectReq) {
+	// Host switches invalidate any in-flight notification lookup; keep a
+	// pending click only when it targets the host now being dialed.
+	targetHost := a.hostKeyForReq(req)
+	a.notifySeq++
+	if a.pendingOpenSession != "" && a.pendingOpenHost != "" && a.pendingOpenHost != targetHost {
+		a.pendingOpenSession = ""
+		a.pendingOpenHost = ""
+	}
+	if a.pendingOpenSession == "" {
+		a.pendingOpenHost = ""
+	}
 	// Switching (or attempting) a connection clears the previous host's
 	// workspace groups immediately; the target host key is published
 	// only after Health succeeds so an offline/unconnected window never
@@ -226,6 +237,12 @@ func (a *App) beginWith(b Backend, req connectReq) {
 	a.hostKey.Set("")
 	a.hostInfo.Set(&protocol.HostInfo{})
 	a.hostInfoErr.Set("")
+	a.skillSeq++
+	a.skillInfo.Set(protocol.SkillStatus{})
+	a.skillBusy.Set(false)
+	a.skillInstalling.Set(false)
+	a.skillErr.Set("")
+	a.skillNotice.Set("")
 	a.hostTest.Set("")
 	a.connGen++
 	gen := a.connGen
@@ -235,12 +252,21 @@ func (a *App) beginWith(b Backend, req connectReq) {
 	a.threads = map[string]*SessionThread{}
 	a.views = map[string]*ThreadView{}
 	a.drafts = map[string]string{}
+	a.pendingImages.Set(nil)
+	a.imageCache = map[string]*ui.Bitmap{}
+	a.imageLoading = map[string]bool{}
+	a.imageErr = map[string]bool{}
+	a.imageRev.Set(a.imageRev.Peek() + 1)
 	a.sessions.Set(nil)
 	a.needsYou.Set(nil)
 	a.activeID.Set("")
 	a.inspector.Set(paneNone)
 	a.sheetOpen.Set(false)
 	a.drawerOpen.Set(false)
+	a.retainedHistory = map[string]bool{}
+	a.historyOpen.Set(false)
+	a.historyList.Set(nil)
+	a.historyErr.Set("")
 	a.connErr.Set("")
 	a.clearActionError()
 	a.connDetail.Set("")
@@ -252,6 +278,7 @@ func (a *App) beginWith(b Backend, req connectReq) {
 	a.threadsVer.Set(0)
 	a.sessionsVer.Set(0)
 	a.sidebarMeta = map[string]string{}
+	a.notifiedStatus = map[string]protocol.SessionStatus{}
 	a.sessionsSeq = 0
 	a.needsSeq = 0
 	// Switching hosts invalidates every in-flight directory listing and
@@ -260,7 +287,9 @@ func (a *App) beginWith(b Backend, req connectReq) {
 	a.dirReturnNew = false
 	a.dirOpen.Set(false)
 	a.dirPath.Set("")
+	a.dirEntry.Set("")
 	a.dirParent.Set("")
+	a.dirFilter.Set("")
 	a.dirErr.Set("")
 	a.dirEntries.Set(nil)
 	a.dirRoots.Set(nil)
@@ -312,6 +341,7 @@ func (a *App) beginWith(b Backend, req connectReq) {
 			a.refreshSessions(gen, b)
 			a.refreshNeedsYou(gen, b)
 			a.refreshHostInfo(gen, b)
+			a.refreshSkillStatus(gen, b)
 			a.startPoll(gen, b)
 		})
 		if a.onHealthPosted != nil {
