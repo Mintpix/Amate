@@ -846,4 +846,7 @@ stopped 行；草稿继续持久化，Continue 恢复会话时回填同一草稿
   GUI 子进程的 `CREATE_NO_WINDOW`、无控制台子进程断言与盘符根目录/
   反斜杠/Unicode/空格路径。
 - 验证包含宿主机无头 UI/daemon 测试与原生 macOS/Windows CI；真机视觉
-  呈现由用户验收。
+  呈现由用户验收。真实 Android 设备交互验收仍未完成：2026-12-29
+  `nix develop .#android --command adb devices -l` 无连接设备；APK 构建、
+  模拟器响应式截图与无头布局测试均不能替代真机验收，此项继续明确保留为
+  未验收。

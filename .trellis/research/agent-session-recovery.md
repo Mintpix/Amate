@@ -20,13 +20,14 @@ daemon 重启后，如何让已持久化的对话继续保有代理自己的上�
 - `agy --help` 暴露 `--conversation`（别名 `-r`、`--resume`）按 ID 恢复以及 `-c`/`--continue` 继续最近会话。
 - 真实 agy hook 探针（隔离工作区 `.agents/hooks.json` 注册日志转发脚本）确认 SessionStart、PreInvocation、PostInvocation、Stop 的 payload 都包含稳定的 `conversationId`、`rootConversationId` 与 `transcriptPath`。
 - 真实运行 `agy --conversation c47a361d-5e24-419c-8584-308f9ef79dfd --print ...` 成功，hook payload 持续返回相同 `conversationId` 与 `transcriptPath`；说明按 ID 原地恢复具备直接证据。
+- 2026-12-29 节点 8 跨进程验收进一步用构建出的真实 `amated` + `bin/amate` + 真实 `agy 1.5.28` 完成端到端验证：新建 agy 会话（在新建工作区通过 PTY Enter 接受 agy 的工作区信任提示）后，真实模型回合的 `text.done` 包含预期标记，daemon 从 hook 持久化 `native_conversation_id`；`DELETE` 停止会话后再 `POST /resume` 返回 200/idle，子进程命令行包含 `agy --conversation <native_conversation_id>`；优雅关闭释放 `daemon.lease` 并终止 agy 子进程。独立 `--print`/`--conversation` 探针同时复核 hook 中的 `conversationId` 与之前一致。
 - `agy conversations list --help` 只有 `--limit`/`--sort`，输出为人类列表；`--continue` 是“最近会话”，无法保证在多个 Amate 会话/项目之间选对原对话，因此绝不使用 `--continue`。
 - Amate 实现：`AgyConfig.OnConversation` 从 hook payload 捕获 conversationId/rootConversationId，`Manager.recordNativeConversation` 以便受保护的元数据写入持久化到 `SessionInfo.NativeConversationID`（JSON `native_conversation_id`）；子对话（conversationId != rootConversationId）被忽略，已绑定身份的漂移被拒绝（PreToolUse 显式 deny）。恢复时启动 `agy --conversation <id>`，从当前转录文件尾开始绑定，跳过旧行而不重复追加；恢复期间捕获的 ID 在 Start 成功并验证后随 idle 过渡落盘。没有记录 ID 的历史不冒险原地恢复，客户端保留原会话为只读历史，并在历史回放完成后提供可预览、可编辑、仅预填未发送草稿的摘要新会话（最近 8 段有效消息，单段按 rune 有界；请求创建期间继续编辑的摘要也会保留；用户按 Send 才会发送）。
 
 ## 未验收项
 
-- 真实 Android 设备上的交互验收仍未完成：当前环境 `adb devices -l` 没有连接设备。
-- Agy 原生恢复的真实 daemon+PTY 端到端跨进程验收仍应以真实 `amated`/`agy` 组合复核；当前证据来自真实 agy hook/`--conversation` 探针与 daemon/适配器回归测试。
+- 真实 Android 设备上的交互验收仍未完成：当前环境 `adb devices -l` 没有连接设备；APK 构建、无头测试与模拟器截图均不能冒充真机验收。
+- Agy 新建工作区的首次交互式 PTY 启动可能先显示工作区信任提示；真实跨进程烟火脚本通过 PTY Enter 接受默认选择后，hook 才在后续 prompt/start 流程中捕获 `conversationId`。
 
 ## 何时更新
 
