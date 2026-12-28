@@ -217,7 +217,11 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
 - **Confirm / Input / Editor**：`confirm` 显示标题、说明与
   `Yes`/`No`/`Cancel`；`input`/`editor` 显示提示文案、
   `Your answer` 输入区、`Submit`/`Cancel`；`editor` 为多行输入并
-  支持 Cmd/Ctrl+Enter 提交。
+  支持 Cmd/Ctrl+Enter 提交。所有提问/权限操作按钮触控高度 ≥32 DIP
+  且操作行可换行；长说明限高可滚动。多条待处理审批一起收纳在
+  composer 上方的 `Pending approvals` 限高滚动区，每条独立提交、
+  互不覆盖，短视口（390×600、18 DIP 字号 + Spacious）下滚动审批区
+  时 composer 仍固定在窗口内。
 - **Tool Permission**：显式显示 `Tool` 名称与格式化后的等宽参数/
   命令预览（限高可滚动），再提供 `Allow`/`Deny`/`Cancel`。
 - **回答留痕**：任何提问或审批解决后，卡片不得凭空消失；时间线
@@ -803,9 +807,13 @@ stopped 行；草稿继续持久化，Continue 恢复会话时回填同一草稿
   context、清空旧会话与草稿视图，旧代回调因 `live(gen)` 失败被丢弃，
   新主机的上次会话和草稿按端点身份恢复；测试覆盖流隔离、草稿/会话
   恢复、旧回调丢弃与 3 次失败标记在新主机重置后重试。
-- **手机输入与首启：**窄视口输入栏提供 `New line` 按钮，在当前光标
-位置插入换行且不发送（无 Shift+Enter 也可多行）；首启卡文案直接
-给出宿主机 `amated --addr 0.0.0.0:7777 --token <secret>` 启动提示
+- **手机输入与首启：**窄视口输入栏提供 `New line` 按钮（≥32 DIP
+触控目标），在当前光标位置插入换行且不发送（无 Shift+Enter 也可多行），
+同时保留 Enter 发送 / Shift+Enter 换行 / 显式 Send 行为；运行状态条在
+聊天阅读区内展示实时进度，不遮挡 composer。Needs you 行提供
+`Needs you: <session>` 可访问名，从顶栏铃铛或抽屉点击后关闭抽屉、
+直达对应会话与审批卡。首启卡文案直接给出宿主机
+`amated --addr 0.0.0.0:7777 --token <secret>` 启动提示
 与地址/令牌填入位置（保持无二维码约束）。
 
 ## 平台构建验证

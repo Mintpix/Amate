@@ -191,8 +191,15 @@ func (a *App) chatBody() {
 					})
 				})
 			})
-			ui.For(tv.Pending, func(req *protocol.ApprovalRequest) string { return req.ID }, func(req *protocol.ApprovalRequest) {
-				a.approvalBar(req)
+			ui.Show(func() bool { return len(tv.Pending.Get()) > 0 }, func() {
+				ui.ScrollView().Label(T("Pending approvals")).Style(s.Width(s.Fill),
+					s.Dynamic(func() s.Attr { return s.MaxHeight(approvalStackMaxHeight()) })).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+						ui.For(tv.Pending, func(req *protocol.ApprovalRequest) string { return req.ID }, func(req *protocol.ApprovalRequest) {
+							a.approvalBar(req)
+						})
+					})
+				})
 			})
 			a.reconnectStrip()
 			a.actionErrorStrip()
@@ -485,6 +492,43 @@ func (a *App) chatErrorCard(r *ChatRow, sid string) {
 	})
 }
 
+func approvalGhostButton(label string) ui.Element {
+	return ghostButton(label).Style(s.Of(ghostStyle, s.MinHeight(32)))
+}
+
+func approvalPrimaryButton(label string) ui.Element {
+	return primaryButton(label).Style(s.MinHeight(32))
+}
+
+// approvalStackMaxHeight bounds the pending-approval stack so multiple
+// or long requests scroll instead of pushing the composer off screen.
+func approvalStackMaxHeight() float32 {
+	h := ui.Current().Size().Get().Height
+	if h <= 0 {
+		return 280
+	}
+	maxH := h * 0.5
+	if maxH > 420 {
+		maxH = 420
+	}
+	if maxH < 180 {
+		maxH = 180
+	}
+	return maxH
+}
+
+func approvalMessageText(message string) ui.Element {
+	if strings.Count(message, "\n") >= 4 || utf8.RuneCountInString(message) > 280 {
+		return ui.ScrollView().Label(T("Approval message")).
+			Style(s.Width(s.Fill), s.MaxHeight(100)).Children(func() {
+			ui.Text(message).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted),
+				s.Grow(1), s.MinWidth(0), s.Wrap(true))
+		})
+	}
+	return ui.Text(message).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted),
+		s.Grow(1), s.MinWidth(0), s.Wrap(true))
+}
+
 func (a *App) approvalBar(req *protocol.ApprovalRequest) {
 	isPermission := req.Kind == protocol.ApprovalToolPermission
 	stripe := s.Palette.Accent
@@ -512,8 +556,7 @@ func (a *App) approvalBar(req *protocol.ApprovalRequest) {
 				})
 				ui.Text(approvalQuestionSummary(req)).Style(s.FontSize(13), s.FontWeight(s.Bold), s.Wrap(true))
 				ui.Show(func() bool { return strings.TrimSpace(req.Message) != "" }, func() {
-					ui.Text(req.Message).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted),
-						s.Grow(1), s.MinWidth(0), s.Wrap(true))
+					approvalMessageText(req.Message)
 				})
 				if a.sessionReadOnly(a.activeID.Peek()) {
 					ui.Text(T("Historical request — read-only")).Style(smallMuted)
@@ -523,14 +566,14 @@ func (a *App) approvalBar(req *protocol.ApprovalRequest) {
 				case protocol.ApprovalSelect:
 					a.approvalSelectBody(req)
 				case protocol.ApprovalConfirm:
-					ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-						primaryButton("Yes").OnClick(func() {
+					ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
+						approvalPrimaryButton("Yes").OnClick(func() {
 							a.resolveApproval(req, protocol.ResolveApprovalRequest{Allow: true})
 						})
-						ghostButton("No").OnClick(func() {
+						approvalGhostButton("No").OnClick(func() {
 							a.resolveApproval(req, protocol.ResolveApprovalRequest{Allow: false, Reason: "declined"})
 						})
-						ghostButton("Cancel").OnClick(func() {
+						approvalGhostButton("Cancel").OnClick(func() {
 							a.resolveApproval(req, protocol.ResolveApprovalRequest{Cancelled: true})
 						})
 					})
@@ -539,8 +582,8 @@ func (a *App) approvalBar(req *protocol.ApprovalRequest) {
 				case protocol.ApprovalToolPermission:
 					a.approvalToolPermissionBody(req)
 				default:
-					ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-						ghostButton("Cancel").OnClick(func() {
+					ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
+						approvalGhostButton("Cancel").OnClick(func() {
 							a.resolveApproval(req, protocol.ResolveApprovalRequest{Cancelled: true})
 						})
 					})
@@ -566,7 +609,7 @@ func (a *App) approvalSelectBody(req *protocol.ApprovalRequest) {
 					value := opt
 					index := strconv.Itoa(i + 1)
 					ui.ButtonBase().Label(opt).Style(s.Of(
-						s.Width(s.Fill), s.Padding(8, 10), s.Gap(8), s.Align(s.Center),
+						s.Width(s.Fill), s.MinHeight(32), s.Padding(8, 10), s.Gap(8), s.Align(s.Center),
 						s.Radius(8), s.Background(s.Palette.Background),
 						s.BorderWidth(1), s.BorderColor(borderColor),
 						s.Hover(s.Background(hoverColor), s.BorderColor(s.Palette.Accent)),
@@ -595,11 +638,11 @@ func (a *App) approvalSelectBody(req *protocol.ApprovalRequest) {
 			in.Style(s.Of(borderlessInputStyle(), s.Grow(1), s.MinWidth(0)))
 			in.Label(T("Custom answer input"))
 		})
-		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-			primaryButton("Send answer").Disabled(func() bool {
+		ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
+			approvalPrimaryButton("Send answer").Disabled(func() bool {
 				return strings.TrimSpace(sig.Get()) == ""
 			}).OnClick(func() { submit(sig.Peek()) })
-			ghostButton("Cancel").OnClick(func() {
+			approvalGhostButton("Cancel").OnClick(func() {
 				a.resolveApproval(req, protocol.ResolveApprovalRequest{Cancelled: true})
 			})
 		})
@@ -628,11 +671,11 @@ func (a *App) approvalInputBody(req *protocol.ApprovalRequest) {
 		in.Style(s.Width(s.Fill))
 		in.Label(T("Your answer"))
 	}
-	ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-		primaryButton("Submit").Disabled(func() bool {
+	ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
+		approvalPrimaryButton("Submit").Disabled(func() bool {
 			return strings.TrimSpace(sig.Get()) == ""
 		}).OnClick(submit)
-		ghostButton("Cancel").OnClick(func() {
+		approvalGhostButton("Cancel").OnClick(func() {
 			a.resolveApproval(req, protocol.ResolveApprovalRequest{Cancelled: true})
 		})
 	})
@@ -657,14 +700,14 @@ func (a *App) approvalToolPermissionBody(req *protocol.ApprovalRequest) {
 				s.TextColor(terminalFg), s.Width(s.Fill))
 		})
 	})
-	ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-		primaryButton("Allow").OnClick(func() {
+	ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
+		approvalPrimaryButton("Allow").OnClick(func() {
 			a.resolveApproval(req, protocol.ResolveApprovalRequest{Allow: true})
 		})
-		ghostButton("Deny").OnClick(func() {
+		approvalGhostButton("Deny").OnClick(func() {
 			a.resolveApproval(req, protocol.ResolveApprovalRequest{Allow: false, Reason: "denied"})
 		})
-		ghostButton("Cancel").OnClick(func() {
+		approvalGhostButton("Cancel").OnClick(func() {
 			a.resolveApproval(req, protocol.ResolveApprovalRequest{Cancelled: true})
 		})
 	})
@@ -998,7 +1041,7 @@ func (a *App) narrowViewport() bool {
 func (a *App) newlineButton() {
 	ui.Show(a.narrowViewport, func() {
 		ui.ButtonBase().Label(T("New line")).Style(s.Of(
-			s.Padding(5, 8), s.Radius(8), s.FontSize(11),
+			s.MinWidth(32), s.MinHeight(32), s.Padding(5, 8), s.Radius(8), s.FontSize(11),
 			s.Background(selectedColor), s.TextColor(s.Palette.TextMuted),
 			s.Hover(s.Background(hoverColor)), s.Align(s.Center), s.Justify(s.Center),
 			microMotion())).Tooltip(T("Insert a new line without sending")).OnClick(func() {
@@ -1088,7 +1131,7 @@ func (a *App) composerActive() {
 			})
 			ui.Show(func() bool { return a.activeRunning() }, func() {
 				ui.ButtonBase().Label(T("Stop")).Style(s.Of(
-					s.Padding(5, 10), s.Radius(8), s.Gap(4), s.Align(s.Center), s.Justify(s.Center),
+					s.MinHeight(32), s.Padding(5, 10), s.Radius(8), s.Gap(4), s.Align(s.Center), s.Justify(s.Center),
 					s.Background(dangerSoftColor),
 					s.BorderWidth(1), s.BorderColor(s.Palette.Danger),
 					s.Hover(s.Background(s.Palette.Danger.Alpha(0.24))),

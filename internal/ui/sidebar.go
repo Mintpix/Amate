@@ -209,23 +209,23 @@ func (a *App) sidebarContent() {
 				})
 			})
 			ui.For(a.needsYou, needsYouKey, func(it protocol.NeedsYouItem) {
+				name := it.SessionName
+				if name == "" {
+					name = it.SessionID
+				}
 				ui.Row().Style(s.Gap(7), s.Align(s.Center), s.Padding(0, 6), s.Height(32),
 					s.Radius(8),
 					s.Background(warningColor.Alpha(0.08)),
 					s.BorderWidth(1), s.BorderColor(borderColor),
 					s.Hover(s.Background(hoverColor)), microMotion()).
+					Label(Tf("Needs you: %s", name)).
 					OnClick(func() {
 						a.selectSession(it.SessionID)
 						a.SetTerminalMode(it.SessionID, 0)
 					}).Children(func() {
 					ui.Icon(iconBell).Style(s.Width(14), s.Height(14), s.TextColor(warningColor))
 					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(0)).Children(func() {
-						ui.Text(func() string {
-							if it.SessionName != "" {
-								return it.SessionName
-							}
-							return it.SessionID
-						}).Style(s.FontSize(13), s.SingleLine(true), s.Ellipsis("…"))
+						ui.Text(name).Style(s.FontSize(13), s.SingleLine(true), s.Ellipsis("…"))
 						ui.Text(it.Reason).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted),
 							s.SingleLine(true), s.Ellipsis("…"))
 					})
