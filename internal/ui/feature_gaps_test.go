@@ -1251,7 +1251,7 @@ func checkWorktreeRemovalNavigation(t *testing.T, fail bool) {
 	})
 	a.SetAsync(true)
 	click(t, tt, "Past conversations")
-	waitUI(t, tt, func() bool { return textsHave(tt, "Worktree task") })
+	waitUI(t, tt, func() bool { return textsHave(tt, "Open conversation: Worktree task") })
 	click(t, tt, "Open conversation: Worktree task")
 	waitUI(t, tt, func() bool { return a.activeID.Peek() == "s-wt" })
 	click(t, tt, "Git")

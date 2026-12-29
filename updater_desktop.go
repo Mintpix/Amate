@@ -6,8 +6,10 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 
 	"amate/internal/appupdate"
+	"amate/internal/client"
 	amateui "amate/internal/ui"
 	"amate/internal/version"
 
@@ -27,6 +29,8 @@ type desktopUpdater struct {
 	nativeCheck      func(context.Context) (*mygo.Update, error)
 	nativeRolledBack func() string
 	nativeRelaunch   func()
+	proxyMode        string
+	proxyURL         string
 }
 
 func newHostUpdater() amateui.AppUpdater {
@@ -37,6 +41,13 @@ func newHostUpdater() amateui.AppUpdater {
 		nativeRolledBack: mygo.Updater.RolledBack,
 		nativeRelaunch:   func() { mygo.App.Relaunch() },
 	}
+}
+
+// SetProxy updates the outbound proxy used for public release checks.
+func (u *desktopUpdater) SetProxy(mode, proxyURL string) {
+	u.mu.Lock()
+	u.proxyMode, u.proxyURL = mode, proxyURL
+	u.mu.Unlock()
 }
 
 func (u *desktopUpdater) RolledBack() string {
@@ -77,7 +88,16 @@ func (u *desktopUpdater) Check(ctx context.Context) (*amateui.UpdateInfo, error)
 		// expected; fall through to public release discovery. The
 		// native signature-verified installer stays unarmed.
 	}
-	rel, err := u.checker.Check(ctx)
+	u.mu.Lock()
+	mode, proxyURL := u.proxyMode, u.proxyURL
+	u.mu.Unlock()
+	hc, herr := client.HTTPClientFor("https://api.github.com", mode, proxyURL, 10*time.Second, nil)
+	if herr != nil {
+		return nil, herr
+	}
+	checker := *u.checker
+	checker.Client = hc
+	rel, err := checker.Check(ctx)
 	if err != nil {
 		return nil, err
 	}

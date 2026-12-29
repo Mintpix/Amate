@@ -69,6 +69,17 @@ type App struct {
 	// insert a newline at the caret from the touch New line button.
 	composerEl     *ui.TextAreaElement
 	approvalIn     map[string]*ui.Signal[string]
+	approvalForms  map[string]*approvalFormState
+	approvalReason map[string]*ui.Signal[string]
+	// Queue editing and message fork state (Node 1).
+	queueEditID    *ui.Signal[string]
+	queueEditText  *ui.Signal[string]
+	queueErr       *ui.Signal[string]
+	forkOpen       *ui.Signal[bool]
+	forkSeq        *ui.Signal[int64]
+	forkText       *ui.Signal[string]
+	forkErr        *ui.Signal[string]
+	forkBusy       *ui.Signal[bool]
 	agentSel       *ui.Signal[int]
 	manualAppr     *ui.Signal[bool]
 	newAgentSel    *ui.Signal[int]
@@ -144,9 +155,19 @@ type App struct {
 	imageRev           *ui.Signal[int]
 	imagePreview       *ui.Signal[imagePreviewState]
 	imagePreviewOpen   *ui.Signal[bool]
-	imageCache         map[string]*ui.Bitmap
+	imageCache         *imageCache
 	imageLoading       map[string]bool
 	imageErr           map[string]bool
+	imageToken         map[string]int
+	imageInflight      map[string]context.CancelFunc
+	imageSeq           int
+	imageSem           chan struct{}
+	imageWG            sync.WaitGroup
+	handoff            *ui.Signal[handoffStatus]
+	handoffSnap        *handoffSnapshot
+	handoffCancel      context.CancelFunc
+	handoffSeq         int
+	handoffPrepare     func(context.Context, handoffRequest) (handoffPlan, error)
 	onPickImages       func() ([]PickedImage, error)
 	editorNameIn       *ui.Signal[string]
 	editorCmdIn        *ui.Signal[string]
@@ -202,12 +223,14 @@ type App struct {
 	inspector  *ui.Signal[inspectorPane]
 
 	// Shell state: theme mode, dialogs, and the split sizes.
-	darkMode     *ui.Signal[bool]
-	connectDlg   *ui.Signal[bool]
-	newSessDlg   *ui.Signal[bool]
-	leftOpen     *ui.Signal[bool]
-	sidebarWidth *ui.Signal[float32]
-	inspWidth    *ui.Signal[float32]
+	darkMode       *ui.Signal[bool]
+	connectDlg     *ui.Signal[bool]
+	newSessDlg     *ui.Signal[bool]
+	leftOpen       *ui.Signal[bool]
+	sidebarWidth   *ui.Signal[float32]
+	inspWidth      *ui.Signal[float32]
+	paneLayout     *ui.Signal[config.PaneLayout]
+	layoutSplitPct *ui.Signal[float32]
 	// winSize mirrors the window's DIP size so non-view code can
 	// read it (the inspector's sidebar auto-collapse).
 	winSize *ui.Signal[ui.Size]
@@ -355,6 +378,56 @@ type App struct {
 	filesSeq   int
 	gitDiffSeq int
 
+	// Node 3: resumable transfers and loopback port forwards.
+	onPickUploadFile   func() (string, error)
+	onPickDownloadDest func(string) (string, error)
+	transferCancels    map[string]context.CancelFunc
+	transferOwners     map[string]transferOwner
+	transferLocal      map[string]string
+	transferDest       map[string]string
+	forwardTargetIn    *ui.Signal[string]
+	forwardLocalIn     *ui.Signal[string]
+	forwardErr         *ui.Signal[string]
+	forwards           *ui.Signal[[]protocol.LoopbackStatus]
+	forwardControls    map[string]loopbackControl
+
+	runConfigCancel  context.CancelFunc
+	runConfigSession string
+	runConfigSeq     int
+
+	// Node 5: host integration and privacy.
+	proxyModeSel         *ui.Signal[int]
+	proxyURLIn           *ui.Signal[string]
+	proxyErr             *ui.Signal[string]
+	proxyNotice          *ui.Signal[string]
+	sshHosts             *ui.Signal[[]config.SSHHostRecord]
+	sshErr               *ui.Signal[string]
+	sshBusy              *ui.Signal[bool]
+	sshHint              *ui.Signal[string]
+	sshDiscover          func() ([]SSHHostCandidate, error)
+	pendingSSH           *config.SSHHostRecord
+	keepAwake            *ui.Signal[bool]
+	keepAwakeErr         *ui.Signal[string]
+	keepAwakeProvider    func() (func(), error)
+	keepAwakeRelease     func()
+	keepAwakeHeld        bool
+	keepAwakeInitialized bool
+	keepAwakeApplying    bool
+	keepAwakeRollback    bool
+	appLockApplying      bool
+	appLockEnabled       *ui.Signal[bool]
+	appLocked            *ui.Signal[bool]
+	privacyOnBackground  *ui.Signal[bool]
+	autoLockIn           *ui.Signal[string]
+	privacyMask          *ui.Signal[bool]
+	appLockBusy          *ui.Signal[bool]
+	appLockErr           *ui.Signal[string]
+	appLockCtrl          AppLockController
+	appActive            bool
+	appLockSeq           int
+	idleTime             func() time.Duration
+	contentProtect       func(bool)
+
 	md markdown.Options
 }
 
@@ -383,10 +456,24 @@ func NewApp() *App {
 		imageRev:           ui.NewSignal(0),
 		imagePreview:       ui.NewSignal(imagePreviewState{}),
 		imagePreviewOpen:   ui.NewSignal(false),
-		imageCache:         map[string]*ui.Bitmap{},
+		imageCache:         newImageCache(imageCacheDefaultEntries, imageCacheDefaultBytes),
 		imageLoading:       map[string]bool{},
 		imageErr:           map[string]bool{},
+		imageToken:         map[string]int{},
+		imageInflight:      map[string]context.CancelFunc{},
+		imageSem:           make(chan struct{}, imageMaxConcurrentFetches),
+		handoff:            ui.NewSignal(handoffStatus{}),
 		approvalIn:         map[string]*ui.Signal[string]{},
+		approvalForms:      map[string]*approvalFormState{},
+		approvalReason:     map[string]*ui.Signal[string]{},
+		queueEditID:        ui.NewSignal(""),
+		queueEditText:      ui.NewSignal(""),
+		queueErr:           ui.NewSignal(""),
+		forkOpen:           ui.NewSignal(false),
+		forkSeq:            ui.NewSignal(int64(0)),
+		forkText:           ui.NewSignal(""),
+		forkErr:            ui.NewSignal(""),
+		forkBusy:           ui.NewSignal(false),
 		agentSel:           ui.NewSignal(0),
 		manualAppr:         ui.NewSignal(false),
 		newAgentSel:        ui.NewSignal(0),
@@ -465,6 +552,8 @@ func NewApp() *App {
 		leftOpen:           ui.NewSignal(true),
 		sidebarWidth:       ui.NewSignal(float32(240)),
 		inspWidth:          ui.NewSignal(float32(320)),
+		paneLayout:         ui.NewSignal(config.DefaultPaneLayout()),
+		layoutSplitPct:     ui.NewSignal(float32(50)),
 		winSize:            ui.NewSignal(ui.Size{}),
 		settingsOpen:       ui.NewSignal(false),
 		settingsTab:        ui.NewSignal(0),
@@ -517,12 +606,22 @@ func NewApp() *App {
 		views:              map[string]*ThreadView{},
 		drafts:             map[string]string{},
 		termWS:             map[string]*TerminalWorkspace{},
+		transferCancels:    map[string]context.CancelFunc{},
+		transferOwners:     map[string]transferOwner{},
+		transferLocal:      map[string]string{},
+		transferDest:       map[string]string{},
+		forwardTargetIn:    ui.NewSignal(""),
+		forwardLocalIn:     ui.NewSignal(""),
+		forwardErr:         ui.NewSignal(""),
+		forwards:           ui.NewSignalFunc([]protocol.LoopbackStatus(nil), nil),
+		forwardControls:    map[string]loopbackControl{},
 	}
 	a.initPreferenceSignals()
 	a.initShortcutSignals()
 	a.initAdminSignals()
 	a.initSkillSignals()
 	a.initUpdateSignals()
+	a.initNode5Signals()
 	return a
 }
 
@@ -557,6 +656,9 @@ func (a *App) SetConfigStore(s *config.Store) {
 	side, insp := s.PaneWidths()
 	a.sidebarWidth.Set(side)
 	a.inspWidth.Set(insp)
+	layout := s.PaneLayout()
+	a.paneLayout.Set(layout)
+	a.layoutSplitPct.Set(layout.Ratio * 100)
 	fs := s.FontSize()
 	a.fontSizeSel.Set(fs)
 	a.sidebarGrouped.Set(s.SidebarGrouped())
@@ -576,6 +678,7 @@ func (a *App) SetConfigStore(s *config.Store) {
 	a.fontSel.Set(idx)
 	a.loadExtendedPrefs(s)
 	a.loadAutoUpdatePref(s)
+	a.loadNode5Settings(s)
 	a.reloadHosts()
 }
 
@@ -881,6 +984,7 @@ func (a *App) Close() {
 	a.saveReadingPosition(a.activeID.Peek())
 	a.closed = true
 	a.connGen++
+	a.releaseKeepAwake()
 	a.stopWork()
 	a.closeAllTerminals()
 }
@@ -897,6 +1001,11 @@ func (a *App) stopWork() {
 		a.workCancel()
 		a.workCancel = nil
 	}
+	a.cancelImageFetches()
+	a.cancelHandoffOnReset()
+	a.cancelTransfersAndForwards()
+	a.cancelRunConfig(false)
+	a.releaseKeepAwake()
 	a.streamSeq++
 	if a.stream.cancel != nil {
 		a.stream.cancel()
@@ -909,6 +1018,7 @@ func (a *App) Start() {
 		return
 	}
 	a.started = true
+	a.applyInitialKeepAwake()
 	a.maybeAutoCheckUpdates()
 	if a.backend != nil {
 		a.begin(a.backend)

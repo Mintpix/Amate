@@ -4,6 +4,7 @@ package ui
 
 import (
 	"context"
+	"io"
 
 	"amate/internal/client"
 	"amate/internal/protocol"
@@ -38,6 +39,12 @@ type Backend interface {
 	StreamEventsOpen(ctx context.Context, id string, afterSeq int64, onOpen func(), onEvent func(protocol.Event)) (int64, error)
 	SendPrompt(ctx context.Context, id, message string, steer bool) error
 	SendPromptImages(ctx context.Context, id, message string, steer bool, images []protocol.ImageAttachment) error
+	// Ordered prompt queue and message fork/edit surface.
+	EnqueuePrompt(ctx context.Context, id string, req protocol.QueuePromptRequest) (protocol.QueuedMessage, error)
+	EditQueuedMessage(ctx context.Context, id, itemID, message string) error
+	RemoveQueuedMessage(ctx context.Context, id, itemID string) error
+	PauseQueue(ctx context.Context, id string, paused bool, reason string) error
+	ForkSession(ctx context.Context, id string, req protocol.ForkSessionRequest) (protocol.SessionInfo, error)
 	UploadImage(ctx context.Context, id, name, mimeType, data string) (protocol.ImageAttachment, error)
 	GetImage(ctx context.Context, id, imageID string) ([]byte, string, error)
 	Abort(ctx context.Context, id string) error
@@ -100,6 +107,34 @@ type SessionEventsBackend interface {
 	StreamSessionsChanged(ctx context.Context, onOpen func(), onChange func()) error
 }
 
+// TransferBackend is the optional resumable file-transfer capability.
+type TransferBackend interface {
+	CreateFileTransfer(ctx context.Context, sessionID string, req protocol.FileTransferInitRequest) (protocol.FileTransferInfo, error)
+	ListFileTransfers(ctx context.Context, sessionID string) ([]protocol.FileTransferInfo, error)
+	GetFileTransfer(ctx context.Context, sessionID, id string) (protocol.FileTransferInfo, error)
+	UploadTransferChunk(ctx context.Context, sessionID, id string, offset int64, data []byte) (protocol.FileTransferInfo, error)
+	CommitFileTransfer(ctx context.Context, sessionID, id string, replace bool) (protocol.FileTransferInfo, error)
+	CancelFileTransfer(ctx context.Context, sessionID, id string) (protocol.FileTransferInfo, error)
+	DownloadTransfer(ctx context.Context, sessionID, id string, offset int64, dst io.Writer) (int64, error)
+}
+
+// RunConfigBackend is the optional repository run-configuration capability.
+type RunConfigBackend interface {
+	RunConfigs(ctx context.Context, sessionID string) (protocol.RunConfigsResponse, error)
+	RunConfigRun(ctx context.Context, sessionID string, req protocol.RunConfigRunRequest) (protocol.RunConfigRunResult, error)
+}
+
+type loopbackControl = client.LoopbackControl
+
+// LoopbackBackend is the optional client-side loopback port forwarding
+// capability (implemented only by the real LAN client).
+type LoopbackBackend interface {
+	StartLoopback(ctx context.Context, targetPort int, opts client.LoopbackOptions) (client.LoopbackControl, error)
+}
+
 // Compile-time check: the LAN client is a Backend.
 var _ Backend = (*client.Client)(nil)
 var _ SessionEventsBackend = (*client.Client)(nil)
+var _ TransferBackend = (*client.Client)(nil)
+var _ RunConfigBackend = (*client.Client)(nil)
+var _ LoopbackBackend = (*client.Client)(nil)

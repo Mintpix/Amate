@@ -10,6 +10,13 @@
 package termemu
 
 import (
+	"bytes"
+	"encoding/base64"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode"
@@ -31,6 +38,13 @@ const (
 	// maxCSI and maxString bound parser buffers for malformed input.
 	maxCSI    = 64
 	maxString = 4096
+
+	// Graphics stored by inline terminal graphics protocols are bounded
+	// by count and bytes so a remote program cannot grow memory without
+	// bound.
+	maxGraphics      = 16
+	maxGraphicBytes  = 4 << 20
+	maxGraphicsBytes = 16 << 20
 )
 
 // Style is the subset of SGR attributes the emulator records. The
@@ -77,6 +91,19 @@ type savedCursor struct {
 	wrapPending bool
 }
 
+// Graphic is one inline terminal image placement (Kitty graphics or
+// iTerm2 OSC 1337). Data is the encoded image payload copied at parse
+// time; Row/Col anchor the placement at the cursor when displayed.
+type Graphic struct {
+	ID     uint32
+	Row    int
+	Col    int
+	Mime   string
+	Width  int
+	Height int
+	Data   []byte
+}
+
 // Emulator is a VT100/ANSI screen. Write, Resize, Lines and the
 // read-only accessors are safe for concurrent use.
 type Emulator struct {
@@ -87,6 +114,12 @@ type Emulator struct {
 	altRows    [][]cell
 	alt        bool
 	scrollback [][]cell
+
+	mouseMode     int
+	mouseEncoding int
+	graphics      []Graphic
+	graphicBytes  int
+	pendingG      *graphicUpload
 
 	row, col     int
 	style        Style
@@ -106,6 +139,11 @@ type Emulator struct {
 	csi         []byte
 	csiOverflow bool
 	str         []byte
+}
+
+type graphicUpload struct {
+	id   uint32
+	data []byte
 }
 
 // New returns an emulator with the requested size. Non-positive
@@ -791,6 +829,9 @@ func (e *Emulator) eraseDisplay(mode int) {
 			e.clearRow((*rows)[r])
 		}
 	}
+	if mode == 2 || mode == 3 {
+		e.clearGraphicsLocked()
+	}
 	e.wrapPending = false
 	e.hasLastBase = false
 }
@@ -858,6 +899,18 @@ func (e *Emulator) setModes(p []int, on bool) {
 			} else {
 				e.leaveAlt(true)
 			}
+		case 1000, 1002, 1003:
+			if on {
+				e.mouseMode = m
+			} else if e.mouseMode == m {
+				e.mouseMode = 0
+			}
+		case 1006:
+			if on {
+				e.mouseEncoding = 1006
+			} else if e.mouseEncoding == 1006 {
+				e.mouseEncoding = 0
+			}
 		}
 	}
 }
@@ -922,6 +975,9 @@ func (e *Emulator) resetLocked() {
 	e.cursorShown = true
 	e.saved = savedCursor{}
 	e.hasLastBase = false
+	e.mouseMode = 0
+	e.mouseEncoding = 0
+	e.clearGraphicsLocked()
 	e.resetScrollRegion()
 }
 
@@ -980,8 +1036,10 @@ func (e *Emulator) applySGR(p []int) {
 func (e *Emulator) feedOSC(b byte) {
 	switch b {
 	case 0x07:
+		s := string(e.str)
 		e.str = e.str[:0]
 		e.state = stateGround
+		e.handleOSC(s)
 	case 0x1b:
 		e.state = stateOSCEsc
 	default:
@@ -993,8 +1051,10 @@ func (e *Emulator) feedOSC(b byte) {
 
 func (e *Emulator) feedOSCEsc(b byte) {
 	if b == '\\' {
+		s := string(e.str)
 		e.str = e.str[:0]
 		e.state = stateGround
+		e.handleOSC(s)
 		return
 	}
 	if b == 0x1b {
@@ -1009,8 +1069,10 @@ func (e *Emulator) feedOSCEsc(b byte) {
 func (e *Emulator) feedString(b byte) {
 	switch b {
 	case 0x07:
+		s := string(e.str)
 		e.str = e.str[:0]
 		e.state = stateGround
+		e.handleString(s)
 	case 0x1b:
 		e.state = stateStringEsc
 	default:
@@ -1022,8 +1084,10 @@ func (e *Emulator) feedString(b byte) {
 
 func (e *Emulator) feedStringEsc(b byte) {
 	if b == '\\' {
+		s := string(e.str)
 		e.str = e.str[:0]
 		e.state = stateGround
+		e.handleString(s)
 		return
 	}
 	if b == 0x1b {
@@ -1033,6 +1097,268 @@ func (e *Emulator) feedStringEsc(b byte) {
 		e.str = append(e.str, 0x1b, b)
 	}
 	e.state = stateString
+}
+
+func (e *Emulator) clearGraphicsLocked() {
+	e.graphics = nil
+	e.graphicBytes = 0
+	e.pendingG = nil
+}
+
+// Graphics returns a copy of inline terminal graphics currently stored.
+func (e *Emulator) Graphics() []Graphic {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := make([]Graphic, len(e.graphics))
+	for i, g := range e.graphics {
+		out[i] = g
+		out[i].Data = append([]byte(nil), g.Data...)
+	}
+	return out
+}
+
+// ClearGraphics removes every stored inline graphic.
+func (e *Emulator) ClearGraphics() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.clearGraphicsLocked()
+}
+
+// MouseMode reports the active DEC mouse tracking mode (0, 1000, 1002 or
+// 1003) and whether SGR extended encoding (1006) is enabled.
+func (e *Emulator) MouseMode() (mode int, sgr bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.mouseMode, e.mouseEncoding == 1006
+}
+
+// MouseReport encodes one mouse event for a terminal program that
+// requested mouse tracking. col and row are 1-based screen cells;
+// release is true for SGR release reports and legacy button releases.
+func MouseReport(button, col, row int, release, sgr bool) string {
+	if col < 1 {
+		col = 1
+	}
+	if row < 1 {
+		row = 1
+	}
+	if sgr {
+		final := "M"
+		if release {
+			final = "m"
+		}
+		return "\x1b[<" + strconv.Itoa(button) + ";" + strconv.Itoa(col) +
+			";" + strconv.Itoa(row) + final
+	}
+	if release {
+		button = 3
+	}
+	return string([]byte{0x1b, '[', 'M', byte(32 + button), byte(32 + col), byte(32 + row)})
+}
+
+// SelectionText returns the visible text between two screen cells
+// (zero-based, inclusive). Used by the pure-Go terminal selection layer.
+func (e *Emulator) SelectionText(r0, c0, r1, c1 int) string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	rows := e.visibleRows()
+	n := len(rows)
+	if n == 0 {
+		return ""
+	}
+	if r0 > r1 || (r0 == r1 && c0 > c1) {
+		r0, c0, r1, c1 = r1, c1, r0, c0
+	}
+	if r0 < 0 {
+		r0 = 0
+	}
+	if r1 >= n {
+		r1 = n - 1
+	}
+	if r0 >= n || r1 < 0 {
+		return ""
+	}
+	var b strings.Builder
+	for r := r0; r <= r1; r++ {
+		row := rows[r]
+		start, end := 0, len(row)
+		if r == r0 {
+			start = c0
+		}
+		if r == r1 {
+			end = c1 + 1
+		}
+		if start < 0 {
+			start = 0
+		}
+		if end > len(row) {
+			end = len(row)
+		}
+		if start > end {
+			start = end
+		}
+		line := rowText(row[start:end])
+		if r > r0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(line)
+	}
+	return b.String()
+}
+
+func (e *Emulator) handleOSC(s string) {
+	// iTerm2 inline image: OSC 1337;File=<args>:<base64>
+	if !strings.HasPrefix(s, "1337;File=") {
+		return
+	}
+	rest := strings.TrimPrefix(s, "1337;File=")
+	_, payload, ok := strings.Cut(rest, ":")
+	if !ok || payload == "" {
+		return
+	}
+	if len(payload) > (maxGraphicBytes*4/3)+16 {
+		return
+	}
+	raw, err := base64.StdEncoding.DecodeString(payload)
+	if err != nil {
+		return
+	}
+	mime, w, h, ok := inspectGraphic(raw)
+	if !ok {
+		return
+	}
+	e.addGraphicLocked(Graphic{Row: e.row, Col: e.col, Mime: mime, Width: w, Height: h, Data: raw})
+}
+
+func (e *Emulator) handleString(s string) {
+	// Kitty graphics protocol uses APC (ESC _ G ... ESC \).
+	var body string
+	switch {
+	case strings.HasPrefix(s, "G"):
+		body = s[1:]
+	case strings.HasPrefix(s, "_G"):
+		body = s[2:]
+	default:
+		return
+	}
+	e.handleKittyGraphics(body)
+}
+
+func (e *Emulator) handleKittyGraphics(body string) {
+	control, payload, _ := strings.Cut(body, ";")
+	kv := map[string]string{}
+	for _, part := range strings.Split(control, ",") {
+		k, v, ok := strings.Cut(part, "=")
+		if ok {
+			kv[k] = v
+		}
+	}
+	action := kv["a"]
+	if action == "d" {
+		if target := kv["i"]; target != "" {
+			id, _ := strconv.ParseUint(target, 10, 32)
+			e.deleteGraphicLocked(uint32(id))
+		} else {
+			e.clearGraphicsLocked()
+		}
+		return
+	}
+	more := kv["m"] == "1"
+	id64, _ := strconv.ParseUint(kv["i"], 10, 32)
+	id := uint32(id64)
+	if payload != "" {
+		if len(payload) > (maxGraphicBytes*4/3)+16 {
+			return
+		}
+		raw, err := base64.StdEncoding.DecodeString(payload)
+		if err != nil {
+			return
+		}
+		if e.pendingG == nil {
+			e.pendingG = &graphicUpload{id: id}
+		}
+		if len(e.pendingG.data)+len(raw) > maxGraphicBytes {
+			e.pendingG = nil
+			return
+		}
+		e.pendingG.data = append(e.pendingG.data, raw...)
+	}
+	if more {
+		return
+	}
+	if e.pendingG == nil {
+		return
+	}
+	up := e.pendingG
+	e.pendingG = nil
+	if action == "p" && len(up.data) == 0 {
+		return
+	}
+	mime, w, h, ok := inspectGraphic(up.data)
+	if !ok {
+		return
+	}
+	if id == 0 {
+		id = up.id
+	}
+	e.addGraphicLocked(Graphic{ID: id, Row: e.row, Col: e.col, Mime: mime, Width: w, Height: h, Data: up.data})
+}
+
+func (e *Emulator) deleteGraphicLocked(id uint32) {
+	kept := e.graphics[:0]
+	bytes := 0
+	for _, g := range e.graphics {
+		if g.ID == id {
+			continue
+		}
+		kept = append(kept, g)
+		bytes += len(g.Data)
+	}
+	e.graphics = kept
+	e.graphicBytes = bytes
+}
+
+func (e *Emulator) addGraphicLocked(g Graphic) {
+	if len(g.Data) == 0 || len(g.Data) > maxGraphicBytes {
+		return
+	}
+	for len(e.graphics) >= maxGraphics || e.graphicBytes+len(g.Data) > maxGraphicsBytes {
+		if len(e.graphics) == 0 {
+			return
+		}
+		e.graphicBytes -= len(e.graphics[0].Data)
+		e.graphics = e.graphics[1:]
+	}
+	e.graphics = append(e.graphics, g)
+	e.graphicBytes += len(g.Data)
+}
+
+func inspectGraphic(raw []byte) (mime string, w, h int, ok bool) {
+	if len(raw) < 12 {
+		return "", 0, 0, false
+	}
+	switch {
+	case raw[0] == 0x89 && string(raw[1:4]) == "PNG":
+		mime = "image/png"
+	case raw[0] == 0xff && raw[1] == 0xd8:
+		mime = "image/jpeg"
+	case string(raw[:4]) == "GIF8":
+		mime = "image/gif"
+	case string(raw[:4]) == "RIFF" && string(raw[8:12]) == "WEBP":
+		mime = "image/webp"
+	default:
+		return "", 0, 0, false
+	}
+	if mime == "image/webp" {
+		// WebP dimensions need not be decoded here; keep zero and rely
+		// on the payload size cap.
+		return mime, 0, 0, true
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(raw))
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
+		return "", 0, 0, false
+	}
+	return mime, cfg.Width, cfg.Height, true
 }
 
 func (e *Emulator) putRune(r rune) {

@@ -176,6 +176,35 @@ Local 显式传入带平台引号的 agy hook 命令。
   （`Open command palette`、`Past conversations`）；底栏为连接
   状态词（online 绿 / offline 琥珀 / 其余弱化）+ 主题切换 +
   设置入口。
+- **出站代理**：`ProxyMode` 持久化 `system`（默认）/`none`/`manual`，
+  手动模式只接受无 userinfo 的 `http`/`https`/`socks5` URL
+  （非空主机、无路径/查询/片段、≤2048 字节、无控制字符），错误
+  不回显 URL 或凭据；`localhost`、`*.localhost`、`127.0.0.1`、
+  `::1` 与其他回环地址始终直连。该设置同时驱动主机连接、健康
+  检查与桌面/移动应用更新检查（`AppUpdater.SetProxy`），保存后
+  立即生效。
+- **SSH 主机元数据**：仅在用户点击 `Discover SSH hosts` 时读取
+  宿主 OpenSSH 配置（256 KiB 常规文件上限）的 `Host`/`HostName`/`User`/`Port`，跳过通配符、
+  否定模式、`Match` 与 `Include`，不读取密钥文件、不访问网络；
+  发现的记录单独持久化（最多 64 条）并在列表中提供
+  `Fill connection form`，只预填主机名并保存 `pendingSSH` 元数据，
+  **不会自动连接或保存主机**；真实保存连接后把
+  `HostConfig.LastDiscovery` 作为只读展示信息关联到该主机。读取
+  失败只显示通用提示，不回显路径。移动端该能力不可用。
+- **设备保护与隐私幕**：`Keep awake while Amate is active` 通过宿主
+  注入的幂等租约获取器管理最多一个租约，仅在开启、在线/活动且
+  存在运行中会话时持有，空闲、离线、关闭、`stopWork` 或 `App.Close`
+  释放；获取失败时立即回滚开关与持久化设置并显示提示。
+  `Hide content when the app is in the background` 与移动端
+  `AppLockEnabled` 在进入后台/失去活动/挂起/锁屏时立即显示顶层
+  不透明隐私幕并锁定，解除锁定需要离主线程的设备认证（`Unlock`
+  失败/取消保留遮罩并显示错误）；锁定期间阻断快捷键，但**不调用
+  `stopWork`、不改变连接代次、不中断网络刷新/重连**。移动端首次
+  启动默认开启应用锁与后台隐私幕且只应用一次，之后尊重用户设置；
+  `Auto-lock after` 持久化 0–240 分钟并由宿主空闲时间驱动。
+  `Advanced → Server administration` 显示 daemon `HostInfo.Version`
+  与版本不匹配提示，并说明本地 daemon 升级跟随签名应用更新、
+  独立 `amated` 使用 `--version`/`--check-update`。
 
 ## 外壳布局（断点 `Wide(w)=w≥720`）
 
@@ -212,6 +241,15 @@ footer（顶边分隔线：左侧连接状态词，右侧主题切换与设置�
 host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
 向图标面板选择器 + 共享刷新 + 关闭，内容与宽屏检查器共享。
 
+**持久工作区布局**：`config.PaneLayout` 原子保存 split mode、0.25–0.75
+比例、两个稳定 pane slot 和 inspector side。命令面板可水平/垂直拆分、交换
+pane、把检查器移入 split、把任一 split pane 移回检查器、切换检查器左右侧，
+或恢复默认布局；拖动 divider 也持久化比例。宽屏布局仅在活动会话、在线且
+空间足够时显示；竖向 split 至少需要 440 DIP 高，横向 split 会为侧栏、工作区
+和未嵌入的检查器预留空间。小于 720 DIP 时继续使用现有单表面、Drawer 与
+Sheet；缩到窄屏不会改写保存值，回到宽屏后恢复 split。切换会话时按保存的
+slot 重新加载可见 pane。
+
 ## Chatbox 呈现与 Q&A 契约（`chat.go`、`chat_format.go`、`state.go`）
 
 - **代理提问与工具权限分离**：`select`/`confirm`/`input`/`editor`
@@ -233,7 +271,28 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   都清理待处理审批与 Needs You 状态，延迟回合结果在最后一个审批解决后恢复；
   Agy 新工作区的 workspace-trust 提示只显示非阻塞的 Terminal 引导，绝不替用户自动接受。
 - **Tool Permission**：显式显示 `Tool` 名称与格式化后的等宽参数/
-  命令预览（限高可滚动），再提供 `Allow`/`Deny`/`Cancel`。
+  命令预览（限高可滚动），再提供 `Allow`/`Deny`/`Cancel`；
+  拒绝时可填写 `Rejection reason (optional)` 并随决定发送；
+  工具权限另提供 `Allow for session`（`scope=session`）。
+- **问题表单（form）**：多字段问卷渲染为一个限高 `ScrollView` 表单，
+  字段标签带 `*` 标明必填；text/number 输入 `Enter` 等提交（
+  `OnSubmit`），select/multi/confirm 使用带选中态的可点选项按钮与
+  `Yes`/`No`，底部为 `Submit answers`/`Cancel`。客户端按与守护进程
+  一致的必填/数字规则做本地校验并内联显示错误，不发起无效请求；
+  单选项提交时归一化为 `value`，多选保留 `selected`；状态错误不阻塞
+  重试。390×600 窄屏下所有控件不超出视口宽度，确认行位于表单
+  `ScrollView` 折叠区时可滚动触达，提交/取消按钮保持可见。
+- **计划评审（plan_review）**：标题为 `Plan under review`，显示计划
+  Markdown，并提供 `Approve plan` 与 `Revision instructions` +
+  `Request revision`（以 `allow=false` 和修订文本回传）。
+- **有序队列 UI**：运行中发送保留 steer 语义；`Queue` 按钮（
+  `Queue this message for after the current turn`）将当前输入与待发图片
+  入队（走队列 API 而非 steer），队列区域显示等待数、暂停/恢复、每条消息的
+  编辑/删除与 `queue.changed` 快照；暂停时显示 `Paused` 与原因。入队失败恢复输入框文本并保留
+  错误；编辑失败保留编辑器与已输入文本、原队列项不变；编辑/分叉
+  失败均不关闭编辑器，成功后才清除。用户消息提供 `Edit & fork
+  message` 打开编辑分叉对话框，失败保留文本与错误，成功选中新会话；
+  随事件回放的迟到或重连队列快照以权威快照覆盖，避免重复条目。
 - **回答留痕**：任何提问或审批解决后，卡片不得凭空消失；时间线
   追加一条简洁的 `Answered`（或 `Cancelled`）记录，包含问题摘要
   （`Agent question`/`Tool permission` + 标题）与用户选择/决定。
@@ -411,9 +470,12 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   主机支持添加/编辑/删除/连接（`Active` 仅由 `connectedURL` 判
   定）与 `Test` 健康检查；测试结果按主机名回显 `Connected · N ms`
   （附真实延迟）或失败详情，不暴露令牌；删除主机会清理该端点的
-  上次工作目录记忆。`Advanced` 折叠区默认收起，包含外部编辑器/
+  上次工作目录记忆。其下依次是出站代理、SSH 主机元数据与设备
+  保护卡片（见“连接状态机与 Local 模式”）；`Advanced` 折叠区
+  默认收起，包含外部编辑器/
   文件管理器命令、`Open at login`、`Keep server running after quit`
-  与 `Server administration`（主机信息、重启/测试本地 daemon）。
+  与 `Server administration`（主机信息含 daemon 版本、重启/测试本地
+  daemon）。
 - **Appearance**：五套持久化主题 `github-dark`（默认）、
   `tokyo-night`、`catppuccin-mocha`、`gruvbox-dark`、
   `github-light`，每张主题卡带色块预览；点击即时调用
@@ -503,8 +565,8 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
 - **Sidebar**：分组/平铺（`SidebarGrouped`）、显示分支与状态
   徽章（`ShowBranchStatus`，隐藏时侧栏元信息只保留会话计数）、
   显示 Needs You 区块/手机顶栏提醒（`ShowNeedsYou`）与
-  `Reset split widths`（重置为 240/320）均即时生效、落盘并更新
-  几何；宽度记忆仍走原有 `PaneWidths`。
+  `Reset split widths`（恢复 240/320 并重置 `PaneLayout` 为单工作区、右检查器）
+  均即时生效、落盘并更新几何；宽度记忆仍走原有 `PaneWidths`。
 - **历史会话、命令面板与通知**：侧栏顶部 `Past conversations` 或
   `Ctrl/Cmd+Shift+O` 打开全部持久会话列表（含 `archived`，由
   `SearchSessions` 请求 `include_archived=1`），支持按标题/代理/目录/ID/
@@ -664,7 +726,14 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   UI 保持编辑内容并显示 `Overwrite anyway`（`force=true`）与 `Reload from disk`。
   代码视图使用 `editor.View`（`LanguageFor` + `LineNumbersOn` + `SoftWrap`，
   长行自动换行而不被右缘裁切），二进制/截断/
-  空目录提示完整，读取错误带 `Retry`。
+  空目录提示完整，读取错误带 `Retry`。Files 面板同一轮 `loadPane` 还会
+  刷新传输列表；桌面可选本地上传文件与下载目标，列表显示方向、路径、状态和
+  字节进度，可取消或从服务端偏移续传。上传遇到目标版本冲突时保留任务并显示
+  `Replace`/`Cancel transfer`，只有用户点击 Replace 才覆盖。移动端没有宿主文件
+  选择器时不显示失效的上传/下载入口。刷新、断开连接、切换连接代次和 App.Close
+  会取消本地传输与回环转发控制；仍活跃的上传由拥有它的 Backend 发出取消请求。
+  Files 面板另有 Loopback port forwards 区，配置主机侧目标端口与本地回环端口，
+  显示 probing/active/retrying/stopped 状态和非敏感错误，可停止或移除转发。
 - **Patch/Diff**：`patchView` 共用——`editor.ParsePatch` 逐文件
   出 hunks 时挂 `editor.DiffView`（unified，多文件各自挂标题），
   否则回退深色等宽文本。
@@ -716,9 +785,28 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   stream）隔离，其他输出或另一操作成功不会清除当前错误，只有同
   类型操作成功才清除；关闭终端时丢弃所有排队回调。标签 `×` 删除
   终端失败通过带 Retry 的持久 `actionErr` 显示，不静默吞错。
-  软键条（`Esc`/`Tab`/`Ctrl-C`/方向键/`Enter`/`Ctrl-L`）保持
-  ≥30 DIP 触控高度并支持横向滚动，回归测试
-  `TestPhoneTerminalControlsHaveComfortableTargets` 与
+  软键条（`Esc`/`Tab`/`Ctrl`/方向键/`Home`/`End`/`PgUp`/`PgDn`/`Ctrl-C`/
+  `Ctrl-D`/`Ctrl-L`/`Ctrl-U`/`Ctrl-W`/`Ctrl-Z`/`Enter`/`Backspace`）保持
+  ≥30 DIP 触控高度并支持横向滚动；`Ctrl` 为粘滞修饰键，输入单个字母后
+  发送对应控制字符并自动复位。纯 Go 终端支持有界 Kitty/OSC 1337 图形
+  （最多 8 张、单张 ≤512 KiB）并以解码缩略图显示，提供 Clear images；
+  支持 DEC 鼠标模式/上报编码与指针拖选单元格复制（`SelectionText`）；
+  程序启用鼠标追踪时指针按下/抬起改为向 PTY 转发 `MouseReport`
+  （SGR/legacy），关闭后恢复选择复制；查找/复制/焦点行为不回归。
+- **终端 IME 预编辑**：纯 Go 终端 composer 通过 `ObserveInput` 跟踪
+  `InputCompose`/`InputText`，组合文本只显示在 Composition 栏并可用
+  `Cancel composition` 或 Esc 取消，预编辑阶段绝不向 PTY 写入；提交后
+  由聚焦 `TextInput` 接收文本并在 Enter/Send 时发送，聊天 composer 的
+  应用级 IME 组合/提交行为保持不变。
+- **终端↔聊天交接**：聊天 composer 与终端上下文条提供交接入口，
+  客户端先保存快照（模式、活动标签/会话、composer 草稿、待发图片）
+  进入 negotiating；聊天与终端模式均显示 negotiating 的 Cancel handoff
+  条以及失败后的 Handoff failed + Dismiss 条；取消或准备失败则原样
+  回滚且不覆盖草稿/图片。
+  terminal→chat 捕获终端尾 40 行与 cwd 追加到未发送草稿（保留原草稿），
+  不自动发送且不关闭终端；chat→terminal 复用已有终端、创建 workspace
+  shell 或为 agy 挂载会话 PTY 后切到终端模式，成功后保留草稿与图片。
+  回归测试 `TestPhoneTerminalControlsHaveComfortableTargets` 与
   `TestCodeSurfacesWrapLongLines` 覆盖手机终端目标与代码换行。
 
 ### 文件、Git、终端与工作区扩展
@@ -728,7 +816,16 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   冲突时提供 Overwrite anyway 与 Reload from disk；未保存编辑计入退出保护。
 - **Git 分支与提交详情**：检查器加载本地/远端分支并支持切换/创建，
   History 行可点击查看逐文件 patch 与增删计数；分支名与 hash 在 daemon
-  侧校验并拒绝选项式参数。
+  侧校验并拒绝选项式参数。History 还显示纯 Go 计算的提交图（最多
+  500 行、12 条 lane 的合并/分支连接符），支持按 subject/hash/ref、
+  author 或 `YYYY-MM-DD` 日期过滤，以及从 30 条起按 30→500 增量加载并
+  去重合并，选择提交仍打开详情与逐文件 patch。
+- **运行配置**：Git 面板顶部列出仓库声明与 Git 本地覆盖的运行配置，
+  显示 Repo/Local 与 Unapproved/Trusted 徽标及实际命令/cwd/超时；
+  点击运行先显示确认面板（精确命令、cwd、来源与可选信任开关），绝不
+  自动执行。执行结果面板显示退出码、超时/取消/截断标记与有界输出并
+  可关闭；运行中可取消，`stopWork`/连接代次重置/`App.Close` 会取消活动
+  命令并清空状态。缺少 run-config 后端的旧测试/客户端不显示该面板。
 - **仓库 worktree 设置**：`.git/amate-worktree.json` 保存 include、setup、
   teardown；新 worktree 复制匹配文件并运行 setup，移除前运行 teardown，
   失败时保留 checkout 并提供 Remove without teardown。移除预览显示未提
@@ -745,10 +842,14 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   动作（含 `Cmd/Ctrl+F` 对话内查找），覆盖写入 `config.json` 的 `keybindings`
   （空字符串表示禁用）；启动时读取并注册，改动通过 `shortcutRev` 重建快捷键注册立即生效。
 - **聊天图片**：pi 会话输入栏支持附加 PNG/JPEG/GIF/WebP（8 MiB 限制），
-  待发送图片可移除；发送时经 `POST /api/v1/sessions/{id}/images` 校验并
+  待发送图片可移除；选图或剪贴板经 `NormalizePickedImage`/`StagePickedImage`
+  校验真实魔数、声明 MIME、尺寸 ≤8192px 与 PNG 完整解码，并把扩展名
+  规范化为检测格式；发送时经 `POST /api/v1/sessions/{id}/images` 校验并
   存储到 sessions/<id>/images，prompt 请求只携带附件 ID，daemon 转成 pi
-  RPC 的 `images` 图片块；用户消息事件带图片元数据，聊天内用
-  `ui.DecodeBitmap` 缓存渲染缩略图并可点击打开图片预览对话框。agy 会话
+  RPC 的 `images` 图片块；用户消息事件带图片元数据。聊天缩略图按会话 +
+  附件 ID 拉取，每连接最多 4 个并发请求，重连/关闭取消未完成请求且不
+  泄漏 goroutine；解码位图进入有界 LRU（48 条/估算 64 MiB，按像素成本
+  淘汰），失败显示可重试的占位并可点击打开图片预览对话框。agy 会话
   不显示附加按钮，daemon 对非 pi runtime 返回 unsupported。
 - **界面语言**：首次运行默认语言来自系统首选语言，只有用户显式选择才写入
   `Language`；所有界面字面量通过 `T`/`Tf` 或共享控件 helper 翻译；AST 测试

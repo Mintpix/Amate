@@ -6,8 +6,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"hash/crc32"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -146,5 +148,48 @@ func TestStoreImageValidationAndRoundTrip(t *testing.T) {
 	}
 	if _, _, err := st.loadImage("s-1", "../x"); err == nil {
 		t.Fatal("traversal image id accepted")
+	}
+}
+
+func TestImageValidationPNGNormalizationAndCorruption(t *testing.T) {
+	raw, err := base64.StdEncoding.DecodeString(tinyPNG)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Truncated PNG rejected despite valid magic.
+	if _, err := validateImageBytes(raw[:len(raw)-8], "image/png"); err == nil {
+		t.Fatal("truncated PNG accepted")
+	}
+	// Forged IHDR dimensions rejected before decode allocates pixels.
+	huge := append([]byte(nil), raw...)
+	binary.BigEndian.PutUint32(huge[16:20], 9000)
+	binary.BigEndian.PutUint32(huge[20:24], 1)
+	crc := crc32.ChecksumIEEE(huge[12:29])
+	binary.BigEndian.PutUint32(huge[29:33], crc)
+	if _, err := validateImageBytes(huge, "image/png"); err == nil {
+		t.Fatal("oversized-dimension PNG accepted")
+	}
+	// Name normalization: path stripped and extension matches detected format.
+	if got := normalizeImageName("../../dir/photo.jpg", "image/png"); got != "photo.png" {
+		t.Fatalf("normalized name = %q", got)
+	}
+	if got := normalizeImageName("   ", "image/jpeg"); got != "image.jpg" {
+		t.Fatalf("empty name = %q", got)
+	}
+	st, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	att, err := st.saveImage("s-1", "../shot.jpg", "image/png", tinyPNG)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if att.Name != "shot.png" || att.MimeType != "image/png" {
+		t.Fatalf("stored normalized attachment = %+v", att)
+	}
+	// Existing round-trip keeps the original payload bytes.
+	_, loaded, err := st.loadImage("s-1", att.ID)
+	if err != nil || len(loaded) != len(raw) {
+		t.Fatalf("loaded len=%d err=%v", len(loaded), err)
 	}
 }

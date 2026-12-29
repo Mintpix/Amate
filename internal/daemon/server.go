@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"amate/internal/protocol"
@@ -22,17 +23,41 @@ import (
 
 // Server is the amated HTTP/SSE API surface.
 type Server struct {
-	mgr   *Manager
-	token string
-	mux   *http.ServeMux
-	start time.Time
+	mgr          *Manager
+	token        string
+	mux          *http.ServeMux
+	start        time.Time
+	transfers    *transferManager
+	tunnels      *tunnelManager
+	runs         *runConfigManager
+	runTrustMu   sync.Mutex
+	runTrustPath string
 }
 
 // NewServer builds the handler. An empty token disables auth.
 func NewServer(mgr *Manager, token string) *Server {
-	s := &Server{mgr: mgr, token: token, mux: http.NewServeMux(), start: time.Now()}
+	transfers := newTransferManager("")
+	if mgr != nil && mgr.transfers != nil {
+		transfers = mgr.transfers
+	}
+	runs, trustPath := newServerRunConfig(mgr)
+	s := &Server{
+		mgr: mgr, token: token, mux: http.NewServeMux(), start: time.Now(),
+		transfers: transfers, tunnels: newTunnelManager(), runs: runs, runTrustPath: trustPath,
+	}
 	s.routes()
 	return s
+}
+
+// Close releases active transfer staging files and hijacked tunnels.
+func (s *Server) Close() {
+	if s.transfers != nil {
+		s.transfers.close()
+	}
+	if s.tunnels != nil {
+		s.tunnels.closeAll()
+	}
+	s.runs.close()
 }
 
 // Handler returns the root handler with auth applied.
@@ -113,6 +138,11 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/sessions/{id}/events", s.sessionEvents)
 	s.mux.HandleFunc("GET /api/v1/sessions/{id}/stream", s.sessionStream)
 	s.mux.HandleFunc("POST /api/v1/sessions/{id}/prompt", s.sendPrompt)
+	s.mux.HandleFunc("POST /api/v1/sessions/{id}/queue", s.enqueuePrompt)
+	s.mux.HandleFunc("PUT /api/v1/sessions/{id}/queue/{itemID}", s.editQueuedMessage)
+	s.mux.HandleFunc("DELETE /api/v1/sessions/{id}/queue/{itemID}", s.removeQueuedMessage)
+	s.mux.HandleFunc("POST /api/v1/sessions/{id}/queue/pause", s.pauseQueue)
+	s.mux.HandleFunc("POST /api/v1/sessions/{id}/fork", s.forkSession)
 	s.mux.HandleFunc("POST /api/v1/sessions/{id}/images", s.uploadImage)
 	s.mux.HandleFunc("GET /api/v1/sessions/{id}/images/{imageID}", s.getImage)
 	s.mux.HandleFunc("POST /api/v1/sessions/{id}/abort", s.abortSession)
@@ -130,12 +160,23 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/v1/sessions/{id}/git/unstage", s.gitUnstage)
 	s.mux.HandleFunc("POST /api/v1/sessions/{id}/git/discard", s.gitDiscard)
 	s.mux.HandleFunc("POST /api/v1/sessions/{id}/git/commit", s.gitCommit)
+	s.mux.HandleFunc("GET /api/v1/sessions/{id}/run-configs", s.runConfigs)
+	s.mux.HandleFunc("POST /api/v1/sessions/{id}/run-configs/run", s.runConfigRun)
 	s.mux.HandleFunc("GET /api/v1/sessions/{id}/files/tree", s.filesTree)
 	s.mux.HandleFunc("GET /api/v1/sessions/{id}/files/read", s.filesRead)
 	s.mux.HandleFunc("PUT /api/v1/sessions/{id}/files/write", s.filesWrite)
 	s.mux.HandleFunc("POST /api/v1/sessions/{id}/files/mkdir", s.filesMkdir)
 	s.mux.HandleFunc("POST /api/v1/sessions/{id}/files/rename", s.filesRename)
 	s.mux.HandleFunc("DELETE /api/v1/sessions/{id}/files/delete", s.filesDelete)
+	s.mux.HandleFunc("POST /api/v1/sessions/{id}/files/transfers", s.transferInit)
+	s.mux.HandleFunc("GET /api/v1/sessions/{id}/files/transfers", s.transferList)
+	s.mux.HandleFunc("GET /api/v1/sessions/{id}/files/transfers/{tid}", s.transferGet)
+	s.mux.HandleFunc("PUT /api/v1/sessions/{id}/files/transfers/{tid}/chunk", s.transferChunk)
+	s.mux.HandleFunc("POST /api/v1/sessions/{id}/files/transfers/{tid}/commit", s.transferCommit)
+	s.mux.HandleFunc("DELETE /api/v1/sessions/{id}/files/transfers/{tid}", s.transferCancel)
+	s.mux.HandleFunc("GET /api/v1/sessions/{id}/files/transfers/{tid}/content", s.transferContent)
+	s.mux.HandleFunc("GET /api/v1/port-forwards/probe", s.portForwardProbe)
+	s.mux.HandleFunc("GET /api/v1/port-forwards/tunnel", s.portForwardTunnel)
 	s.mux.HandleFunc("GET /api/v1/sessions/{id}/pty/stream", s.sessionPTYStream)
 	s.mux.HandleFunc("POST /api/v1/sessions/{id}/pty/input", s.sessionPTYInput)
 	s.mux.HandleFunc("POST /api/v1/sessions/{id}/pty/resize", s.sessionPTYResize)
@@ -283,16 +324,12 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 {
 		limit = 50
 	}
-	if limit > 200 {
-		limit = 200
-	}
+	limit = min(limit, 200)
 	if offset > total {
 		offset = total
 	}
 	end := offset + limit
-	if end > total {
-		end = total
-	}
+	end = min(end, total)
 	sessions = sessions[offset:end]
 	if sessions == nil {
 		sessions = []protocol.SessionInfo{}
@@ -584,6 +621,70 @@ func (s *Server) sendPrompt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) enqueuePrompt(w http.ResponseWriter, r *http.Request) {
+	var req protocol.QueuePromptRequest
+	if err := s.decode(r, &req); err != nil || (req.Message == "" && len(req.Images) == 0) {
+		s.err(w, http.StatusBadRequest, "message required")
+		return
+	}
+	item, err := s.mgr.EnqueuePrompt(r.Context(), r.PathValue("id"), req)
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	s.writeJSON(w, http.StatusOK, item)
+}
+
+func (s *Server) editQueuedMessage(w http.ResponseWriter, r *http.Request) {
+	var req protocol.EditQueuedMessageRequest
+	if err := s.decode(r, &req); err != nil {
+		s.err(w, http.StatusBadRequest, "bad body: "+err.Error())
+		return
+	}
+	if err := s.mgr.EditQueuedMessage(r.Context(), r.PathValue("id"), r.PathValue("itemID"), req.Message); err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	s.writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) removeQueuedMessage(w http.ResponseWriter, r *http.Request) {
+	if err := s.mgr.RemoveQueuedMessage(r.Context(), r.PathValue("id"), r.PathValue("itemID")); err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	s.writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) pauseQueue(w http.ResponseWriter, r *http.Request) {
+	var req protocol.QueueControlRequest
+	if err := s.decode(r, &req); err != nil {
+		s.err(w, http.StatusBadRequest, "bad body: "+err.Error())
+		return
+	}
+	if err := s.mgr.PauseQueue(r.Context(), r.PathValue("id"), req.Paused, req.Reason); err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	s.writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) forkSession(w http.ResponseWriter, r *http.Request) {
+	var req protocol.ForkSessionRequest
+	if r.Body != nil {
+		if err := s.decode(r, &req); err != nil && !errors.Is(err, io.EOF) {
+			s.err(w, http.StatusBadRequest, "bad body: "+err.Error())
+			return
+		}
+	}
+	info, err := s.mgr.ForkSession(r.Context(), r.PathValue("id"), req)
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	s.writeJSON(w, http.StatusOK, info)
 }
 
 func (s *Server) abortSession(w http.ResponseWriter, r *http.Request) {

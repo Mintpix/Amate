@@ -49,6 +49,12 @@ func (a *App) refreshSessions(gen int, b Backend) {
 				}
 				list[i] = info
 				th.Info = info
+				if th.LastSeq() <= info.LastSeq {
+					// Session metadata is the durable queue source; adopt
+					// it when the list snapshot is at least as new as the
+					// events already folded into the thread.
+					th.SetQueueFromInfo(info)
+				}
 			}
 			if tv := a.views[info.ID]; tv != nil {
 				a.syncThread(tv)
@@ -56,6 +62,7 @@ func (a *App) refreshSessions(gen int, b Backend) {
 			a.maybeNotifySession(th.Info)
 		}
 		a.sessions.Set(list)
+		a.syncKeepAwake()
 		for id := range a.threads {
 			if seen[id] || a.retainedHistory[id] {
 				continue
@@ -205,6 +212,12 @@ func (a *App) selectSession(id string) {
 	a.drawerOpen.Set(false)
 	a.sheetOpen.Set(false)
 	a.approvalIn = map[string]*ui.Signal[string]{}
+	a.approvalForms = map[string]*approvalFormState{}
+	a.approvalReason = map[string]*ui.Signal[string]{}
+	a.forkOpen.Set(false)
+	a.forkErr.Set("")
+	a.queueEditID.Set("")
+	a.queueErr.Set("")
 	a.inspSeq++
 	a.ptySeq++
 	a.gitSeq++
@@ -232,15 +245,10 @@ func (a *App) selectSession(id string) {
 	if a.sessionReadOnly(id) {
 		a.terminalWorkspace(id).Mode.Set(0)
 	}
-	// Keep the open inspector across session switches,
-	// downgrading a stale PTY pane to Git, then reload the actually
-	// open pane for the new session.
+	// Keep the open inspector and saved split surfaces across session
+	// switches, downgrading stale PTY panes before reloading their data.
 	a.prunePanes()
-	if p := a.inspector.Peek(); p != paneNone {
-		a.loadPane(p)
-	} else if a.sheetOpen.Peek() && a.sheetPane.Peek() != paneNone {
-		a.loadPane(a.sheetPane.Peek())
-	}
+	a.reloadWorkspacePanes()
 	if a.backend != nil {
 		delete(a.historyReplayReady, id)
 		a.threadsVer.Set(a.threadsVer.Peek() + 1)
@@ -298,6 +306,7 @@ func (a *App) replayAndStream(gen int, b Backend, th *SessionThread, sctx contex
 				}
 				a.clearActionErrorScope("stream:" + sid)
 				a.syncThreadByID(sid)
+				a.syncKeepAwake()
 				a.restoreReadingPosition(sid)
 				a.threadsVer.Set(a.threadsVer.Peek() + 1)
 				return
@@ -368,6 +377,7 @@ func (a *App) streamLoop(gen int, b Backend, th *SessionThread, sid string, ctx 
 					a.noteLiveEvent(sid, ev, beforeItems)
 					a.clearActionErrorScope("stream:" + sid)
 					a.syncThreadByID(sid)
+					a.syncKeepAwake()
 					if ev.Type == protocol.EventTurnDone || ev.Type == protocol.EventTurnError ||
 						ev.Type == protocol.EventStatusChanged {
 						a.queueChangeRefresh(gen, b)
@@ -522,6 +532,7 @@ func (a *App) createSession() {
 		}
 		a.sessionsSeq++
 		a.sessions.Set(list)
+		a.syncKeepAwake()
 		if th := a.threads[info.ID]; th != nil {
 			th.Info = info
 		} else {
@@ -638,6 +649,7 @@ func (a *App) archiveSession(id string) {
 		}
 		a.sessionsSeq++
 		a.sessions.Set(out)
+		a.syncKeepAwake()
 		a.threadsVer.Set(a.threadsVer.Peek() + 1)
 		a.sessionsVer.Set(a.sessionsVer.Peek() + 1)
 	}
@@ -679,6 +691,7 @@ func (a *App) restoreActive() {
 		}
 		a.sessionsSeq++
 		a.sessions.Set(list)
+		a.syncKeepAwake()
 		a.threadsVer.Set(a.threadsVer.Peek() + 1)
 		a.sessionsVer.Set(a.sessionsVer.Peek() + 1)
 	}
@@ -741,6 +754,7 @@ func (a *App) resumeActive() {
 		}
 		a.sessionsSeq++
 		a.sessions.Set(list)
+		a.syncKeepAwake()
 		a.threadsVer.Set(a.threadsVer.Peek() + 1)
 		a.sessionsVer.Set(a.sessionsVer.Peek() + 1)
 		if _, ok := a.drafts[id]; !ok {
@@ -861,6 +875,7 @@ func (a *App) deleteSession(id string) {
 		a.needsYou.Set(filtered)
 		a.sessionsSeq++
 		a.sessions.Set(list)
+		a.syncKeepAwake()
 		a.threadsVer.Set(a.threadsVer.Peek() + 1)
 		a.sessionsVer.Set(a.sessionsVer.Peek() + 1)
 		if a.backend != nil {
@@ -1101,6 +1116,8 @@ func (a *App) resolveApproval(req *protocol.ApprovalRequest, dec protocol.Resolv
 			a.syncThreadByID(target)
 		}
 		delete(a.approvalIn, reqID)
+		delete(a.approvalForms, reqID)
+		delete(a.approvalReason, reqID)
 		if a.backend != nil {
 			a.refreshNeedsYou(a.connGen, a.backend)
 		}

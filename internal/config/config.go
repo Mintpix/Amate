@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -28,12 +29,26 @@ import (
 	"amate/internal/hostpath"
 )
 
+// SSHHostRecord is a discovered OpenSSH host metadata entry. It is intentionally
+// separate from HostConfig and never persists credentials or key paths.
+type SSHHostRecord struct {
+	Alias          string `json:"alias"`
+	HostName       string `json:"host_name,omitempty"`
+	User           string `json:"user,omitempty"`
+	Port           string `json:"port,omitempty"`
+	Source         string `json:"source,omitempty"`
+	LastDiscovered string `json:"last_discovered,omitempty"`
+}
+
 // HostConfig is one saved LAN daemon endpoint.
 type HostConfig struct {
 	ID    string `json:"id"`
 	Name  string `json:"name"`
 	URL   string `json:"url"`
 	Token string `json:"token,omitempty"`
+	// LastDiscovery is display-only metadata for the last explicit SSH
+	// metadata discovery that prefilled this host; it is never used as auth.
+	LastDiscovery *SSHHostRecord `json:"last_discovery,omitempty"`
 }
 
 // WorkspaceConfig is one sidebar workspace folder: a host path the
@@ -44,6 +59,101 @@ type WorkspaceConfig struct {
 	Name      string `json:"name,omitempty"`
 	Collapsed bool   `json:"collapsed,omitempty"`
 	Pinned    bool   `json:"pinned,omitempty"`
+}
+
+// PaneLayout stores the optional two-surface workspace split. Slots use
+// stable names so saved layouts survive changes to the UI implementation.
+type PaneLayout struct {
+	Split         string    `json:"split,omitempty"`
+	Ratio         float32   `json:"ratio,omitempty"`
+	Slots         [2]string `json:"slots,omitempty"`
+	InspectorSide string    `json:"inspector_side,omitempty"`
+}
+
+// DefaultPaneLayout returns the unsplit, right-inspector layout.
+func DefaultPaneLayout() PaneLayout {
+	return PaneLayout{Split: "none", Ratio: 0.5, Slots: [2]string{"chat", "terminal"}, InspectorSide: "right"}
+}
+
+// Normalize clamps saved layout values to the supported set.
+func (p PaneLayout) Normalize() PaneLayout {
+	defaults := DefaultPaneLayout()
+	switch p.Split {
+	case "", "none":
+		p.Split = "none"
+	case "horizontal", "vertical":
+	default:
+		p.Split = "none"
+	}
+	if p.Ratio == 0 {
+		p.Ratio = defaults.Ratio
+	} else if math.IsNaN(float64(p.Ratio)) || math.IsInf(float64(p.Ratio), 0) {
+		p.Ratio = defaults.Ratio
+	} else {
+		p.Ratio = max(float32(0.25), min(float32(0.75), p.Ratio))
+	}
+	validSlot := func(slot string) bool {
+		switch slot {
+		case "chat", "terminal", "files", "git", "diff", "brief", "pty":
+			return true
+		default:
+			return false
+		}
+	}
+	if !validSlot(p.Slots[0]) || !validSlot(p.Slots[1]) || p.Slots[0] == p.Slots[1] {
+		p.Slots = defaults.Slots
+	}
+	switch p.InspectorSide {
+	case "", "right":
+		p.InspectorSide = "right"
+	case "left":
+	default:
+		p.InspectorSide = "right"
+	}
+	return p
+}
+
+// ProxyModeNormalized returns the supported outbound proxy mode.
+func ProxyModeNormalized(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "none":
+		return "none"
+	case "manual":
+		return "manual"
+	default:
+		return "system"
+	}
+}
+
+// ValidateProxy validates and normalizes outbound proxy settings without
+// echoing secret material in errors.
+func ValidateProxy(mode, rawURL string) (string, string, error) {
+	mode = ProxyModeNormalized(mode)
+	rawURL = strings.TrimSpace(rawURL)
+	if mode != "manual" {
+		return mode, "", nil
+	}
+	if rawURL == "" {
+		return mode, "", errors.New("manual proxy requires a URL")
+	}
+	if len(rawURL) > 2048 || strings.ContainsAny(rawURL, "\x00\r\n\t") {
+		return mode, "", errors.New("proxy URL is invalid")
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return mode, "", errors.New("proxy URL is invalid")
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" && scheme != "socks5" {
+		return mode, "", errors.New("proxy URL must use http, https, or socks5")
+	}
+	if u.Hostname() == "" || u.User != nil {
+		return mode, "", errors.New("proxy URL must contain a host and no credentials")
+	}
+	if u.Path != "" && u.Path != "/" || u.RawQuery != "" || u.Fragment != "" {
+		return mode, "", errors.New("proxy URL must not contain a path, query, or fragment")
+	}
+	return mode, rawURL, nil
 }
 
 // EditorConfig is one external editor command configured by the user.
@@ -66,6 +176,7 @@ type Config struct {
 	ReduceMotion      bool              `json:"reduce_motion,omitempty"`
 	SidebarWidth      float32           `json:"sidebar_width,omitempty"`
 	InspectorWidth    float32           `json:"inspector_width,omitempty"`
+	PaneLayout        PaneLayout        `json:"pane_layout,omitzero"`
 	SidebarFlat       bool              `json:"sidebar_flat,omitempty"`
 	HideNeedsYou      bool              `json:"hide_needs_you,omitempty"`
 	HideNotifications bool              `json:"hide_notifications,omitempty"`
@@ -94,16 +205,24 @@ type Config struct {
 	ReadSeqs          map[string]int64 `json:"read_seqs,omitempty"`
 	DisableAutoUpdate bool             `json:"disable_auto_update_check,omitempty"`
 
-	TerminalShell      string            `json:"terminal_shell,omitempty"`
-	TerminalFontFamily string            `json:"terminal_font_family,omitempty"`
-	OptionAsMeta       bool              `json:"option_as_meta,omitempty"`
-	CopyOnSelect       bool              `json:"copy_on_select,omitempty"`
-	Editors            []EditorConfig    `json:"editors,omitempty"`
-	FileManagerOpen    string            `json:"file_manager_open,omitempty"`
-	FileManagerReveal  string            `json:"file_manager_reveal,omitempty"`
-	Keybindings        map[string]string `json:"keybindings,omitempty"`
-	OpenAtLogin        bool              `json:"open_at_login,omitempty"`
-	KeepServerRunning  bool              `json:"keep_server_running,omitempty"`
+	TerminalShell          string            `json:"terminal_shell,omitempty"`
+	TerminalFontFamily     string            `json:"terminal_font_family,omitempty"`
+	OptionAsMeta           bool              `json:"option_as_meta,omitempty"`
+	CopyOnSelect           bool              `json:"copy_on_select,omitempty"`
+	Editors                []EditorConfig    `json:"editors,omitempty"`
+	FileManagerOpen        string            `json:"file_manager_open,omitempty"`
+	FileManagerReveal      string            `json:"file_manager_reveal,omitempty"`
+	Keybindings            map[string]string `json:"keybindings,omitempty"`
+	OpenAtLogin            bool              `json:"open_at_login,omitempty"`
+	KeepServerRunning      bool              `json:"keep_server_running,omitempty"`
+	ProxyMode              string            `json:"proxy_mode,omitempty"` // system | none | manual
+	ProxyURL               string            `json:"proxy_url,omitempty"`  // manual http/https/socks5 endpoint
+	SSHHosts               []SSHHostRecord   `json:"ssh_hosts,omitempty"`
+	KeepAwake              bool              `json:"keep_awake,omitempty"`
+	AppLockEnabled         bool              `json:"app_lock_enabled,omitempty"`
+	AutoLockMinutes        int               `json:"auto_lock_minutes,omitempty"`
+	PrivacyOnBackground    bool              `json:"privacy_on_background,omitempty"`
+	PrivacyDefaultsApplied bool              `json:"privacy_defaults_applied,omitempty"`
 }
 
 // Canonical theme scheme keys. Legacy "dark"/"light" remain accepted
@@ -961,10 +1080,163 @@ func (s *Store) ResetPreferences() error {
 		readSeqs := c.ReadSeqs
 		hosts := append([]HostConfig(nil), c.Hosts...)
 		workspaces := append([]WorkspaceConfig(nil), c.Workspaces...)
+		sshHosts := append([]SSHHostRecord(nil), c.SSHHosts...)
+		privacyDefaults := c.PrivacyDefaultsApplied
 		active := c.ActiveHostID
 		*c = Config{Hosts: hosts, Workspaces: workspaces, ActiveHostID: active,
-			LastCwds: last, LastSessions: lastSessions, Drafts: drafts, ReadSeqs: readSeqs}
+			LastCwds: last, LastSessions: lastSessions, Drafts: drafts, ReadSeqs: readSeqs,
+			SSHHosts: sshHosts, PrivacyDefaultsApplied: privacyDefaults}
 	})
+}
+
+// Proxy returns normalized outbound proxy settings. Invalid saved manual
+// URLs fall back to system mode instead of leaking into requests.
+func (s *Store) Proxy() (mode, proxyURL string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	mode = ProxyModeNormalized(s.cfg.ProxyMode)
+	if mode != "manual" {
+		return mode, ""
+	}
+	validMode, validURL, err := ValidateProxy(mode, s.cfg.ProxyURL)
+	if err != nil {
+		return "system", ""
+	}
+	return validMode, validURL
+}
+
+// SetProxy validates and persists outbound proxy settings.
+func (s *Store) SetProxy(mode, proxyURL string) error {
+	mode, proxyURL, err := ValidateProxy(mode, proxyURL)
+	if err != nil {
+		return err
+	}
+	return s.update(func(c *Config) {
+		c.ProxyMode = mode
+		c.ProxyURL = proxyURL
+	})
+}
+
+// AddSSHHost records explicit SSH metadata discovery for replay in the
+// Connections panel. Records are metadata-only and never saved as HostConfigs.
+func (s *Store) AddSSHHost(rec SSHHostRecord) error {
+	rec.Alias = strings.TrimSpace(rec.Alias)
+	if rec.Alias == "" {
+		return nil
+	}
+	return s.update(func(c *Config) {
+		out := make([]SSHHostRecord, 0, len(c.SSHHosts)+1)
+		for _, h := range c.SSHHosts {
+			if h.Alias != rec.Alias || h.HostName != rec.HostName || h.User != rec.User || h.Port != rec.Port {
+				out = append(out, h)
+			}
+		}
+		out = append([]SSHHostRecord{rec}, out...)
+		if len(out) > 64 {
+			out = out[:64]
+		}
+		c.SSHHosts = out
+	})
+}
+
+// SSHHosts returns persisted metadata-only SSH discoveries.
+func (s *Store) SSHHosts() []SSHHostRecord {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]SSHHostRecord(nil), s.cfg.SSHHosts...)
+}
+
+// SetHostDiscovery stores display-only discovery metadata on a saved host.
+func (s *Store) SetHostDiscovery(hostID string, rec *SSHHostRecord) error {
+	if hostID == "" {
+		return nil
+	}
+	return s.update(func(c *Config) {
+		for i := range c.Hosts {
+			if c.Hosts[i].ID == hostID {
+				c.Hosts[i].LastDiscovery = rec
+				return
+			}
+		}
+	})
+}
+
+// KeepAwake reports whether the host should prevent sleep while active.
+func (s *Store) KeepAwake() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cfg.KeepAwake
+}
+
+// SetKeepAwake persists the keep-awake preference.
+func (s *Store) SetKeepAwake(v bool) error {
+	return s.update(func(c *Config) { c.KeepAwake = v })
+}
+
+// AutoLockMinutes returns the configured app-lock inactivity timeout.
+func (s *Store) AutoLockMinutes() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return normalizeAutoLock(s.cfg.AutoLockMinutes)
+}
+
+// SetAutoLockMinutes persists the app-lock timeout (0 disables timed lock).
+func (s *Store) SetAutoLockMinutes(v int) error {
+	return s.update(func(c *Config) { c.AutoLockMinutes = normalizeAutoLock(v) })
+}
+
+func normalizeAutoLock(v int) int {
+	if v < 0 {
+		return 0
+	}
+	if v > 240 {
+		return 240
+	}
+	return v
+}
+
+// AppLockEnabled reports whether the biometric/passcode curtain is enabled.
+func (s *Store) AppLockEnabled() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cfg.AppLockEnabled
+}
+
+// SetAppLockEnabled persists the application lock preference.
+func (s *Store) SetAppLockEnabled(v bool) error {
+	return s.update(func(c *Config) { c.AppLockEnabled = v })
+}
+
+// ApplyInitialPrivacyDefaults enables mobile app lock and background masking
+// once on first launch, preserving later user changes.
+func (s *Store) ApplyInitialPrivacyDefaults() error {
+	s.mu.Lock()
+	applied := s.cfg.PrivacyDefaultsApplied
+	s.mu.Unlock()
+	if applied {
+		return nil
+	}
+	return s.update(func(c *Config) {
+		if c.PrivacyDefaultsApplied {
+			return
+		}
+		c.AppLockEnabled = true
+		c.PrivacyOnBackground = true
+		c.PrivacyDefaultsApplied = true
+	})
+}
+
+// PrivacyOnBackground reports whether content protection/masking is enabled
+// whenever the app is not active.
+func (s *Store) PrivacyOnBackground() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cfg.PrivacyOnBackground
+}
+
+// SetPrivacyOnBackground persists background privacy masking.
+func (s *Store) SetPrivacyOnBackground(v bool) error {
+	return s.update(func(c *Config) { c.PrivacyOnBackground = v })
 }
 
 func hostKeyForURL(raw string) string {
@@ -1002,6 +1274,29 @@ func (s *Store) SetPaneWidths(sidebar, inspector float32) error {
 	return s.update(func(c *Config) {
 		c.SidebarWidth = sidebar
 		c.InspectorWidth = inspector
+	})
+}
+
+// PaneLayout returns the saved layout with unsupported values normalized.
+func (s *Store) PaneLayout() PaneLayout {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cfg.PaneLayout.Normalize()
+}
+
+// SetPaneLayout persists a normalized workspace pane layout.
+func (s *Store) SetPaneLayout(layout PaneLayout) error {
+	layout = layout.Normalize()
+	return s.update(func(c *Config) { c.PaneLayout = layout })
+}
+
+// SetPaneLayoutRatio persists the current divider position without changing
+// the split direction or slot assignment.
+func (s *Store) SetPaneLayoutRatio(ratio float32) error {
+	return s.update(func(c *Config) {
+		layout := c.PaneLayout.Normalize()
+		layout.Ratio = ratio
+		c.PaneLayout = layout.Normalize()
 	})
 }
 

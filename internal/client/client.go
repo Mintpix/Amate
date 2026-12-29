@@ -91,6 +91,10 @@ func (e *HTTPError) IsUnauthorized() bool {
 }
 
 func (c *Client) doJSON(ctx context.Context, method, path string, reqBody, out any) error {
+	return c.doJSONWithHTTP(ctx, c.httpClient(), method, path, reqBody, out)
+}
+
+func (c *Client) doJSONWithHTTP(ctx context.Context, hc *http.Client, method, path string, reqBody, out any) error {
 	var bodyReader io.Reader
 	if reqBody != nil {
 		data, err := json.Marshal(reqBody)
@@ -109,7 +113,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, reqBody, out a
 	if c.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.Token)
 	}
-	resp, err := c.httpClient().Do(req)
+	resp, err := hc.Do(req)
 	if err != nil {
 		return err
 	}
@@ -359,6 +363,39 @@ func (c *Client) SendPrompt(ctx context.Context, id, message string, steer bool)
 func (c *Client) SendPromptImages(ctx context.Context, id, message string, steer bool, images []protocol.ImageAttachment) error {
 	return c.doJSON(ctx, http.MethodPost, "/api/v1/sessions/"+url.PathEscape(id)+"/prompt",
 		protocol.SendPromptRequest{Message: message, Steer: steer, Images: images}, nil)
+}
+
+// EnqueuePrompt appends one prompt to the session's ordered queue.
+func (c *Client) EnqueuePrompt(ctx context.Context, id string, req protocol.QueuePromptRequest) (protocol.QueuedMessage, error) {
+	var out protocol.QueuedMessage
+	err := c.doJSON(ctx, http.MethodPost, "/api/v1/sessions/"+url.PathEscape(id)+"/queue", req, &out)
+	return out, err
+}
+
+// EditQueuedMessage replaces the text of one queued prompt.
+func (c *Client) EditQueuedMessage(ctx context.Context, id, itemID, message string) error {
+	path := "/api/v1/sessions/" + url.PathEscape(id) + "/queue/" + url.PathEscape(itemID)
+	return c.doJSON(ctx, http.MethodPut, path, protocol.EditQueuedMessageRequest{Message: message}, nil)
+}
+
+// RemoveQueuedMessage deletes one queued prompt.
+func (c *Client) RemoveQueuedMessage(ctx context.Context, id, itemID string) error {
+	path := "/api/v1/sessions/" + url.PathEscape(id) + "/queue/" + url.PathEscape(itemID)
+	return c.doJSON(ctx, http.MethodDelete, path, nil, nil)
+}
+
+// PauseQueue pauses or resumes automatic queue dispatch.
+func (c *Client) PauseQueue(ctx context.Context, id string, paused bool, reason string) error {
+	path := "/api/v1/sessions/" + url.PathEscape(id) + "/queue/pause"
+	return c.doJSON(ctx, http.MethodPost, path, protocol.QueueControlRequest{Paused: paused, Reason: reason}, nil)
+}
+
+// ForkSession starts a new session from one user message of an existing
+// session, optionally replacing its text.
+func (c *Client) ForkSession(ctx context.Context, id string, req protocol.ForkSessionRequest) (protocol.SessionInfo, error) {
+	var out protocol.SessionInfo
+	err := c.doJSON(ctx, http.MethodPost, "/api/v1/sessions/"+url.PathEscape(id)+"/fork", req, &out)
+	return out, err
 }
 
 // UploadImage validates and stores one base64 image for a session.

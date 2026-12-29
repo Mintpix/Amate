@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"amate/internal/protocol"
+	"amate/internal/version"
 )
 
 // Manager owns live sessions: it constructs SessionRuntimes, persists
@@ -28,6 +29,10 @@ import (
 type Manager struct {
 	store *Store
 	opts  ManagerOptions
+
+	// transfers is shared with Server so Manager.Close also removes any
+	// unfinished upload staging files.
+	transfers *transferManager
 
 	// checkoutMu serializes new session checkout setup/registration with
 	// managed worktree removal so cleanup cannot race a session start.
@@ -113,7 +118,13 @@ type managedSession struct {
 	// appends, status updates, and meta writes relative to each other.
 	evMu sync.Mutex
 	// pending maps approval request ID → request for needs-you.
-	pending     map[string]*protocol.ApprovalRequest
+	pending map[string]*protocol.ApprovalRequest
+	// approvedTools records tool names the user allowed for the rest of
+	// this session (approval scope "session").
+	approvedTools map[string]bool
+	// dispatching guards the queue dispatcher while a popped prompt is
+	// in flight to the runtime.
+	dispatching bool
 	turnSettled protocol.SessionStatus // done/error recorded while waiting on approval
 	waitCh      chan struct{}          // closed & recreated on each status change
 	notifyCh    chan struct{}          // closed & recreated on each persisted event
@@ -127,14 +138,19 @@ func (ms *managedSession) closeDone() {
 }
 
 func NewManager(store *Store, opts ManagerOptions) *Manager {
+	transferDir := ""
+	if store != nil {
+		transferDir = filepath.Join(store.Dir(), "transfers")
+	}
 	m := &Manager{
-		store:    store,
-		opts:     opts,
-		sessions: map[string]*managedSession{},
-		starting: map[string]*managedSession{},
-		subs:     map[string]map[*Subscription]struct{}{},
-		hub:      NewTerminalHub(),
-		changes:  newSessionChangeBroker(),
+		store:     store,
+		opts:      opts,
+		transfers: newTransferManager(transferDir),
+		sessions:  map[string]*managedSession{},
+		starting:  map[string]*managedSession{},
+		subs:      map[string]map[*Subscription]struct{}{},
+		hub:       NewTerminalHub(),
+		changes:   newSessionChangeBroker(),
 	}
 	m.opsCond = sync.NewCond(&m.opsMu)
 	m.closeCtx, m.closeCancel = context.WithCancel(context.Background())
@@ -211,6 +227,7 @@ func (m *Manager) HostInfo() protocol.HostInfo {
 	pi := resolveAgentExecutable("pi", piOverride)
 	agy := resolveAgentExecutable("agy", agyOverride)
 	info := protocol.HostInfo{
+		Version:         version.Number,
 		OS:              runtime.GOOS,
 		Arch:            runtime.GOARCH,
 		HomeDir:         home,
@@ -334,6 +351,7 @@ func (m *Manager) broadcastFor(ms *managedSession, sid string, ev protocol.Event
 
 	m.mu.Lock()
 	beforeStatus, beforeReason := ms.info.Status, ms.info.NeedsYouReason
+	var autoApprove *protocol.ApprovalRequest
 	if !m.ownsSessionLocked(sid, ms) {
 		m.mu.Unlock()
 		return // session deleted between lookup and lock
@@ -397,6 +415,10 @@ func (m *Manager) broadcastFor(ms *managedSession, sid string, ev protocol.Event
 			ms.info.NeedsYouReason = stored.Approval.Title
 		}
 		m.notifyWaitersLocked(ms)
+		if stored.Approval.Kind == protocol.ApprovalToolPermission &&
+			stored.Approval.ToolName != "" && ms.approvedTools[stored.Approval.ToolName] {
+			autoApprove = stored.Approval
+		}
 	}
 	if stored.Type == protocol.EventApprovalResolved && stored.Decision != nil {
 		delete(ms.pending, stored.Decision.RequestID)
@@ -421,12 +443,29 @@ func (m *Manager) broadcastFor(ms *managedSession, sid string, ev protocol.Event
 	close(ms.notifyCh)
 	ms.notifyCh = make(chan struct{})
 	snapshot := ms.info
+	// A runtime state report completes any in-flight queue dispatch;
+	// once settled (or idle) the next queued prompt can be dispatched.
+	kick := false
+	switch stored.Type {
+	case protocol.EventStatusChanged, protocol.EventTurnDone, protocol.EventTurnError, protocol.EventApprovalResolved:
+		if stored.Type != protocol.EventStatusChanged || stored.Status != "" {
+			ms.dispatching = false
+		}
+		kick = !ms.dispatching && len(ms.info.Queue) > 0 && !ms.info.QueuePaused &&
+			len(ms.pending) == 0 && queueAcceptable(ms.info.Status)
+	}
 	m.mu.Unlock()
 	if err := m.store.SaveSession(snapshot); err != nil {
 		log.Printf("amated: save session %s: %v", sid, err)
 	}
 	if listChanged {
 		m.NotifySessionsChanged()
+	}
+	if kick {
+		go m.dispatchQueued(sid, ms)
+	}
+	if autoApprove != nil {
+		go m.autoResolveApproval(sid, ms, autoApprove)
 	}
 }
 
@@ -954,6 +993,9 @@ func (m *Manager) ResumeSession(ctx context.Context, id string) (protocol.Sessio
 	activated = true
 	bootMu.Unlock()
 	m.NotifySessionsChanged()
+	// Queued prompts persisted before a restart resume dispatching once
+	// the reopened runtime is live and idle.
+	go m.kickQueued(id)
 	return out, nil
 }
 
@@ -1353,7 +1395,9 @@ func (m *Manager) Snapshot(id string) (string, error) {
 	return ms.runtime.Snapshot(), nil
 }
 
-// ResolveApproval routes a decision into the runtime.
+// ResolveApproval routes a decision into the runtime. Form requests are
+// validated against their fields before anything reaches the agent, so
+// an invalid submission keeps the pending request open for a retry.
 func (m *Manager) ResolveApproval(ctx context.Context, requestID string, req protocol.ResolveApprovalRequest) error {
 	release, rerr := m.beginWrite()
 	if rerr != nil {
@@ -1363,22 +1407,48 @@ func (m *Manager) ResolveApproval(ctx context.Context, requestID string, req pro
 	defer cancelOp()
 	m.mu.Lock()
 	var target *managedSession
+	var pending *protocol.ApprovalRequest
 	for _, ms := range m.sessions {
-		if _, ok := ms.pending[requestID]; ok {
+		if ap, ok := ms.pending[requestID]; ok {
 			target = ms
+			pending = ap
 			break
 		}
 	}
 	m.mu.Unlock()
-	release()
 	if target == nil {
+		release()
 		return ErrNoPendingApproval
+	}
+	if pending != nil && pending.Kind == protocol.ApprovalForm && !req.Cancelled {
+		answers, verr := ValidateFormAnswers(pending, req.Answers)
+		if verr != nil {
+			release()
+			return verr
+		}
+		req.Allow = true
+		req.Answers = answers
 	}
 	d := protocol.ApprovalDecision{
 		RequestID: requestID, Allow: req.Allow, Value: req.Value,
+		Answers: req.Answers, Scope: req.Scope,
 		Cancelled: req.Cancelled, Reason: req.Reason,
 	}
-	return target.runtime.ResolveApproval(ctx, d)
+	err := target.runtime.ResolveApproval(ctx, d)
+	release()
+	if err != nil {
+		return err
+	}
+	if pending != nil && pending.Kind == protocol.ApprovalToolPermission &&
+		req.Allow && !req.Cancelled && req.Scope == "session" && pending.ToolName != "" {
+		m.mu.Lock()
+		if target.approvedTools == nil {
+			target.approvedTools = map[string]bool{}
+		}
+		target.approvedTools[pending.ToolName] = true
+		m.mu.Unlock()
+	}
+	return nil
 }
 
 // NeedsYou aggregates sessions with outstanding approvals or
@@ -1547,6 +1617,9 @@ func (m *Manager) Close(ctx context.Context) {
 	m.closed = true
 	m.closeCancel()
 	m.closeDone = make(chan struct{})
+	if m.transfers != nil {
+		m.transfers.close()
+	}
 	done := m.closeDone
 	m.mu.Unlock()
 	for m.opsInFlight > 0 {

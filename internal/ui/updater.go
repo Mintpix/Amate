@@ -48,6 +48,10 @@ func (a *App) SetUpdater(u AppUpdater) {
 	a.updater = u
 	if u != nil {
 		a.updateRolledBack.Set(u.RolledBack())
+		if s := a.cfg(); s != nil {
+			mode, proxyURL := s.Proxy()
+			a.applyProxyToUpdater(mode, proxyURL)
+		}
 	}
 }
 

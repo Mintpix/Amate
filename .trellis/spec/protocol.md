@@ -43,6 +43,7 @@ Store 在追加时分配的每会话单调序列——仅在该行落盘后提�
 | `tool.start`/`tool.update`/`tool.end` | 工具调用字段 | 工具生命周期 |
 | `approval.requested` | `approval`（`ApprovalRequest`） | 代理阻塞在人类决定上 |
 | `approval.resolved` | `decision`（`ApprovalDecision`） | 决定已回传给代理 |
+| `queue.changed` | `queue`（`QueueState`） | 会话有序队列快照变化（入队/编辑/删除/暂停/派发） |
 | `pty.snapshot` | `text` | 最近原始终端文本（PTY 会话） |
 | `turn.done`/`turn.error` | `detail` | 代理轮次完成 / 失败 |
 
@@ -129,7 +130,12 @@ Store 串行化 seq 分配 + 文件追加，因此 `events.jsonl` 顺序始终�
 - `SessionInfo` 持久字段：`interrupted`（上次进程退出/重启打断）、
   `archived`（从默认会话列表隐藏、仍在历史搜索/详情中可见）、
   `native_conversation_id`（agy hook 捕获的原生 conversationId；pi 继续
-  使用稳定的 Amate 会话 ID）。
+  使用稳定的 Amate 会话 ID）、`queue`/`queue_paused`/
+  `queue_paused_reason`（持久化的有序队列与暂停状态，随重启/重连恢复）。
+  队列消息在会话落定（非 running/needs_you）且未暂停时按 FIFO 逐条
+  以非 steer 方式派发；派发失败时消息回到队首、队列自动暂停并记录
+  错误原因，等待人工恢复。每次队列变更先落盘 `meta.json` 再追加
+  `queue.changed`，写入失败时内存与磁盘状态均不变。
 - `POST /api/v1/sessions/{id}/resume`——原地恢复已停止会话，支持 pi 与
   已有原生 conversation ID 的 agy。pi 以保存的会话 ID 启动新运行时
   （`--mode rpc --session-id <id>`）；agy 以 hook 捕获并持久化的
@@ -179,12 +185,41 @@ Store 串行化 seq 分配 + 文件追加，因此 `events.jsonl` 顺序始终�
   当前 API 不提供永久删除对话转录的端点。
 - `POST /api/v1/sessions/{id}/prompt`——用户消息（pi 上 `steer`
   用于运行中排队）。
+- `POST /api/v1/sessions/{id}/images`——上传图片（base64；PNG/JPEG/GIF/
+  WebP，≤8 MiB）：按魔数校验真实格式并拒绝与声明的 `mime_type` 冲突，
+  上限尺寸 8192px 且总像素 ≤32M，PNG 完整解码校验截断/伪造块；文件名
+  仅保留 base，扩展名按检测格式规范化；非 pi runtime 返回 unsupported。
+  返回带 ID 的 `ImageAttachment`，消息/队列/分叉只引用已存储附件 ID。
+- `POST /api/v1/sessions/{id}/queue`——body `QueuePromptRequest`
+  （`message` 必填非空、`images` 只带已存储附件元数据）；为会话追加
+  一条有序排队消息，返回 `QueuedMessage`。运行中或队列暂停时不派发，
+  只持久化并发出 `queue.changed`；单个队列上限 32 条、每条文本上限
+  32 KiB，超限返回 400。
+- `PUT /api/v1/sessions/{id}/queue/{item_id}`——body
+  `EditQueuedMessageRequest`：替换排队消息文本；空文本或未知 ID 返回
+  400，失败不改动原队列。
+- `DELETE /api/v1/sessions/{id}/queue/{item_id}`——移除排队消息；
+  未知 ID 返回 400。
+- `POST /api/v1/sessions/{id}/queue/pause`——body
+  `QueueControlRequest`（`paused`、可选 `reason`）：暂停/恢复派发，
+  暂停期间落定不会派发下一条。
+- `POST /api/v1/sessions/{id}/fork`——body `ForkSessionRequest`
+  （`seq` 0 取最后一条 `user.message`，`message` 非空时替换原文，
+  `name` 覆盖派生名）：从源会话某条用户消息处创建新会话并继承其图片
+  附件；`seq` 不存在返回 400，源会话事件保持不变。启动/首条派发失败时
+  回滚：停止并归档新会话，不留下 live 或活动列表条目。
 - `POST /api/v1/sessions/{id}/abort`——中断当前运行。
 - `POST /api/v1/sessions/{id}/keys`——向 PTY 会话发送原始/命名按键。
 - `GET /api/v1/sessions/{id}/snapshot`——PTY 文本快照。
 - `POST /api/v1/sessions/{id}/wait`——阻塞直到落定或 `timeout_ms`。
 - `POST /api/v1/approvals/{request_id}`——解决待处理
-  `ApprovalRequest`。
+  `ApprovalRequest`（`allow`、`value`、`answers`、`scope`、
+  `cancelled`、`reason`）。`kind=form` 的请求按字段定义校验：
+  必填、有限数字、选项集合与未知字段均拒绝且保持待处理；成功时回传
+  按字段顺序规范化的答案。`scope=session` 的工具权限允许会记住该
+  会话内的工具名，后续同工具请求由守护进程自动允许，其他工具仍需
+  人类决定。plan review 以 `allow` 表示批准、以 `value`/`reason`
+  携带修订说明，适配器将决定回传给代理。
 - `GET /api/v1/needs-you`——聚合待审批。
 - `POST /api/v1/hooks/agy`——`amate hook` 转发器入口。
 - `GET/POST /api/v1/briefs`、`GET /api/v1/briefs/{id}`——简报 CRUD，
@@ -225,6 +260,20 @@ Store 串行化 seq 分配 + 文件追加，因此 `events.jsonl` 顺序始终�
 - `GET /api/v1/sessions/{id}/files/read?path=<rel>`——只读文件内容
   （`FileReadResponse`：二进制标志、默认 512 KiB 上限、截断标志、
   行数）。
+- `POST /api/v1/sessions/{id}/files/transfers` 与同路径 `GET`，以及
+  `GET .../transfers/{tid}`——创建、列出和读取会话范围的传输任务。上传分块走
+  `PUT .../{tid}/chunk?offset=<n>`，提交走 `POST .../{tid}/commit`，取消走
+  `DELETE .../{tid}`；下载内容走 `GET .../{tid}/content?offset=<n>`，支持
+  `Range`、`ETag` 与 `Content-Range`。单文件上限 512 MiB，每块上限 8 MiB，
+  最多 64 个任务。已提交的重叠分块可幂等重放；偏移或重叠字节不匹配返回 409。
+  分块只写入守护进程暂存区；最终提交重新校验工作区路径、符号链接边界、目标类型、
+  基础版本和可选 SHA-256，再原子替换目标。基础版本冲突返回 409 并保留暂存数据，
+  只有客户端显式 `replace=true` 才覆盖。下载续传每次重核文件大小和 SHA-256，源文件
+  变化返回 409，不会拼接不同版本。取消、Manager/Server 关闭会移除上传暂存文件。
+- `GET /api/v1/port-forwards/probe?port=<n>` 与
+  `GET /api/v1/port-forwards/tunnel?port=<n>`——只探测或连接守护进程主机的
+  `127.0.0.1:<n>`。隧道要求标准 Bearer 认证和 `Upgrade: amate-tcp`；令牌只放在
+  Authorization header，不接受 query token。Server 关闭时会关闭活跃隧道连接。
 
 ### 主机信息与目录浏览（v0.2.3）
 
@@ -269,7 +318,8 @@ Store 串行化 seq 分配 + 文件追加，因此 `events.jsonl` 顺序始终�
   启动时 lease 持有者的 reconcile 会把崩溃遗留的非 stopped 会话标为
   `stopped` + `interrupted`，因此重启后不会卡在“停止已不存在的守护进程
   会话”的死路。
-- `GET /api/v1/host/info` —— 返回 `HostInfo`：`os`、`arch`、
+- `GET /api/v1/host/info` —— 返回 `HostInfo`：`version`（守护进程版本，可选）、
+  `os`、`arch`、
   `home_dir`、`default_root`、`pi_path`/`pi_found`/`pi_is_shim`、
   `agy_path`/`agy_found`/`agy_is_shim`（含 `pi_shim_resolved`/
   `agy_shim_resolved` 标志）、`warnings`、`capabilities` 及 `addresses`；
@@ -284,6 +334,12 @@ Store 串行化 seq 分配 + 文件追加，因此 `events.jsonl` 顺序始终�
   判断解析质量。Windows（支持 ConPTY 的版本）与 Unix 同样支持 `agy`
   会话；主机信息不再一律附加 Windows PTY 不可用警告，仅在旧版
   Windows 缺少 ConPTY 入口时列出对应能力警告。
+- `amated --version` 只打印当前版本号并以 0 退出；
+  `amated --check-update` 通过现有发布检查器（系统代理 HTTP 客户端）
+  输出 JSON 状态 `{current, latest, available, url, notes}`，发现更新
+  URL 时退出码为 1、当前最新为 0。不实现未签名 standalone 二进制
+  自替换：本地守护进程随签名的 Amate 应用更新升级，独立部署由部署器
+  或包管理器替换二进制。
 - `GET /api/v1/fs/dirs?path=<dir>` —— 主机目录浏览，返回规范化的
   `path`（符号链接解析后的真实路径）、`parent`、仅真实子目录的
   `entries`（`name`、`path`、`is_git`，隐藏 `.git`/`.amate-worktrees`）
@@ -428,6 +484,31 @@ checkout 扰乱未跟踪目录内容。预检用 `git ls-files --stage -z`
 当 `staged` 存在（包括 `staged=false`）或设置了 `path` 时，它调用
 `ReadWorkspaceDiffScoped`。客户端 `DiffScoped` 始终显式发送
 `staged`（`true`/`false`）。
+
+### 运行配置
+
+仓库声明配置从会话 `cwd` 所属仓库根的 `.amate/run.json` 读取，可选的
+本地配置从 Git common dir 的 `amate-run.json` 读取；本地条目按 `id`
+覆盖仓库条目。文件上限 256 KiB，最多 64 条，`id` 仅允许字母、数字、
+`-`、`_`、`.` 且最多 64 字节，`name` 最多 128 字节，`command` 最多
+4096 字节，`cwd` 必须是仓库内相对路径（拒绝绝对路径、盘符、`..` 和
+符号链接逃逸），`timeout_seconds` 默认 120、范围 1–600。每条的
+SHA-256 指纹覆盖来源、`id`、名称、命令、`cwd` 与超时。
+
+- `GET /api/v1/sessions/{id}/run-configs` → `RunConfigsResponse`
+  （`repo_root` 与生效的 `configs`，每条带 `source`（`repo`/`local`）、
+  `fingerprint` 与 `trusted`；`trusted` 仅在存储的指纹与该条当前指纹
+  一致时为真）。
+- `POST /api/v1/sessions/{id}/run-configs/run`（`RunConfigRunRequest`：
+  `source`、`id`、`fingerprint`、`approve`、`trust`）→
+  `RunConfigRunResult`（来源、`id`、实际命令、解析后的 `cwd`、最多
+  64 KiB 的组合输出、`truncated`、退出码、`timed_out`、`canceled`、
+  `duration_ms`）。未信任配置缺少 `approve` 返回 403；指纹过期返回
+  409；`trust=true` 必须同时 `approve=true`（否则 400），成功后以原子
+  0600 写入守护进程存储目录的指纹信任表；未知会话返回 404；无效
+  配置/命令/`cwd` 返回 400。命令按无 shell 参数拆分后直接执行，超时、
+  客户端取消或 `Server.Close` 都会取消并回收活动命令；任何会话打开、
+  工作区加载或 worktree 创建都不会自动运行配置。
 
 ### 工作区文件
 

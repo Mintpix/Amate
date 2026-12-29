@@ -24,6 +24,12 @@ import (
 // subprocess adapters.
 func testServer(t *testing.T, token string) (*httptest.Server, *Manager) {
 	t.Helper()
+	ts, _, mgr := testServerFull(t, token)
+	return ts, mgr
+}
+
+func testServerFull(t *testing.T, token string) (*httptest.Server, *Server, *Manager) {
+	t.Helper()
 	store, err := NewStore(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -49,9 +55,10 @@ func testServer(t *testing.T, token string) (*httptest.Server, *Manager) {
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(func() {
 		ts.Close()
+		srv.Close()
 		mgr.Close(context.Background())
 	})
-	return ts, mgr
+	return ts, srv, mgr
 }
 
 func post(t *testing.T, url, token string, body any) (*http.Response, []byte) {
@@ -416,7 +423,7 @@ func TestSSENoLostEventUnderBurst(t *testing.T) {
 	// shortcut (ping is 15s; assertion waits 4s). broadcast() is the
 	// exact path a runtime's sink calls.
 	const N = 400
-	for i := 0; i < N; i++ {
+	for i := range N {
 		mgr.broadcast(info.ID, protocol.Event{
 			Type: protocol.EventTextDelta, Delta: fmt.Sprintf("burst-%d", i)})
 	}

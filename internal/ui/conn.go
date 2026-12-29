@@ -46,11 +46,12 @@ const localHostName = "Local (This Machine)"
 // the moment the user acts, so a half-typed edit in the form can never
 // leak into an in-flight or retried connect.
 type connectReq struct {
-	intent connectIntent
-	hostID string // saved host id for intentHost / upsert id for intentSave
-	name   string
-	url    string
-	token  string
+	intent    connectIntent
+	hostID    string // saved host id for intentHost / upsert id for intentSave
+	name      string
+	url       string
+	token     string
+	discovery *config.SSHHostRecord
 }
 
 // Connect dials the form's URL as a save-intent connect (the buttons
@@ -152,7 +153,18 @@ func (a *App) connectAs(req connectReq) {
 	a.hostName.Set(firstNonEmpty(req.name, connHost(req.url)))
 	a.connState.Set("connecting")
 	a.offlineDetail.Set(false) // new dial re-folds the error details
-	a.beginWith(client.New(req.url, req.token), req)
+	mode, proxyURL := "system", ""
+	if s := a.cfg(); s != nil {
+		mode, proxyURL = s.Proxy()
+	}
+	c, err := client.NewWithProxy(req.url, req.token, mode, proxyURL)
+	if err != nil {
+		a.connErr.Set("Invalid proxy configuration")
+		a.connDetail.Set("outbound proxy settings are invalid")
+		a.connState.Set("offline")
+		return
+	}
+	a.beginWith(c, req)
 }
 
 // connFailure classifies a dial failure into a summary and a detail
@@ -275,9 +287,7 @@ func (a *App) beginWith(b Backend, req connectReq) {
 	a.views = map[string]*ThreadView{}
 	a.drafts = map[string]string{}
 	a.pendingImages.Set(nil)
-	a.imageCache = map[string]*ui.Bitmap{}
-	a.imageLoading = map[string]bool{}
-	a.imageErr = map[string]bool{}
+	a.resetImageState()
 	a.imageRev.Set(a.imageRev.Peek() + 1)
 	a.sessions.Set(nil)
 	a.needsYou.Set(nil)
@@ -296,6 +306,7 @@ func (a *App) beginWith(b Backend, req connectReq) {
 	a.authState.Set("unknown")
 	a.streamState.Set("idle")
 	a.online.Set(false)
+	a.syncKeepAwake()
 	a.connectedURL.Set("")
 	a.sessionsErr.Set("")
 	a.changeQueued.Store(false)
@@ -438,6 +449,10 @@ func (a *App) applyConnectIntent(req connectReq) {
 			a.clearHostForm()
 			a.hostFormErr.Set("")
 			a.reloadHosts()
+			if req.discovery != nil && h.ID != "" {
+				a.cfgSave(func(st *config.Store) error { return st.SetHostDiscovery(h.ID, req.discovery) })
+				a.reloadHosts()
+			}
 		}
 	case intentHost, intentLocal:
 		// Switching hosts abandons any half-finished edit: never let

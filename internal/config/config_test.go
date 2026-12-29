@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -182,6 +183,35 @@ func TestStoreDefaults(t *testing.T) {
 	}
 	if _, ok := s.ActiveHost(); ok {
 		t.Fatal("ActiveHost on empty store")
+	}
+}
+
+func TestPaneLayoutRoundTripAndNormalize(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	store := OpenPath(path)
+	want := PaneLayout{Split: "vertical", Ratio: 0.64, Slots: [2]string{"chat", "git"}, InspectorSide: "left"}
+	if err := store.SetPaneLayout(want); err != nil {
+		t.Fatal(err)
+	}
+	got := OpenPath(path).PaneLayout()
+	if got != want {
+		t.Fatalf("PaneLayout round trip = %+v, want %+v", got, want)
+	}
+	if err := store.SetPaneLayout(PaneLayout{Split: "horizontal", Ratio: 9, Slots: [2]string{"terminal", "files"}, InspectorSide: "right"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := store.PaneLayout(); got.Ratio != 0.75 {
+		t.Fatalf("PaneLayout ratio = %v, want 0.75", got.Ratio)
+	}
+	invalid := (PaneLayout{Split: "diagonal", Ratio: float32(math.NaN()), Slots: [2]string{"chat", "chat"}, InspectorSide: "outside"}).Normalize()
+	if invalid != DefaultPaneLayout() {
+		t.Fatalf("invalid PaneLayout normalized to %+v", invalid)
+	}
+	if err := store.SetPaneWidths(280, 360); err != nil {
+		t.Fatal(err)
+	}
+	if side, inspector := store.PaneWidths(); side != 280 || inspector != 360 {
+		t.Fatalf("PaneWidths compatibility = %v,%v", side, inspector)
 	}
 }
 

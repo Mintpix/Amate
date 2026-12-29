@@ -177,6 +177,12 @@ func (a *App) settingsServerAdmin() {
 				}
 				ui.Text(fmt.Sprintf("%s/%s · %s", info.OS, info.Arch, info.HomeDir)).Style(smallMuted)
 				ui.Text(fmt.Sprintf("pi: %s · agy: %s", info.PiPath, info.AgyPath)).Style(smallMuted, s.Wrap(true))
+				if info.Version != "" {
+					ui.Text(Tf("Daemon version: %s", info.Version)).Style(smallMuted)
+					ui.Show(func() bool { return info.Version != appVersion }, func() {
+						ui.Text(Tf("Daemon %s differs from app %s.", info.Version, appVersion)).Style(smallMuted, s.Wrap(true))
+					})
+				}
 			})
 			ui.Show(func() bool { return a.localAvailable() }, func() {
 				ui.Switch(a.openAtLogin, T("Open at login"))
@@ -200,6 +206,7 @@ func (a *App) settingsServerAdmin() {
 			ui.Show(func() bool { return a.adminNotice.Get() != "" }, func() {
 				ui.Text(a.adminNotice).Style(smallMuted)
 			})
+			ui.Text(T("Local daemon upgrades are delivered with signed Amate app updates. For a standalone daemon, run amated --version or amated --check-update and install the matching signed release.")).Style(smallMuted, s.Wrap(true))
 		})
 	})
 }

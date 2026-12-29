@@ -9,6 +9,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	"image/png"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -18,7 +22,11 @@ import (
 	"amate/internal/protocol"
 )
 
-const maxImageBytes = 8 << 20
+const (
+	maxImageBytes     = 8 << 20
+	maxImageDimension = 8192
+	maxImagePixels    = 32 << 20
+)
 
 func imageExtension(mime string) (string, bool) {
 	switch mime {
@@ -35,6 +43,32 @@ func imageExtension(mime string) (string, bool) {
 	}
 }
 
+func detectImageMime(data []byte) string {
+	if len(data) >= 8 && bytes.Equal(data[:8], []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a}) {
+		return "image/png"
+	}
+	if len(data) >= 3 && data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff {
+		return "image/jpeg"
+	}
+	if len(data) >= 6 && (string(data[:6]) == "GIF87a" || string(data[:6]) == "GIF89a") {
+		return "image/gif"
+	}
+	if len(data) >= 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP" {
+		return "image/webp"
+	}
+	return ""
+}
+
+func validateImageDims(w, h int) error {
+	if w <= 0 || h <= 0 {
+		return errors.New("image has invalid dimensions")
+	}
+	if w > maxImageDimension || h > maxImageDimension || w*h > maxImagePixels {
+		return fmt.Errorf("image dimensions %dx%d exceed the %dpx limit", w, h, maxImageDimension)
+	}
+	return nil
+}
+
 func validateImageBytes(data []byte, declared string) (string, error) {
 	if len(data) == 0 {
 		return "", errors.New("image is empty")
@@ -42,19 +76,54 @@ func validateImageBytes(data []byte, declared string) (string, error) {
 	if len(data) > maxImageBytes {
 		return "", fmt.Errorf("image exceeds %d MiB limit", maxImageBytes>>20)
 	}
-	detected := http.DetectContentType(data)
-	if detected == "application/octet-stream" || detected == "text/plain; charset=utf-8" {
-		if len(data) >= 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP" {
-			detected = "image/webp"
-		}
-	}
+	detected := detectImageMime(data)
 	if _, ok := imageExtension(detected); !ok {
 		return "", errors.New("unsupported image format (use PNG, JPEG, GIF or WebP)")
 	}
 	if declared != "" && declared != detected {
 		return "", fmt.Errorf("image content is %s, not %s", detected, declared)
 	}
+	switch detected {
+	case "image/png":
+		cfg, err := png.DecodeConfig(bytes.NewReader(data))
+		if err != nil {
+			return "", errors.New("invalid PNG image")
+		}
+		if err := validateImageDims(cfg.Width, cfg.Height); err != nil {
+			return "", err
+		}
+		// Decode fully so truncated or forged PNG chunks are rejected
+		// before the payload is written to disk.
+		if _, err := png.Decode(bytes.NewReader(data)); err != nil {
+			return "", errors.New("invalid PNG image")
+		}
+	case "image/jpeg", "image/gif":
+		cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+		if err != nil {
+			return "", fmt.Errorf("invalid %s image", strings.TrimPrefix(detected, "image/"))
+		}
+		if err := validateImageDims(cfg.Width, cfg.Height); err != nil {
+			return "", err
+		}
+	}
 	return detected, nil
+}
+
+// normalizeImageName keeps only the base filename and rewrites the
+// extension to match the detected image format.
+func normalizeImageName(name, mime string) string {
+	ext, _ := imageExtension(mime)
+	clean := filepath.Base(strings.ReplaceAll(name, "\\", "/"))
+	clean = strings.TrimSpace(clean)
+	if clean == "." || clean == "/" || clean == "" {
+		return "image" + ext
+	}
+	base := strings.TrimSuffix(clean, filepath.Ext(clean))
+	base = strings.TrimSpace(base)
+	if base == "" || base == "." {
+		base = "image"
+	}
+	return base + ext
 }
 
 func (s *Store) sessionImagesDir(id string) (string, error) {
@@ -90,10 +159,7 @@ func (s *Store) saveImage(sessionID, name, mimeType, encoded string) (protocol.I
 	if err := os.WriteFile(filepath.Join(dir, id+ext), raw, 0o644); err != nil {
 		return protocol.ImageAttachment{}, err
 	}
-	clean := filepath.Base(strings.ReplaceAll(name, "\\", "/"))
-	if clean == "." || clean == "/" || clean == "" {
-		clean = "image" + ext
-	}
+	clean := normalizeImageName(name, mime)
 	return protocol.ImageAttachment{ID: id, Name: clean, MimeType: mime, Size: int64(len(raw))}, nil
 }
 

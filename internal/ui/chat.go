@@ -273,6 +273,15 @@ func (a *App) chatRowBody(r *ChatRow, sid string) {
 						}
 					})
 				})
+				ui.Show(func() bool {
+					return r.Seq > 0 && !a.sessionReadOnly(sid)
+				}, func() {
+					ui.Row().Style(s.Gap(4), s.Align(s.Center), s.Justify(s.End)).Children(func() {
+						ghostPillButtonNamed(T("Edit & fork message"), T("Edit & fork")).OnClick(func() {
+							a.openForkEditor(r.Seq, r.Text.Peek())
+						})
+					})
+				})
 			})
 		})
 	case KindAssistant:
@@ -658,6 +667,10 @@ func (a *App) approvalBar(req *protocol.ApprovalRequest) {
 					a.approvalInputBody(req)
 				case protocol.ApprovalToolPermission:
 					a.approvalToolPermissionBody(req)
+				case protocol.ApprovalForm:
+					a.approvalFormBody(req)
+				case protocol.ApprovalPlanReview:
+					a.approvalPlanReviewBody(req)
 				default:
 					ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
 						approvalGhostButton("Cancel").OnClick(func() {
@@ -778,11 +791,28 @@ func (a *App) approvalToolPermissionBody(req *protocol.ApprovalRequest) {
 		})
 	})
 	ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
+		reason := a.approvalReasonSignal(req.ID)
+		ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
+			ui.Text(T("Rejection reason (optional)")).Style(s.FontSize(10),
+				s.FontWeight(s.Semibold), muted)
+			in := ui.TextInput(reason).Placeholder(T("Tell the agent why…"))
+			in.Style(s.Width(s.Fill))
+			in.Label(T("Rejection reason"))
+		})
+	})
+	ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
 		approvalPrimaryButton("Allow").OnClick(func() {
 			a.resolveApproval(req, protocol.ResolveApprovalRequest{Allow: true})
 		})
+		approvalGhostButton("Allow for session").OnClick(func() {
+			a.resolveApproval(req, protocol.ResolveApprovalRequest{Allow: true, Scope: "session"})
+		})
 		approvalGhostButton("Deny").OnClick(func() {
-			a.resolveApproval(req, protocol.ResolveApprovalRequest{Allow: false, Reason: "denied"})
+			reason := strings.TrimSpace(a.approvalReasonSignal(req.ID).Peek())
+			if reason == "" {
+				reason = "denied"
+			}
+			a.resolveApproval(req, protocol.ResolveApprovalRequest{Allow: false, Reason: reason})
 		})
 		approvalGhostButton("Cancel").OnClick(func() {
 			a.resolveApproval(req, protocol.ResolveApprovalRequest{Cancelled: true})
@@ -998,14 +1028,21 @@ func conversationHandoffSummary(th *SessionThread) string {
 		lines[i], lines[j] = lines[j], lines[i]
 	}
 	var b strings.Builder
-	b.WriteString(Tf("Continue from the earlier conversation \"%s\".", sessionTitle(th.Info)) + "\n")
-	b.WriteString(T("The original conversation remains saved as read-only history.") + "\n\n")
-	b.WriteString(T("Summary of previous conversation:") + "\n")
+	b.WriteString(Tf("Continue from the earlier conversation \"%s\".", sessionTitle(th.Info)))
+	b.WriteByte('\n')
+	b.WriteString(T("The original conversation remains saved as read-only history."))
+	b.WriteString("\n\n")
+	b.WriteString(T("Summary of previous conversation:"))
+	b.WriteByte('\n')
 	if len(lines) == 0 {
-		b.WriteString(T("(No message text was found in the saved transcript.)") + "\n")
+		b.WriteString(T("(No message text was found in the saved transcript.)"))
+		b.WriteByte('\n')
 	}
 	for _, l := range lines {
-		b.WriteString(l.role + ": " + l.text + "\n")
+		b.WriteString(l.role)
+		b.WriteString(": ")
+		b.WriteString(l.text)
+		b.WriteByte('\n')
 	}
 	return b.String()
 }
@@ -1181,6 +1218,9 @@ func (a *App) composerActive() {
 	// outer padding matches the approval bar so both edges align.
 	ui.Column().Style(s.Align(s.Center), s.Width(s.Fill),
 		s.Padding(8, 10, 10, 10), s.Gap(6)).Children(func() {
+		a.queueBar()
+		a.handoffBar()
+		a.forkEditBar()
 		a.completionBar()
 		a.pendingImagesBar()
 		ui.Show(func() bool { return a.activeRunning() }, func() {
@@ -1242,6 +1282,15 @@ func (a *App) composerActive() {
 					return T("Ctrl+Enter sends · Enter for a new line")
 				}
 				return T("Enter sends · Shift+Enter for a new line")
+			})
+			ui.Show(func() bool { return a.activeRunning() }, func() {
+				ui.ButtonBase().Label(T("Queue")).Style(s.Of(
+					s.Height(32), s.Padding(6, 10), s.Radius(16), s.Align(s.Center), s.Justify(s.Center),
+					s.Background(selectedColor), s.TextColor(s.Palette.Text),
+					s.Hover(s.Background(hoverColor)), microMotion(),
+				)).Tooltip(T("Queue this message for after the current turn")).OnClick(a.enqueueCurrent).Children(func() {
+					ui.Text(T("Queue")).Style(s.FontSize(11), s.SingleLine(true))
+				})
 			})
 			ui.Show(func() bool { return a.activeRunning() }, func() {
 				ui.ButtonBase().Label(T("Stop")).Style(s.Of(

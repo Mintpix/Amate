@@ -18,6 +18,9 @@ const chatWindowContext = 20
 type ChatRow struct {
 	ID   string
 	Kind ChatKind
+	// Seq is the source event seq of this row (0 for synthetic rows;
+	// user rows carry the user.message seq used by fork/edit).
+	Seq int64
 
 	Text       *ui.Signal[string]
 	Images     *ui.Signal[[]protocol.ImageAttachment]
@@ -49,6 +52,9 @@ type ThreadView struct {
 	FindQuery   *ui.Signal[string]
 	FindStatus  *ui.Signal[string]
 	Pending     *ui.Signal[[]*protocol.ApprovalRequest]
+	Queue       *ui.Signal[[]protocol.QueuedMessage]
+	QueuePaused *ui.Signal[bool]
+	QueueReason *ui.Signal[string]
 	Snapshot    *ui.Signal[string]
 	Diff        *ui.Signal[*protocol.WorkspaceDiff]
 	Brief       *ui.Signal[*protocol.Brief]
@@ -67,6 +73,16 @@ type ThreadView struct {
 	WorktreeSettingsErr  *ui.Signal[string]
 	WorktreeSettingsBusy *ui.Signal[bool]
 	WorktreeTeardownFail *ui.Signal[bool]
+
+	RunConfigs          *ui.Signal[[]protocol.RunConfig]
+	RunConfigRepoRoot   *ui.Signal[string]
+	RunConfigErr        *ui.Signal[string]
+	RunConfigLoading    *ui.Signal[bool]
+	RunConfigConfirmKey *ui.Signal[string]
+	RunConfigTrust      *ui.Signal[bool]
+	RunConfigRunningKey *ui.Signal[string]
+	RunConfigNotice     *ui.Signal[string]
+	RunConfigResult     *ui.Signal[*protocol.RunConfigRunResult]
 
 	Git        *GitView
 	Files      *FilesView
@@ -105,6 +121,9 @@ func newThreadView(th *SessionThread) *ThreadView {
 		FindQuery:            ui.NewSignal(""),
 		FindStatus:           ui.NewSignal(""),
 		Pending:              ui.NewSignalFunc([]*protocol.ApprovalRequest(nil), nil),
+		Queue:                ui.NewSignalFunc([]protocol.QueuedMessage(nil), nil),
+		QueuePaused:          ui.NewSignal(false),
+		QueueReason:          ui.NewSignal(""),
 		Snapshot:             ui.NewSignal(""),
 		Diff:                 ui.NewSignal[*protocol.WorkspaceDiff](nil),
 		Brief:                ui.NewSignal[*protocol.Brief](nil),
@@ -122,6 +141,15 @@ func newThreadView(th *SessionThread) *ThreadView {
 		WorktreeSettingsErr:  ui.NewSignal(""),
 		WorktreeSettingsBusy: ui.NewSignal(false),
 		WorktreeTeardownFail: ui.NewSignal(false),
+		RunConfigs:           ui.NewSignalFunc([]protocol.RunConfig(nil), nil),
+		RunConfigRepoRoot:    ui.NewSignal(""),
+		RunConfigErr:         ui.NewSignal(""),
+		RunConfigLoading:     ui.NewSignal(false),
+		RunConfigConfirmKey:  ui.NewSignal(""),
+		RunConfigTrust:       ui.NewSignal(false),
+		RunConfigRunningKey:  ui.NewSignal(""),
+		RunConfigNotice:      ui.NewSignal(""),
+		RunConfigResult:      ui.NewSignal[*protocol.RunConfigRunResult](nil),
 		Git:                  newGitView(),
 		Files:                newFilesView(),
 		BriefUI:              newBriefView(),
@@ -190,6 +218,9 @@ func (a *App) syncThread(tv *ThreadView) {
 	}
 	a.publishChatWindow(tv)
 	tv.Pending.Set(append([]*protocol.ApprovalRequest(nil), st.Pending...))
+	tv.Queue.Set(append([]protocol.QueuedMessage(nil), st.Queue...))
+	tv.QueuePaused.Set(st.QueuePaused)
+	tv.QueueReason.Set(st.QueuePausedReason)
 	// PTY snapshots come from pty.snapshot events and pane loads. The
 	// event seq orders them: a pane load captures the thread's
 	// SnapshotSeq at dispatch and only delivers when no newer event
@@ -226,6 +257,7 @@ func buildChatRow(it *ChatItem) *ChatRow {
 	return &ChatRow{
 		ID:         it.ID,
 		Kind:       it.Kind,
+		Seq:        it.Seq,
 		Text:       ui.NewSignal(it.Text),
 		Images:     ui.NewSignalFunc(append([]protocol.ImageAttachment(nil), it.Images...), nil),
 		Streaming:  ui.NewSignal(it.Streaming),

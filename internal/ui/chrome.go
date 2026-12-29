@@ -302,6 +302,12 @@ func (a *App) View() {
 	})
 	a.watchNewSessionDialog()
 	a.watchPreferences()
+	a.watchNode5Settings()
+	ui.Watch(a.privacyMask.Get, func(v, _ bool) {
+		if !v && a.privacyRequired() {
+			a.privacyMask.Set(true)
+		}
+	})
 	sideSeen := false
 	ui.Watch(a.sidebarWidth.Get, func(_, _ float32) {
 		if sideSeen {
@@ -315,6 +321,14 @@ func (a *App) View() {
 			a.cfgSave(func(s *config.Store) error { return s.SetPaneWidths(a.sidebarWidth.Peek(), a.inspWidth.Peek()) })
 		}
 		inspSeen = true
+	})
+	layoutSeen := false
+	ui.Watch(a.layoutSplitPct.Get, func(percent, _ float32) {
+		if layoutSeen {
+			ratio := percent / 100
+			a.cfgSave(func(store *config.Store) error { return store.SetPaneLayoutRatio(ratio) })
+		}
+		layoutSeen = true
 	})
 	// Apply the current scheme before the first build; live switches go
 	// through applyTheme, which updates the context and bumps themeKey.
@@ -340,39 +354,50 @@ func (a *App) View() {
 		a.imagePreviewDialog()
 		a.quitDialog()
 		a.stopAgentDialog()
+		a.privacyCurtain()
 	})
 }
 
 func (a *App) wideView() {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		a.titleBar()
-		// Center row: draggable/collapsible sidebar, workspace,
-		// inspector measured on the second pane, then the fixed
-		// 40 DIP icon rail (which stays when the pane is collapsed).
-		ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0),
-			s.Align(s.Stretch)).Children(func() {
-			inner := ui.Split(a.inspWidth,
-				func() {
-					ui.Split(a.sidebarWidth, a.sidebarPane, a.workspacePane).
-						Collapsed(func() bool { return !a.leftOpen.Get() }).
-						Reset(240).Label(T("Sidebar width")).
-						Limits(ui.SplitLimits{FirstMin: 150, FirstMax: 360,
-							// 240 DIPs is the chosen composer floor (input
-							// + Stop + Send).
-							SecondMin: 240}).Style(s.Width(s.Fill), s.Height(s.Fill))
-				},
-				a.inspectorPane,
-			)
-			inner.Second().Collapsed(func() bool { return a.inspector.Get() == paneNone }).
-				Reset(320).Label(T("Inspector width")).
-				Limits(ui.SplitLimits{
-					// First keeps 391 = sidebar 150 + divider 1 + workspace
-					// 240, so at 720 DIPs of window the panes keep usable room.
-					FirstMin: 391, SecondMin: 200, SecondMax: 480}).
-				Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinWidth(0), s.MinHeight(0))
+		// Center row: draggable/collapsible sidebar and inspector, then
+		// the fixed 40 DIP icon rail.
+		ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Align(s.Stretch)).Children(func() {
+			ui.DynamicOn(a.paneLayout.Get, func(layout config.PaneLayout) {
+				inspectorCollapsed := func() bool {
+					pane := a.inspector.Get()
+					return pane == paneNone || a.layoutHasPane(layout, pane)
+				}
+				if layout.InspectorSide == "left" {
+					ui.Split(a.inspWidth, a.inspectorPane, a.sidebarWorkspaceColumns).
+						Collapsed(inspectorCollapsed).
+						Reset(320).Label(T("Inspector width")).
+						Limits(ui.SplitLimits{FirstMin: 200, FirstMax: 480, SecondMin: 391}).
+						Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinWidth(0), s.MinHeight(0))
+				} else {
+					inner := ui.Split(a.inspWidth, a.sidebarWorkspaceColumns, a.inspectorPane)
+					inner.Second().Collapsed(inspectorCollapsed).
+						Reset(320).Label(T("Inspector width")).
+						Limits(ui.SplitLimits{
+							// First keeps 391 = sidebar 150 + divider 1 + workspace
+							// 240, so at 720 DIPs of window the panes keep usable room.
+							FirstMin: 391, SecondMin: 200, SecondMax: 480}).
+						Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinWidth(0), s.MinHeight(0))
+				}
+			})
 			a.iconRail()
 		})
 	})
+}
+
+func (a *App) sidebarWorkspaceColumns() {
+	ui.Split(a.sidebarWidth, a.sidebarPane, a.workspacePane).
+		Collapsed(func() bool { return !a.leftOpen.Get() }).
+		Reset(240).Label(T("Sidebar width")).
+		Limits(ui.SplitLimits{FirstMin: 150, FirstMax: 360,
+			// 240 DIPs is the chosen composer floor (input + Stop + Send).
+			SecondMin: 240}).Style(s.Width(s.Fill), s.Height(s.Fill))
 }
 
 func (a *App) narrowView() {

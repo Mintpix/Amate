@@ -139,8 +139,13 @@ func collapseOneLine(s string) string {
 // approvalKindLabel separates agent questions from tool permission
 // requests in both pending cards and the answered timeline trace.
 func approvalKindLabel(kind protocol.ApprovalRequestKind) string {
-	if kind == protocol.ApprovalToolPermission {
+	switch kind {
+	case protocol.ApprovalToolPermission:
 		return "Tool permission"
+	case protocol.ApprovalForm:
+		return "Question form"
+	case protocol.ApprovalPlanReview:
+		return "Plan review"
 	}
 	return "Agent question"
 }
@@ -168,6 +173,10 @@ func approvalQuestionSummary(req *protocol.ApprovalRequest) string {
 			return "Allow tool " + name + "?"
 		}
 		return "Tool permission"
+	case protocol.ApprovalForm:
+		return "Answer the questions"
+	case protocol.ApprovalPlanReview:
+		return "Review the plan"
 	default:
 		return "Agent question"
 	}

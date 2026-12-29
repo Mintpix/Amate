@@ -73,6 +73,7 @@ type mockBackend struct {
 
 	gitStatus             protocol.GitStatus
 	gitLog                protocol.GitLogResponse
+	gitLogLimits          []int
 	fileTrees             map[string]protocol.FileTreeResponse
 	fileReads             map[string]protocol.FileReadResponse
 	fileGate              chan struct{}
@@ -148,6 +149,35 @@ type mockBackend struct {
 	fileWriteVersion      string
 	fileMutations         []string
 	fileMutationErr       error
+
+	// Queue and fork mock state (Node 1).
+	enqueueReq   []mockQueueOp
+	editQueueReq []mockQueueEdit
+	removeQueue  []string
+	queuePaused  []mockQueueControl
+	queueErr     error
+	forkReqs     []mockFork
+	forkRes      protocol.SessionInfo
+}
+
+type mockQueueOp struct {
+	sid string
+	req protocol.QueuePromptRequest
+}
+
+type mockQueueEdit struct {
+	sid, itemID, message string
+}
+
+type mockQueueControl struct {
+	sid    string
+	paused bool
+	reason string
+}
+
+type mockFork struct {
+	sid string
+	req protocol.ForkSessionRequest
 }
 
 type mockFileWrite struct {
@@ -696,6 +726,51 @@ func (m *mockBackend) SendPrompt(ctx context.Context, id, message string, steer 
 	defer m.mu.Unlock()
 	return m.promptErr
 }
+
+func (m *mockBackend) EnqueuePrompt(ctx context.Context, id string, req protocol.QueuePromptRequest) (protocol.QueuedMessage, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.enqueueReq = append(m.enqueueReq, mockQueueOp{sid: id, req: req})
+	if m.queueErr != nil {
+		return protocol.QueuedMessage{}, m.queueErr
+	}
+	return protocol.QueuedMessage{ID: fmt.Sprintf("q-%d", len(m.enqueueReq)), Message: req.Message}, nil
+}
+
+func (m *mockBackend) EditQueuedMessage(ctx context.Context, id, itemID, message string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.editQueueReq = append(m.editQueueReq, mockQueueEdit{sid: id, itemID: itemID, message: message})
+	return m.queueErr
+}
+
+func (m *mockBackend) RemoveQueuedMessage(ctx context.Context, id, itemID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.removeQueue = append(m.removeQueue, id+":"+itemID)
+	return m.queueErr
+}
+
+func (m *mockBackend) PauseQueue(ctx context.Context, id string, paused bool, reason string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.queuePaused = append(m.queuePaused, mockQueueControl{sid: id, paused: paused, reason: reason})
+	return m.queueErr
+}
+
+func (m *mockBackend) ForkSession(ctx context.Context, id string, req protocol.ForkSessionRequest) (protocol.SessionInfo, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.forkReqs = append(m.forkReqs, mockFork{sid: id, req: req})
+	if m.queueErr != nil {
+		return protocol.SessionInfo{}, m.queueErr
+	}
+	info := m.forkRes
+	if info.ID == "" {
+		info = protocol.SessionInfo{ID: "fork-1", Name: "Fork"}
+	}
+	return info, nil
+}
 func (m *mockBackend) Abort(ctx context.Context, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -856,7 +931,14 @@ func (m *mockBackend) GitCommit(ctx context.Context, sessionID, message string) 
 	return protocol.GitCommitResult{ShortHash: "abc1234", Summary: message}, nil
 }
 func (m *mockBackend) GitLog(ctx context.Context, sessionID string, limit int) (protocol.GitLogResponse, error) {
-	return m.gitLog, nil
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.gitLogLimits = append(m.gitLogLimits, limit)
+	res := m.gitLog
+	if limit > 0 && limit < len(res.Commits) {
+		res.Commits = res.Commits[:limit]
+	}
+	return res, nil
 }
 func (m *mockBackend) GitBranches(ctx context.Context, sessionID string) (protocol.GitBranchesResponse, error) {
 	return protocol.GitBranchesResponse{Cwd: "/repo", IsRepo: true, Branch: m.gitLog.Branch,

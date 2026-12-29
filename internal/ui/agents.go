@@ -292,7 +292,16 @@ func (a *App) testSavedHost(h config.HostConfig) {
 	var elapsed time.Duration
 	a.guarded(gen, func() {
 		start := time.Now()
-		_, err = client.New(h.URL, h.Token).Health(ctx)
+		mode, proxyURL := "system", ""
+		if st := a.cfg(); st != nil {
+			mode, proxyURL = st.Proxy()
+		}
+		cl, cerr := client.NewWithProxy(h.URL, h.Token, mode, proxyURL)
+		if cerr != nil {
+			err = cerr
+		} else {
+			_, err = cl.Health(ctx)
+		}
 		elapsed = time.Since(start)
 		cancel()
 		ok = err == nil

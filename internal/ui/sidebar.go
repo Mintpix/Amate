@@ -28,6 +28,17 @@ func (a *App) sidebarPane() {
 func (a *App) workspacePane() {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0),
 		s.Background(s.Palette.Background)).Children(func() {
+		ui.DynamicOn(a.paneLayout.Get, func(layout config.PaneLayout) {
+			ui.Show(func() bool { return a.workspaceLayoutFits(layout) }, func() {
+				a.workspaceSplit(layout)
+			}, a.workspacePaneDefault)
+		})
+	})
+}
+
+func (a *App) workspacePaneDefault() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0),
+		s.Background(s.Palette.Background)).Children(func() {
 		ui.DynamicOn(a.settingsOpen.Get, func(open bool) {
 			if open {
 				a.settingsView()

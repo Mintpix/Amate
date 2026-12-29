@@ -359,9 +359,15 @@ func (a *App) closeTerminalFind(ts *TerminalViewState) {
 	if ts == nil {
 		return
 	}
-	ts.FindOpen.Set(false)
-	ts.FindQuery.Set("")
-	ts.FindStatus.Set("")
+	if ts.FindOpen != nil {
+		ts.FindOpen.Set(false)
+	}
+	if ts.FindQuery != nil {
+		ts.FindQuery.Set("")
+	}
+	if ts.FindStatus != nil {
+		ts.FindStatus.Set("")
+	}
 	ts.findQuery = ""
 	ts.findLines = nil
 	ts.findPos = 0

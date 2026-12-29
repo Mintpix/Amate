@@ -83,6 +83,11 @@ func (a *App) filesEntryActions(tv *ThreadView, e protocol.FileEntry) {
 				a.ctx.WriteClipboard(e.Path)
 			}
 		})
+		if !e.IsDir && a.onPickDownloadDest != nil {
+			ghostPillButton("Download file").Label(Tf("Download %s", e.Path)).OnClick(func() {
+				a.startDownloadTransfer(tv, e.Path)
+			})
+		}
 		ghostPillButton("Rename").Label(Tf("Rename %s", e.Path)).Disabled(tv.Files.OpBusy.Get).
 			OnClick(func() { a.filesStartTreeOp(tv, "rename", e.Path, e.Path) })
 		ghostPillButton("Delete").Label(Tf("Delete %s", e.Path)).Disabled(tv.Files.OpBusy.Get).

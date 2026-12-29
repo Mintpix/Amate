@@ -71,6 +71,9 @@ const (
 	EventPtySnapshot       EventType = "pty.snapshot"
 	EventTurnDone          EventType = "turn.done"
 	EventTurnError         EventType = "turn.error"
+	// EventQueueChanged carries the complete ordered message queue after
+	// any enqueue, edit, removal, pause, resume, or dispatch transition.
+	EventQueueChanged EventType = "queue.changed"
 )
 
 // Event is one record on a session's event stream. Seq is a monotonic,
@@ -98,6 +101,7 @@ type Event struct {
 	Detail     string            `json:"detail,omitempty"`
 	Approval   *ApprovalRequest  `json:"approval,omitempty"`
 	Decision   *ApprovalDecision `json:"decision,omitempty"`
+	Queue      *QueueState       `json:"queue,omitempty"`
 	Images     []ImageAttachment `json:"images,omitempty"`
 	Raw        json.RawMessage   `json:"raw,omitempty"`
 }
@@ -124,10 +128,32 @@ type SessionInfo struct {
 	// NativeConversationID stores an agent-native conversation ID when
 	// the runtime can bind a reliable resume identity (agy hook
 	// SessionStart). Pi uses the stable Amate session ID directly.
-	NativeConversationID string    `json:"native_conversation_id,omitempty"`
-	LastSeq              int64     `json:"last_seq"`
-	CreatedAt            time.Time `json:"created_at"`
-	UpdatedAt            time.Time `json:"updated_at"`
+	NativeConversationID string `json:"native_conversation_id,omitempty"`
+	// Queue is the persisted ordered message queue. It survives daemon
+	// restarts and reconnects with the rest of the session metadata.
+	Queue             []QueuedMessage `json:"queue,omitempty"`
+	QueuePaused       bool            `json:"queue_paused,omitempty"`
+	QueuePausedReason string          `json:"queue_paused_reason,omitempty"`
+	LastSeq           int64           `json:"last_seq"`
+	CreatedAt         time.Time       `json:"created_at"`
+	UpdatedAt         time.Time       `json:"updated_at"`
+}
+
+// QueuedMessage is one ordered prompt waiting for the agent to settle.
+// Images carry stored attachment metadata (never inline payload data).
+type QueuedMessage struct {
+	ID        string            `json:"id"`
+	Message   string            `json:"message"`
+	Images    []ImageAttachment `json:"images,omitempty"`
+	CreatedAt time.Time         `json:"created_at"`
+}
+
+// QueueState is the complete queue snapshot carried by queue.changed
+// events so late joiners and reconnecting clients converge from one event.
+type QueueState struct {
+	Items        []QueuedMessage `json:"items,omitempty"`
+	Paused       bool            `json:"paused,omitempty"`
+	PausedReason string          `json:"paused_reason,omitempty"`
 }
 
 // ApprovalRequestKind names the interaction shape an agent asked for.
@@ -139,7 +165,44 @@ const (
 	ApprovalInput          ApprovalRequestKind = "input"
 	ApprovalEditor         ApprovalRequestKind = "editor"
 	ApprovalToolPermission ApprovalRequestKind = "tool_permission"
+	// ApprovalForm asks a multi-field questionnaire rendered as one
+	// validated form (required, numeric, single/multi select).
+	ApprovalForm ApprovalRequestKind = "form"
+	// ApprovalPlanReview asks the user to approve or revise a plan.
+	ApprovalPlanReview ApprovalRequestKind = "plan_review"
 )
+
+// FormFieldKind names the answer shape of one ApprovalForm field.
+type FormFieldKind string
+
+const (
+	FormFieldText    FormFieldKind = "text"
+	FormFieldNumber  FormFieldKind = "number"
+	FormFieldSelect  FormFieldKind = "select"
+	FormFieldMulti   FormFieldKind = "multi"
+	FormFieldConfirm FormFieldKind = "confirm"
+)
+
+// FormField is one question of an ApprovalForm. Required rejects empty
+// answers; FormFieldNumber additionally requires a finite number.
+type FormField struct {
+	ID          string        `json:"id"`
+	Prompt      string        `json:"prompt"`
+	Kind        FormFieldKind `json:"kind"`
+	Options     []string      `json:"options,omitempty"`
+	Required    bool          `json:"required,omitempty"`
+	Placeholder string        `json:"placeholder,omitempty"`
+	Default     string        `json:"default,omitempty"`
+}
+
+// FormAnswer is the user's answer to one ApprovalForm field. Value
+// carries text/number/confirm answers; Selected carries multi-select
+// choices (and the chosen option for single select).
+type FormAnswer struct {
+	FieldID  string   `json:"field_id"`
+	Value    string   `json:"value,omitempty"`
+	Selected []string `json:"selected,omitempty"`
+}
 
 // ApprovalRequest is a question the agent needs the user to answer
 // before it can continue.
@@ -150,9 +213,13 @@ type ApprovalRequest struct {
 	Title     string              `json:"title,omitempty"`
 	Message   string              `json:"message,omitempty"`
 	Options   []string            `json:"options,omitempty"`
-	ToolName  string              `json:"tool_name,omitempty"`
-	ToolArgs  json.RawMessage     `json:"tool_args,omitempty"`
-	CreatedAt time.Time           `json:"created_at"`
+	// Fields describes a multi-question form (Kind == ApprovalForm).
+	Fields []FormField `json:"fields,omitempty"`
+	// Plan carries the plan markdown under review (Kind == ApprovalPlanReview).
+	Plan      string          `json:"plan,omitempty"`
+	ToolName  string          `json:"tool_name,omitempty"`
+	ToolArgs  json.RawMessage `json:"tool_args,omitempty"`
+	CreatedAt time.Time       `json:"created_at"`
 }
 
 // ApprovalDecision is the user's answer to an ApprovalRequest.
@@ -161,7 +228,12 @@ type ApprovalDecision struct {
 	Allow     bool   `json:"allow"`
 	// Value carries the selected option (select), entered text
 	// (input/editor), or is empty for confirm/tool_permission.
-	Value     string `json:"value,omitempty"`
+	Value string `json:"value,omitempty"`
+	// Answers carries validated form answers (Kind == ApprovalForm).
+	Answers []FormAnswer `json:"answers,omitempty"`
+	// Scope limits an allow decision: "once" (default) or "session"
+	// (auto-approve the same tool name for the rest of the session).
+	Scope     string `json:"scope,omitempty"`
 	Cancelled bool   `json:"cancelled,omitempty"`
 	Reason    string `json:"reason,omitempty"`
 }
@@ -364,6 +436,90 @@ type FileSearchResponse struct {
 	Entries []FileEntry `json:"entries"`
 }
 
+// TransferDirection identifies whether a file transfer uploads into or
+// downloads out of a workspace.
+type TransferDirection string
+
+const (
+	TransferUpload   TransferDirection = "upload"
+	TransferDownload TransferDirection = "download"
+)
+
+// TransferState is the lifecycle state of a resumable file transfer.
+type TransferState string
+
+const (
+	TransferActive    TransferState = "active"
+	TransferConflict  TransferState = "conflict"
+	TransferCompleted TransferState = "completed"
+	TransferCancelled TransferState = "cancelled"
+	TransferFailed    TransferState = "failed"
+)
+
+// FileTransferInfo is the authoritative daemon state of one resumable
+// upload or download task. Offset is the committed upload byte count;
+// downloads report their source version so resumed ranges can reject a
+// changed source file instead of mixing versions.
+type FileTransferInfo struct {
+	ID          string            `json:"id"`
+	SessionID   string            `json:"session_id,omitempty"`
+	Direction   TransferDirection `json:"direction"`
+	Path        string            `json:"path"`
+	Size        int64             `json:"size"`
+	Offset      int64             `json:"offset"`
+	State       TransferState     `json:"state"`
+	Error       string            `json:"error,omitempty"`
+	Version     string            `json:"version,omitempty"`
+	BaseVersion string            `json:"base_version,omitempty"`
+	SHA256      string            `json:"sha256,omitempty"`
+	CreatedAt   time.Time         `json:"created_at"`
+	UpdatedAt   time.Time         `json:"updated_at"`
+}
+
+// FileTransferInitRequest starts a resumable upload (Size required) or
+// download of a workspace-relative Path. BaseVersion keeps optimistic
+// concurrency for uploads; Replace is only honored after an explicit
+// replace confirmation.
+type FileTransferInitRequest struct {
+	Direction   TransferDirection `json:"direction"`
+	Path        string            `json:"path"`
+	Size        int64             `json:"size,omitempty"`
+	BaseVersion string            `json:"base_version,omitempty"`
+	SHA256      string            `json:"sha256,omitempty"`
+	Replace     bool              `json:"replace,omitempty"`
+}
+
+// FileTransferCommitRequest optionally confirms replacing a conflicted
+// upload target.
+type FileTransferCommitRequest struct {
+	Replace bool `json:"replace,omitempty"`
+}
+
+// FileTransferListResponse lists one session's transfer tasks.
+type FileTransferListResponse struct {
+	Transfers []FileTransferInfo `json:"transfers"`
+}
+
+// PortProbeResponse reports whether a daemon-host loopback port accepts
+// TCP connections.
+type PortProbeResponse struct {
+	Port      int    `json:"port"`
+	Reachable bool   `json:"reachable"`
+	Error     string `json:"error,omitempty"`
+}
+
+// LoopbackStatus is the client-side state of one loopback port
+// forwarder. It never contains daemon credentials or URLs.
+type LoopbackStatus struct {
+	ID         string    `json:"id"`
+	TargetPort int       `json:"target_port"`
+	LocalAddr  string    `json:"local_addr,omitempty"`
+	State      string    `json:"state"`
+	Attempts   int       `json:"attempts"`
+	LastError  string    `json:"last_error,omitempty"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
 // --- Interactive terminal (M4) -------------------------------------------
 
 // TerminalInfo describes one standalone interactive PTY.
@@ -502,10 +658,40 @@ type WaitResponse struct {
 // parameter is the request ID; the body mirrors ApprovalDecision
 // without RequestID.
 type ResolveApprovalRequest struct {
-	Allow     bool   `json:"allow"`
-	Value     string `json:"value,omitempty"`
-	Cancelled bool   `json:"cancelled,omitempty"`
-	Reason    string `json:"reason,omitempty"`
+	Allow     bool         `json:"allow"`
+	Value     string       `json:"value,omitempty"`
+	Answers   []FormAnswer `json:"answers,omitempty"`
+	Scope     string       `json:"scope,omitempty"`
+	Cancelled bool         `json:"cancelled,omitempty"`
+	Reason    string       `json:"reason,omitempty"`
+}
+
+// QueuePromptRequest appends one prompt to a session's ordered queue.
+type QueuePromptRequest struct {
+	Message string            `json:"message"`
+	Images  []ImageAttachment `json:"images,omitempty"`
+}
+
+// EditQueuedMessageRequest replaces the text of one queued prompt.
+type EditQueuedMessageRequest struct {
+	Message string `json:"message"`
+}
+
+// QueueControlRequest pauses or resumes queue dispatch. Reason is shown
+// beside a paused queue (empty clears it).
+type QueueControlRequest struct {
+	Paused bool   `json:"paused"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// ForkSessionRequest starts a new session from one user message of an
+// existing session. Seq selects the source user.message event (0 uses
+// the last user message); Message replaces its text when non-empty.
+// Name overrides the derived fork name.
+type ForkSessionRequest struct {
+	Seq     int64  `json:"seq,omitempty"`
+	Message string `json:"message,omitempty"`
+	Name    string `json:"name,omitempty"`
 }
 
 // SaveBriefRequest creates or updates a Brief. ID is assigned by the
@@ -565,6 +751,7 @@ type ErrorResponse struct {
 // entries. Found indicates a resolved entry command path (possibly a
 // shell fallback); it does not confirm that a session actually started.
 type HostInfo struct {
+	Version         string   `json:"version,omitempty"`
 	OS              string   `json:"os"`
 	Arch            string   `json:"arch"`
 	HomeDir         string   `json:"home_dir"`
@@ -684,4 +871,49 @@ type WorktreeSettings struct {
 	Include  []string `json:"include,omitempty"`
 	Setup    string   `json:"setup,omitempty"`
 	Teardown string   `json:"teardown,omitempty"`
+}
+
+// RunConfig is a repository-declared command that must be explicitly
+// approved or trusted before execution. Source is "repo" for
+// .amate/run.json or "local" for the untracked Git common-dir override.
+type RunConfig struct {
+	ID             string `json:"id"`
+	Name           string `json:"name,omitempty"`
+	Source         string `json:"source"`
+	Command        string `json:"command"`
+	Cwd            string `json:"cwd"`
+	TimeoutSeconds int    `json:"timeout_seconds"`
+	Fingerprint    string `json:"fingerprint"`
+	Trusted        bool   `json:"trusted"`
+}
+
+// RunConfigsResponse lists the effective repository and local run
+// configurations with their trust state.
+type RunConfigsResponse struct {
+	RepoRoot string      `json:"repo_root"`
+	Configs  []RunConfig `json:"configs"`
+}
+
+// RunConfigRunRequest identifies one exact configuration revision and
+// carries the user's explicit approval and optional trust choice.
+type RunConfigRunRequest struct {
+	Source      string `json:"source"`
+	ID          string `json:"id"`
+	Fingerprint string `json:"fingerprint"`
+	Approve     bool   `json:"approve,omitempty"`
+	Trust       bool   `json:"trust,omitempty"`
+}
+
+// RunConfigRunResult reports one bounded command execution.
+type RunConfigRunResult struct {
+	Source     string `json:"source"`
+	ID         string `json:"id"`
+	Command    string `json:"command"`
+	Cwd        string `json:"cwd"`
+	Output     string `json:"output"`
+	ExitCode   int    `json:"exit_code"`
+	Truncated  bool   `json:"truncated,omitempty"`
+	TimedOut   bool   `json:"timed_out,omitempty"`
+	Canceled   bool   `json:"canceled,omitempty"`
+	DurationMS int64  `json:"duration_ms"`
 }

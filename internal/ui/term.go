@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
 	"io"
 	"strconv"
 	"strings"
@@ -33,15 +34,24 @@ type TerminalViewState struct {
 	Alive      *ui.Signal[bool]
 	Rev        *ui.Signal[int]
 	Copied     *ui.Signal[bool]
+	Preedit    *ui.Signal[string]
+	CtrlSticky *ui.Signal[bool]
+	Selection  *ui.Signal[string]
 	FindOpen   *ui.Signal[bool]
 	FindQuery  *ui.Signal[string]
 	FindStatus *ui.Signal[string]
 	Scroll     *ui.ScrollState
 
-	copyCancel func()
-	findLines  []int
-	findPos    int
-	findQuery  string
+	copyCancel   func()
+	findLines    []int
+	findPos      int
+	findQuery    string
+	selAnchorRow int
+	selAnchorCol int
+	selActive    bool
+	graphicCache map[string]*ui.Bitmap
+	imeBase      string
+	imeBaseSet   bool
 
 	Cols int
 	Rows int
@@ -258,6 +268,9 @@ func (a *App) seedAgySessionPTY(ws *TerminalWorkspace, sid, cwd string) {
 		Alive:      ui.NewSignal(true),
 		Rev:        ui.NewSignal(0),
 		Copied:     ui.NewSignal(false),
+		Preedit:    ui.NewSignal(""),
+		CtrlSticky: ui.NewSignal(false),
+		Selection:  ui.NewSignal(""),
 		FindOpen:   ui.NewSignal(false),
 		FindQuery:  ui.NewSignal(""),
 		FindStatus: ui.NewSignal(""),
@@ -325,6 +338,9 @@ func (a *App) addTerminalTab(ws *TerminalWorkspace, sid string, info protocol.Te
 		Alive:      ui.NewSignal(info.Alive),
 		Rev:        ui.NewSignal(0),
 		Copied:     ui.NewSignal(false),
+		Preedit:    ui.NewSignal(""),
+		CtrlSticky: ui.NewSignal(false),
+		Selection:  ui.NewSignal(""),
 		FindOpen:   ui.NewSignal(false),
 		FindQuery:  ui.NewSignal(""),
 		FindStatus: ui.NewSignal(""),
@@ -551,34 +567,38 @@ func (a *App) sendTerminalText(ts *TerminalViewState) {
 	}
 	text := ts.InputLine.Peek()
 	ts.InputLine.Set("")
+	if ts.CtrlSticky != nil && ts.CtrlSticky.Peek() {
+		ts.CtrlSticky.Set(false)
+		if r := []rune(text); len(r) == 1 && r[0] < 128 {
+			c := r[0] | 0x20
+			if c >= 'a' && c <= 'z' {
+				a.sendTerminalInput(ts, []byte{byte(c - 'a' + 1)})
+				return
+			}
+		}
+	}
 	a.sendTerminalInput(ts, []byte(text+"\r"))
 }
 
-func (a *App) sendTerminalKey(ts *TerminalViewState, key string) {
-	var data string
-	switch key {
-	case "Esc":
-		data = "\x1b"
-	case "Tab":
-		data = "\t"
-	case "Ctrl-C":
-		data = "\x03"
-	case "↑":
-		data = "\x1b[A"
-	case "↓":
-		data = "\x1b[B"
-	case "←":
-		data = "\x1b[D"
-	case "→":
-		data = "\x1b[C"
-	case "Enter":
-		data = "\r"
-	case "Clear", "Ctrl-L":
-		data = "\x0c"
-	default:
-		data = key
+var terminalKeyBytesMap = map[string]string{
+	"Esc": "\x1b", "Tab": "\t", "Enter": "\r", "Backspace": "\x7f",
+	"↑": "\x1b[A", "↓": "\x1b[B", "←": "\x1b[D", "→": "\x1b[C",
+	"Home": "\x1b[H", "End": "\x1b[F", "PgUp": "\x1b[5~", "PgDn": "\x1b[6~",
+	"Clear": "\x0c", "Ctrl-L": "\x0c",
+}
+
+func terminalKeyBytes(key string) string {
+	if b, ok := terminalKeyBytesMap[key]; ok {
+		return b
 	}
-	a.sendTerminalInput(ts, []byte(data))
+	if len(key) == 6 && strings.HasPrefix(key, "Ctrl-") && key[5] >= 'A' && key[5] <= 'Z' {
+		return string([]byte{key[5] - 'A' + 1})
+	}
+	return key
+}
+
+func (a *App) sendTerminalKey(ts *TerminalViewState, key string) {
+	a.sendTerminalInput(ts, []byte(terminalKeyBytes(key)))
 }
 
 func (a *App) resizeTerminal(ts *TerminalViewState, cols, rows int) {
@@ -942,13 +962,178 @@ func (a *App) clearTerminal(ts *TerminalViewState) {
 	a.sendTerminalInput(ts, []byte("\x0c"))
 }
 
+// observeTerminalInput handles input-method composition for the pure
+// terminal composer. Composed text stays in Preedit and never reaches
+// the PTY; commits clear the pre-edit and let the focused TextInput
+// deliver the committed text, while Escape cancels a pending pre-edit.
+func (a *App) observeTerminalInput(ts *TerminalViewState, ev ui.InputEvent) {
+	if ts == nil {
+		return
+	}
+	switch ev.Kind {
+	case ui.InputCompose:
+		if ev.Text == "" {
+			if ts.Preedit != nil {
+				ts.Preedit.Set("")
+			}
+			return
+		}
+		if ts.Preedit == nil || ts.Preedit.Peek() == "" {
+			ts.imeBase = ts.InputLine.Peek()
+			ts.imeBaseSet = true
+		}
+		ts.Preedit.Set(ev.Text)
+	case ui.InputText:
+		if ts.Preedit != nil && ts.Preedit.Peek() != "" {
+			ts.Preedit.Set("")
+		}
+	case ui.InputKeyDown:
+		if ev.Key == ui.KeyEscape && ts.Preedit != nil && ts.Preedit.Peek() != "" {
+			a.cancelTerminalPreedit(ts)
+		}
+	}
+}
+
+func (a *App) cancelTerminalPreedit(ts *TerminalViewState) {
+	if ts == nil {
+		return
+	}
+	if ts.imeBaseSet && ts.InputLine != nil {
+		ts.InputLine.Set(ts.imeBase)
+	}
+	ts.imeBaseSet = false
+	if ts.Preedit != nil {
+		ts.Preedit.Set("")
+	}
+}
+
+func terminalCellAt(a *App, ts *TerminalViewState, x, y float32) (int, int) {
+	charW := a.codeFontDIP() * 0.62
+	lineH := a.codeFontDIP() * 1.45
+	col := int((x - 6) / charW)
+	row := int((y - 6) / lineH)
+	if col < 0 {
+		col = 0
+	}
+	if row < 0 {
+		row = 0
+	}
+	if ts.Cols > 0 && col >= ts.Cols {
+		col = ts.Cols - 1
+	}
+	if ts.Rows > 0 && row >= ts.Rows {
+		row = ts.Rows - 1
+	}
+	return row, col
+}
+
+// observeTerminalPointer selects terminal cells between pointer press and
+// release, copies the selected text, and leaves no PTY input behind.
+func (a *App) observeTerminalPointer(ts *TerminalViewState, ev ui.InputEvent) {
+	if ts == nil || ts.Emu == nil {
+		return
+	}
+	row, col := terminalCellAt(a, ts, ev.X, ev.Y)
+	if mode, sgr := ts.Emu.MouseMode(); mode != 0 {
+		if ev.Kind != ui.InputPointerDown && ev.Kind != ui.InputPointerUp {
+			return
+		}
+		if ev.Kind == ui.InputPointerUp && ev.Canceled {
+			return
+		}
+		report := termemu.MouseReport(ev.Button, col+1, row+1, ev.Kind == ui.InputPointerUp, sgr)
+		if report != "" {
+			a.sendTerminalInput(ts, []byte(report))
+		}
+		return
+	}
+	if ev.Kind == ui.InputPointerDown {
+		if ev.Button == 0 {
+			ts.selAnchorRow, ts.selAnchorCol, ts.selActive = row, col, true
+		}
+		return
+	}
+	if ev.Kind != ui.InputPointerUp {
+		return
+	}
+	if !ts.selActive || ev.Canceled {
+		ts.selActive = false
+		return
+	}
+	ts.selActive = false
+	text := strings.TrimRight(strings.TrimSpace(ts.Emu.SelectionText(ts.selAnchorRow, ts.selAnchorCol, row, col)), " ")
+	if text == "" || a.ctx == nil {
+		return
+	}
+	a.ctx.WriteClipboard(text)
+	if ts.Selection != nil {
+		ts.Selection.Set(text)
+	}
+	if ts.Copied != nil {
+		ts.Copied.Set(true)
+	}
+}
+
+func terminalGraphicBitmap(ts *TerminalViewState, g termemu.Graphic) *ui.Bitmap {
+	if len(g.Data) == 0 {
+		return nil
+	}
+	head := g.Data
+	if len(head) > 8 {
+		head = head[:8]
+	}
+	key := fmt.Sprintf("%d:%d:%x", g.ID, len(g.Data), head)
+	if bm, ok := ts.graphicCache[key]; ok {
+		return bm
+	}
+	bm, err := ui.DecodeBitmapScaled(g.Data, 512)
+	if err != nil {
+		return nil
+	}
+	if ts.graphicCache == nil || len(ts.graphicCache) >= 8 {
+		ts.graphicCache = map[string]*ui.Bitmap{}
+	}
+	ts.graphicCache[key] = bm
+	return bm
+}
+
+func (a *App) terminalGraphicsStrip(ts *TerminalViewState) {
+	if ts == nil || ts.Emu == nil || ts.Rev == nil {
+		return
+	}
+	ui.DynamicOn(ts.Rev.Get, func(_ int) {
+		gs := ts.Emu.Graphics()
+		if len(gs) == 0 {
+			return
+		}
+		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Overflow(s.ScrollX),
+			s.Padding(4, 6), s.Background(raisedColor)).Children(func() {
+			for _, g := range gs {
+				g := g
+				if bm := terminalGraphicBitmap(ts, g); bm != nil {
+					ui.Image(bm).Style(s.MaxWidth(140), s.MaxHeight(90), s.Radius(6))
+				} else {
+					ui.Text(fmt.Sprintf(T("Image %dx%d"), g.Width, g.Height)).Style(smallMuted)
+				}
+			}
+			ghostPillButton("Clear images").Style(s.Of(ghostPillStyle, s.MinHeight(30), s.Padding(4, 8))).
+				OnClick(func() {
+					ts.Emu.ClearGraphics()
+					ts.Rev.Set(ts.Rev.Peek() + 1)
+				})
+		})
+	})
+}
+
 // renderPureTerminal is the Android/iOS terminal and the desktop fallback.
 func (a *App) renderPureTerminal(ts *TerminalViewState) {
 	if ts == nil {
 		return
 	}
 	a.startPureTerminalStream(ts)
-	root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+	root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).ObserveInput(func(ev ui.InputEvent) {
+		a.observeTerminalInput(ts, ev)
+	}).Children(func() {
 		ui.Show(func() bool { return ts.Err.Get() != "" }, func() {
 			ui.Text(ts.Err).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
 		})
@@ -963,17 +1148,44 @@ func (a *App) renderPureTerminal(ts *TerminalViewState) {
 					return T("Starting terminal…")
 				}
 				return screen
-			}).Selectable().Style(s.Font(a.terminalFontFamily()), s.FontSize(a.codeFontDIP()), s.TextColor(terminalFg))
+			}).Selectable().Style(s.Font(a.terminalFontFamily()), s.FontSize(a.codeFontDIP()), s.TextColor(terminalFg)).
+				ObserveInput(func(ev ui.InputEvent) { a.observeTerminalPointer(ts, ev) })
 		})
+		a.terminalGraphicsStrip(ts)
 		// A soft top border separates the scrollable terminal surface
 		// from the control strip below it.
 		ui.Row().Style(s.Gap(4), s.Overflow(s.ScrollX), s.Padding(4, 4, 0, 4),
 			s.BorderWidth(s.Pad(1, 0, 0, 0)), s.BorderColor(borderColor)).Children(func() {
-			for _, key := range []string{"Esc", "Tab", "Ctrl-C", "↑", "↓", "←", "→", "Enter", "Ctrl-L"} {
+			for _, key := range []string{"Esc", "Tab", "Ctrl", "↑", "↓", "←", "→", "Home", "End", "PgUp", "PgDn", "Ctrl-C", "Ctrl-D", "Ctrl-L", "Ctrl-U", "Ctrl-W", "Ctrl-Z", "Enter", "Backspace"} {
 				k := key
+				if k == "Ctrl" {
+					ui.ButtonBase().Label("Ctrl").Tooltip(T("Toggle Ctrl modifier")).Style(s.Dynamic(func() s.Attr {
+						base := s.Of(ghostPillStyle, s.MinHeight(30), s.Padding(4, 10))
+						if ts.CtrlSticky != nil && ts.CtrlSticky.Get() {
+							return s.Of(base, s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText))
+						}
+						return base
+					})).OnClick(func() {
+						if ts.CtrlSticky != nil {
+							ts.CtrlSticky.Set(!ts.CtrlSticky.Peek())
+						}
+					}).Children(func() {
+						ui.Text("Ctrl").Style(s.FontSize(11), s.SingleLine(true))
+					})
+					continue
+				}
 				ghostPillButton(k).Style(s.Of(ghostPillStyle, s.MinHeight(30), s.Padding(4, 10))).
 					OnClick(func() { a.sendTerminalKey(ts, k) })
 			}
+		})
+		ui.Show(func() bool { return ts.Preedit != nil && ts.Preedit.Get() != "" }, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center),
+				s.Padding(4, 8), s.Background(raisedColor)).Children(func() {
+				ui.Text(T("Composition")).Style(smallMuted)
+				ui.Text(ts.Preedit).Style(s.FontSize(12), s.Grow(1))
+				ghostPillButton("Cancel composition").Style(s.MinHeight(30)).
+					OnClick(func() { a.cancelTerminalPreedit(ts) })
+			})
 		})
 		// Single rounded composer, same family as the chat one: the
 		// borderless input and icon send sit inside one bordered shell.
@@ -1022,6 +1234,7 @@ func (a *App) terminalBody() {
 	ws := a.terminalWorkspace(id)
 	ui.Column().Style(fillStyle).Children(func() {
 		a.actionErrorStrip()
+		a.handoffStatusBar()
 		// pane_header_bar: terminal tab strip on the chrome surface.
 		ui.Row().Style(paneHeaderStyle, s.Height(36), s.Gap(4), s.Overflow(s.ScrollX)).Children(func() {
 			ui.For(ws.Tabs, func(ts *TerminalViewState) string { return ts.Key }, func(ts *TerminalViewState) {
@@ -1135,6 +1348,8 @@ func (a *App) terminalBody() {
 						})
 					ghostPillButton("Paste").Style(s.Of(ghostPillStyle, s.MinHeight(30), s.Padding(4, 8))).Tooltip(T("Paste from clipboard")).OnClick(func() { a.pasteTerminal(ts) })
 					ghostPillButton("Clear").Style(s.Of(ghostPillStyle, s.MinHeight(30), s.Padding(4, 8))).Tooltip(T("Clear the terminal screen")).OnClick(func() { a.clearTerminal(ts) })
+					ghostPillButton("Hand off to chat").Style(s.Of(ghostPillStyle, s.MinHeight(30), s.Padding(4, 8))).
+						OnClick(func() { a.HandOffToChat(id) })
 					ghostPillButton("Split").Style(s.Of(ghostPillStyle, s.MinHeight(30), s.Padding(4, 8))).
 						Tooltip(T("Toggle split terminal view")).
 						OnClick(func() { ws.Split.Set(!ws.Split.Peek()) })

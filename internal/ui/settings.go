@@ -354,6 +354,9 @@ func (a *App) settingsConnections() {
 								})
 							})
 							ui.Text(connHost(host.URL)).Style(smallMuted)
+							ui.Show(func() bool { return host.LastDiscovery != nil }, func() {
+								ui.Text(Tf("Last SSH metadata: %s", sshMetaText(host.LastDiscovery))).Style(smallMuted)
+							})
 						})
 						ui.Show(func() bool { return !a.isConnectedURL(host.URL) }, func() {
 							ghostPillButtonNamed("Connect "+firstNonEmpty(host.Name, host.URL), "Connect").
@@ -425,6 +428,9 @@ func (a *App) settingsConnections() {
 		})
 	})
 	ui.Column().Style(s.Width(s.Fill), s.MaxWidth(560), s.Gap(8)).Children(func() {
+		a.settingsProxy()
+		a.settingsSSHDiscovery()
+		a.settingsDeviceProtection()
 		ui.ButtonBase().Label(T("Advanced")).Style(s.Of(surfaceCard(10, 12), s.Width(s.Fill),
 			s.Justify(s.Start), s.Hover(s.Background(hoverColor)))).
 			OnClick(func() { a.advancedOpen.Set(!a.advancedOpen.Peek()) }).Children(func() {
@@ -459,6 +465,7 @@ func (a *App) clearHostForm() {
 	a.hostFormURL.Set("")
 	a.hostFormToken.Set("")
 	a.hostFormErr.Set("")
+	a.pendingSSH = nil
 }
 
 // connectHost selects host and dials it — a host-intent connect that
@@ -498,11 +505,12 @@ func (a *App) saveHostForm() {
 	}
 	a.hostFormErr.Set("")
 	a.connectAs(connectReq{
-		intent: intentSave,
-		hostID: a.editHostID.Peek(),
-		name:   strings.TrimSpace(a.hostFormName.Peek()),
-		url:    u,
-		token:  strings.TrimSpace(a.hostFormToken.Peek()),
+		intent:    intentSave,
+		hostID:    a.editHostID.Peek(),
+		name:      strings.TrimSpace(a.hostFormName.Peek()),
+		url:       u,
+		token:     strings.TrimSpace(a.hostFormToken.Peek()),
+		discovery: a.pendingSSH,
 	})
 }
 
@@ -530,6 +538,7 @@ func (a *App) settingsSidebar() {
 			ghostButton("Reset split widths").OnClick(func() {
 				a.sidebarWidth.Set(config.DefaultSidebarWidth)
 				a.inspWidth.Set(config.DefaultInspectorWidth)
+				a.resetPaneLayout()
 			})
 		})
 	})

@@ -157,6 +157,7 @@ func (a *App) paletteActions() []paletteItem {
 		paletteAction("refresh", "Refresh sessions", "Reload live sessions and Needs you",
 			"Action", "reload sync", a.refreshActive),
 	}
+	items = append(items, a.paneLayoutMenuActions()...)
 	if active != "" {
 		items = append(items,
 			paletteAction("close-session", dismissTitle, dismissDesc,
@@ -230,6 +231,9 @@ type settingsSearchEntry struct {
 
 var settingsSearchIndex = []settingsSearchEntry{
 	{"Connections & saved hosts", 0, "daemon url token host local remote switch test", "connections"},
+	{"Outbound proxy", 0, "proxy system none manual http https socks5", "outbound-proxy"},
+	{"SSH host metadata", 0, "ssh config discover hostname user port", "ssh-hosts"},
+	{"Device protection", 0, "keep awake app lock privacy background biometric unlock", "device-protection"},
 	{"Server administration", 0, "restart local server test daemon startup login background", "server-admin"},
 	{"External editors and file manager", 0, "editor command file manager {path} open at login keep server running", "external-apps"},
 	{"Appearance & themes", 1, "dark light color scheme tokens", "theme"},

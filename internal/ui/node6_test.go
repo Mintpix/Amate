@@ -76,6 +76,7 @@ func TestAdvancedSettingsCollapsedAndSearchExpands(t *testing.T) {
 	if textsHave(tt, "Server administration") {
 		t.Fatal("advanced server administration should start collapsed")
 	}
+	scrollSettingsToLabel(t, tt, "Advanced")
 	click(t, tt, "Advanced")
 	waitUI(t, tt, func() bool { return textsHave(tt, "Server administration") })
 	click(t, tt, "Advanced")

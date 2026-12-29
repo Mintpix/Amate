@@ -32,6 +32,8 @@ type ApprovalRecord struct {
 	Kind      protocol.ApprovalRequestKind
 	Title     string
 	Answer    string
+	// Reason preserves a denial or revision reason when the user gave one.
+	Reason string
 }
 
 // ChatItem is one rendered card/bubble in a session thread.
@@ -70,9 +72,13 @@ type SessionThread struct {
 	Info  protocol.SessionInfo
 	Items []*ChatItem
 	// Pending approvals awaiting a human answer, in request order.
-	Pending     []*protocol.ApprovalRequest
-	Snapshot    string
-	SnapshotSeq int64
+	Pending []*protocol.ApprovalRequest
+	// Queue mirrors the daemon's persisted ordered message queue.
+	Queue             []protocol.QueuedMessage
+	QueuePaused       bool
+	QueuePausedReason string
+	Snapshot          string
+	SnapshotSeq       int64
 	// Progress carries live informational extension UI status
 	// (pi setStatus/notify) for the Chatbox running strip. It is not
 	// lifecycle status and never makes an idle session running.
@@ -104,15 +110,18 @@ type SessionThread struct {
 	turnSettled protocol.SessionStatus
 }
 
-// NewSessionThread builds an empty thread for a session.
+// NewSessionThread builds an empty thread for a session, adopting the
+// persisted queue metadata so reconnects render the queue immediately.
 func NewSessionThread(info protocol.SessionInfo) *SessionThread {
-	return &SessionThread{
+	t := &SessionThread{
 		Info:      info,
 		DiffOpen:  map[string]bool{},
 		tools:     map[string]*ChatItem{},
 		approvals: map[string]*protocol.ApprovalRequest{},
 		answered:  map[string]bool{},
 	}
+	t.SetQueueFromInfo(info)
+	return t
 }
 
 // LastSeq is the seq of the last applied event (replay/stream cursor).
@@ -123,6 +132,15 @@ func (t *SessionThread) LastSeq() int64 { return t.seq.Load() }
 
 // SetCursor sets the resume cursor directly (tests / restore paths).
 func (t *SessionThread) SetCursor(seq int64) { t.seq.Store(seq) }
+
+// SetQueueFromInfo adopts the persisted queue metadata from a session
+// list/detail snapshot so reconnects restore the queue even when the
+// thread has not folded the latest queue.changed event yet.
+func (t *SessionThread) SetQueueFromInfo(info protocol.SessionInfo) {
+	t.Queue = append([]protocol.QueuedMessage(nil), info.Queue...)
+	t.QueuePaused = info.QueuePaused
+	t.QueuePausedReason = info.QueuePausedReason
+}
 
 func (t *SessionThread) add(k ChatKind, seq int64) *ChatItem {
 	t.nextID++
@@ -271,7 +289,7 @@ func (t *SessionThread) ApplyEvent(ev protocol.Event) {
 				}
 				t.Pending = append(t.Pending[:i], t.Pending[i+1:]...)
 			}
-			t.recordDecision(req, ev.Decision.RequestID, ev.Decision.Allow, ev.Decision.Value, ev.Decision.Cancelled)
+			t.recordDecision(req, ev.Decision.RequestID, ev.Decision.Allow, ev.Decision.Value, ev.Decision.Cancelled, ev.Decision.Answers, ev.Decision.Reason)
 			// Mirrors the manager: clearing the last pending of a
 			// needs_you session restores the deferred turn outcome when
 			// one landed while waiting, otherwise running; settled
@@ -290,6 +308,19 @@ func (t *SessionThread) ApplyEvent(ev protocol.Event) {
 	case protocol.EventPtySnapshot:
 		t.Snapshot = ev.Text
 		t.SnapshotSeq = ev.Seq
+
+	case protocol.EventQueueChanged:
+		// Each queue.changed carries the complete queue snapshot, so a
+		// reconnect converges from the last event without local drift.
+		if ev.Queue != nil {
+			t.Queue = append([]protocol.QueuedMessage(nil), ev.Queue.Items...)
+			t.QueuePaused = ev.Queue.Paused
+			t.QueuePausedReason = ev.Queue.PausedReason
+		} else {
+			t.Queue = nil
+			t.QueuePaused = false
+			t.QueuePausedReason = ""
+		}
 
 	case protocol.EventStatusChanged:
 		if ev.Status == "" {
@@ -423,7 +454,7 @@ func (t *SessionThread) ApplyLocalApproval(req *protocol.ApprovalRequest, dec pr
 	if i := t.pendingIndex(req.ID); i >= 0 {
 		t.Pending = append(t.Pending[:i], t.Pending[i+1:]...)
 	}
-	t.recordDecision(req, req.ID, dec.Allow, dec.Value, dec.Cancelled)
+	t.recordDecision(req, req.ID, dec.Allow, dec.Value, dec.Cancelled, dec.Answers, dec.Reason)
 	if len(t.Pending) == 0 && t.Info.Status == protocol.StatusNeedsYou {
 		if t.turnSettled != "" {
 			t.Info.Status = t.turnSettled
@@ -435,7 +466,7 @@ func (t *SessionThread) ApplyLocalApproval(req *protocol.ApprovalRequest, dec pr
 	}
 }
 
-func (t *SessionThread) recordDecision(req *protocol.ApprovalRequest, reqID string, allow bool, value string, cancelled bool) {
+func (t *SessionThread) recordDecision(req *protocol.ApprovalRequest, reqID string, allow bool, value string, cancelled bool, answers []protocol.FormAnswer, reason string) {
 	if t.answered == nil {
 		t.answered = map[string]bool{}
 	}
@@ -455,13 +486,49 @@ func (t *SessionThread) recordDecision(req *protocol.ApprovalRequest, reqID stri
 		kind = req.Kind
 		title = approvalQuestionSummary(req)
 	}
+	answer := approvalAnswerText(kind, allow, value, cancelled)
+	if len(answers) > 0 {
+		answer = formAnswerSummary(req, answers)
+	}
 	it := t.add(KindDecision, 0)
 	it.Decision = ApprovalRecord{
 		RequestID: key,
 		Kind:      kind,
 		Title:     title,
-		Answer:    approvalAnswerText(kind, allow, value, cancelled),
+		Answer:    answer,
+		Reason:    reason,
 	}
+}
+
+// formAnswerSummary renders structured form answers with their prompt
+// labels so the answered timeline trace stays readable.
+func formAnswerSummary(req *protocol.ApprovalRequest, answers []protocol.FormAnswer) string {
+	labels := map[string]string{}
+	if req != nil {
+		for _, f := range req.Fields {
+			label := strings.TrimSpace(f.Prompt)
+			if label == "" {
+				label = f.ID
+			}
+			labels[f.ID] = label
+		}
+	}
+	parts := make([]string, 0, len(answers))
+	for _, a := range answers {
+		label := labels[a.FieldID]
+		if label == "" {
+			label = a.FieldID
+		}
+		v := strings.TrimSpace(a.Value)
+		if len(a.Selected) > 0 {
+			v = strings.Join(a.Selected, ", ")
+		}
+		if v == "" {
+			v = "—"
+		}
+		parts = append(parts, label+": "+v)
+	}
+	return strings.Join(parts, "; ")
 }
 
 func firstOf(v ...string) string {

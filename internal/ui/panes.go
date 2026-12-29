@@ -108,6 +108,7 @@ func (a *App) loadPane(p inspectorPane) chan struct{} {
 		tv.Git.Patch.Set(nil)
 		a.gitDiffSeq++
 		a.loadGitPane(gen, id, tv, a.gitSeq, ctx, done)
+		a.loadRunConfigs(tv)
 		return done
 	}
 	if p == paneFiles {

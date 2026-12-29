@@ -70,10 +70,18 @@ func (a *App) registerShortcuts(c *ui.Context) {
 	register := func(id string, mods ui.Modifiers, key ui.Key, fn func()) {
 		m, k, ok := a.bindingFor(id, mods, key)
 		if ok {
-			ui.Shortcut(m, k, fn)
+			ui.Shortcut(m, k, func() {
+				if a.privacyMask.Peek() {
+					return
+				}
+				fn()
+			})
 		}
 	}
 	ui.Shortcut(0, ui.KeyEscape, func() {
+		if a.privacyMask.Peek() {
+			return
+		}
 		if a.modalOpen() || a.drawerOpen.Peek() || a.sheetOpen.Peek() {
 			return
 		}

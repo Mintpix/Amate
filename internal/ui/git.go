@@ -17,6 +17,10 @@ import (
 type GitView struct {
 	Status         *ui.Signal[*protocol.GitStatus]
 	Log            *ui.Signal[*protocol.GitLogResponse]
+	LogFilter      *ui.Signal[string]
+	LogLimit       *ui.Signal[int]
+	LogPageLoading *ui.Signal[bool]
+	LogPageErr     *ui.Signal[string]
 	Err            *ui.Signal[string]
 	Tab            *ui.Signal[int]
 	SelectedPath   *ui.Signal[string]
@@ -41,6 +45,10 @@ func newGitView() *GitView {
 	return &GitView{
 		Status:         ui.NewSignal[*protocol.GitStatus](nil),
 		Log:            ui.NewSignal[*protocol.GitLogResponse](nil),
+		LogFilter:      ui.NewSignal(""),
+		LogLimit:       ui.NewSignal(gitLogPageSize),
+		LogPageLoading: ui.NewSignal(false),
+		LogPageErr:     ui.NewSignal(""),
 		Err:            ui.NewSignal(""),
 		Tab:            ui.NewSignal(0),
 		SelectedPath:   ui.NewSignal(""),
@@ -94,6 +102,9 @@ func (a *App) loadGitPane(gen int, id string, tv *ThreadView, pseq int, ctx cont
 		tv.Git.Err.Set("")
 		tv.Git.Status.Set(&st)
 		tv.Git.Log.Set(&log)
+		tv.Git.LogLimit.Set(gitLogPageSize)
+		tv.Git.LogPageLoading.Set(false)
+		tv.Git.LogPageErr.Set("")
 		if berr == nil {
 			tv.Git.Branches.Set(&brs)
 		}
@@ -387,6 +398,7 @@ func (a *App) gitInspector() {
 			// Vertical rhythm: segmented switch, commit row and the file
 			// list keep an 8px gap between them.
 			ui.Column().Style(s.Gap(8), s.Width(s.Fill)).Children(func() {
+				a.runConfigsPanel(tv)
 				segmentControl(g.Tab, []string{T("Changes"), T("History")}, nil, "Git view", true)
 				a.gitBranchBar(tv)
 				ui.Show(func() bool { return g.Tab.Get() == 1 }, func() {
@@ -954,26 +966,110 @@ func (a *App) gitHistory(tv *ThreadView) {
 				ui.Text(T("No commits")).Style(muted)
 				return
 			}
-			ui.ScrollView().Style(s.Grow(1)).Children(func() {
-				for _, commit := range log.Commits {
-					c := commit
-					ui.Column().Style(s.Gap(1)).Children(func() {
-						ghostPillButton(c.ShortHash + " " + c.Subject).
-							Label(Tf("Open commit %s", c.ShortHash)).
-							OnClick(func() { a.gitSelectCommit(tv, c.Hash) })
-						meta := fmt.Sprintf("%s · %s", c.Author, c.Date.Format("2006-01-02 15:04"))
-						if len(c.Refs) > 0 {
-							meta = strings.Join(c.Refs, ", ") + " · " + meta
+			filtered := filterGitLog(log.Commits, g.LogFilter.Get())
+			projected := projectGitGraph(log.Commits)
+			rows := make(map[string]gitGraphRow, len(projected))
+			for _, row := range projected {
+				rows[row.Commit.Hash] = row
+			}
+			ui.Column().Style(s.Gap(6), s.Width(s.Fill), s.MinWidth(0)).Children(func() {
+				ui.TextInput(g.LogFilter).
+					Placeholder(T("Filter commits by subject, hash, ref, author, or date")).
+					Label(T("Filter commits by subject, hash, ref, author, or date")).
+					Style(s.Width(s.Fill), s.MinWidth(0))
+				limit := g.LogLimit.Get()
+				if limit < gitLogPageSize {
+					limit = gitLogPageSize
+				}
+				if len(log.Commits) >= limit && limit < gitLogMaxRows {
+					primaryButton("Load more commits").Disabled(func() bool { return g.LogPageLoading.Get() }).
+						OnClick(func() { a.loadMoreGitHistory(tv) })
+				}
+				ui.Show(func() bool { return g.LogPageLoading.Get() }, func() {
+					ui.Text(T("Loading more history…")).Style(muted)
+				}, nil)
+				ui.Show(func() bool { return g.LogPageErr.Get() != "" }, func() {
+					ui.Column().Style(s.Gap(4)).Children(func() {
+						ui.Text(g.LogPageErr).Style(s.FontSize(12), s.TextColor(s.Palette.Danger), s.Wrap(true))
+						primaryButton("Retry").OnClick(func() { a.loadMoreGitHistory(tv) })
+					})
+				}, nil)
+				if len(filtered) == 0 {
+					ui.Text(T("No commits match this filter")).Style(muted)
+				} else {
+					ui.ScrollView().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+						for _, commit := range filtered {
+							c := commit
+							row := rows[c.Hash]
+							ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Start), s.MinWidth(0)).Children(func() {
+								ui.Text(gitGraphGlyphs(row)).Style(s.Width(72), s.Font("monospace"), s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+								ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
+									ghostPillButton(c.ShortHash + " " + c.Subject).
+										Label(Tf("Open commit %s", c.ShortHash)).
+										OnClick(func() { a.gitSelectCommit(tv, c.Hash) })
+									meta := fmt.Sprintf("%s · %s", c.Author, c.Date.Format("2006-01-02 15:04"))
+									if len(c.Refs) > 0 {
+										meta = strings.Join(c.Refs, ", ") + " · " + meta
+									}
+									ui.Text(meta).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Wrap(true))
+								})
+							})
 						}
-						ui.Text(meta).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 					})
 				}
-			})
-			ui.Show(func() bool { return g.SelectedCommit.Get() != "" }, func() {
-				a.gitCommitDetail(tv)
+				ui.Show(func() bool { return g.SelectedCommit.Get() != "" }, func() {
+					a.gitCommitDetail(tv)
+				})
 			})
 		})
 	})
+}
+
+type gitLogPageCall struct {
+	id    string
+	gen   int
+	seq   int
+	limit int
+}
+
+func (a *App) loadMoreGitHistory(tv *ThreadView) {
+	if tv == nil {
+		return
+	}
+	g := tv.Git
+	log := g.Log.Peek()
+	limit := g.LogLimit.Peek()
+	if a.backend == nil || a.workCtx == nil || log == nil || !log.IsRepo || g.LogPageLoading.Peek() {
+		return
+	}
+	next := nextGitLogLimit(limit)
+	if next <= limit || len(log.Commits) < limit {
+		return
+	}
+	call := gitLogPageCall{id: tv.Thread.Info.ID, gen: a.connGen, seq: a.gitSeq, limit: next}
+	b, ctx := a.backend, a.workCtx
+	g.LogPageLoading.Set(true)
+	g.LogPageErr.Set("")
+	a.run(func() {
+		res, err := b.GitLog(ctx, call.id, call.limit)
+		a.post(func() { a.finishGitLogPage(g, call, ctx, res, err) })
+	})
+}
+
+func (a *App) finishGitLogPage(g *GitView, call gitLogPageCall, ctx context.Context, res protocol.GitLogResponse, err error) {
+	if !a.live(call.gen) || a.activeID.Peek() != call.id || a.gitSeq != call.seq || ctx.Err() != nil {
+		return
+	}
+	g.LogPageLoading.Set(false)
+	if err != nil {
+		g.LogPageErr.Set(err.Error())
+		return
+	}
+	if previous := g.Log.Peek(); previous != nil {
+		res.Commits = reconcileGitLog(previous.Commits, res.Commits)
+	}
+	g.Log.Set(&res)
+	g.LogLimit.Set(call.limit)
 }
 
 func (a *App) gitCommitDetail(tv *ThreadView) {

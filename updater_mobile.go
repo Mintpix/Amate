@@ -5,8 +5,11 @@ package main
 import (
 	"context"
 	"errors"
+	"sync"
+	"time"
 
 	"amate/internal/appupdate"
+	"amate/internal/client"
 	amateui "amate/internal/ui"
 	"amate/internal/version"
 
@@ -18,6 +21,17 @@ import (
 // platform package flow rather than in place.
 type mobileUpdater struct {
 	checker *appupdate.Checker
+
+	mu        sync.Mutex
+	proxyMode string
+	proxyURL  string
+}
+
+// SetProxy updates the outbound proxy used for release checks.
+func (u *mobileUpdater) SetProxy(mode, proxyURL string) {
+	u.mu.Lock()
+	u.proxyMode, u.proxyURL = mode, proxyURL
+	u.mu.Unlock()
 }
 
 func newHostUpdater() amateui.AppUpdater {
@@ -27,7 +41,16 @@ func newHostUpdater() amateui.AppUpdater {
 func (u *mobileUpdater) RolledBack() string { return "" }
 
 func (u *mobileUpdater) Check(ctx context.Context) (*amateui.UpdateInfo, error) {
-	rel, err := u.checker.Check(ctx)
+	u.mu.Lock()
+	mode, proxyURL := u.proxyMode, u.proxyURL
+	u.mu.Unlock()
+	hc, herr := client.HTTPClientFor("https://api.github.com", mode, proxyURL, 10*time.Second, nil)
+	if herr != nil {
+		return nil, herr
+	}
+	checker := *u.checker
+	checker.Client = hc
+	rel, err := checker.Check(ctx)
 	if err != nil || rel == nil {
 		return nil, err
 	}

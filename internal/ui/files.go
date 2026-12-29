@@ -38,6 +38,10 @@ type FilesView struct {
 	OpBusy         *ui.Signal[bool]
 	DeleteTarget   *ui.Signal[string]
 
+	// Node 3 resumable file transfers shown in the Files inspector.
+	Transfers   *ui.Signal[[]protocol.FileTransferInfo]
+	TransferErr *ui.Signal[string]
+
 	Editor      *editor.State
 	EditorPath  string
 	BaseContent string
@@ -66,6 +70,8 @@ func newFilesView() *FilesView {
 		OpErr:          ui.NewSignal(""),
 		OpBusy:         ui.NewSignal(false),
 		DeleteTarget:   ui.NewSignal(""),
+		Transfers:      ui.NewSignalFunc([]protocol.FileTransferInfo(nil), nil),
+		TransferErr:    ui.NewSignal(""),
 	}
 }
 
@@ -75,6 +81,7 @@ func (a *App) loadFilesPane(gen int, id string, tv *ThreadView, pseq int, ctx co
 		close(done)
 		return
 	}
+	a.refreshTransfers(tv)
 	dir := tv.Files.Path.Peek()
 	// Refresh the open file too when one is open, not just the tree.
 	openFile := ""
@@ -239,6 +246,8 @@ func (a *App) filesInspector() {
 			in.Label(T("Filter files"))
 			in.Style(s.Width(s.Fill))
 			a.filesTreeOps(tv)
+			a.transferControls(tv)
+			a.portForwardPanel()
 			ui.Dynamic(func() {
 				tree := f.Tree.Get()
 				if tree == nil {

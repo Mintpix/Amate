@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"amate/internal/appupdate"
@@ -126,5 +127,31 @@ func TestDesktopUpdaterNativeSuccessAndPendingReset(t *testing.T) {
 	u.mu.Unlock()
 	if pending != nil {
 		t.Fatalf("pending not cleared on fresh check: %+v", pending)
+	}
+}
+
+// Release checks use the configured outbound proxy for public hosts while
+// loopback targets remain direct.
+func TestDesktopUpdaterFallbackCheckUsesManualProxy(t *testing.T) {
+	hits := 0
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		if r.URL.Host != "releases.example.test" {
+			t.Errorf("proxy request host = %q", r.URL.Host)
+		}
+		_, _ = w.Write([]byte(`{"tag_name":"v9.9.9","html_url":"https://example.test/v9.9.9"}`))
+	}))
+	defer proxy.Close()
+	u := &desktopUpdater{
+		checker:       &appupdate.Checker{APIURL: "http://releases.example.test/latest", Current: "0.2.12"},
+		nativeEnabled: func() bool { return false },
+	}
+	u.SetProxy("manual", proxy.URL)
+	info, err := u.Check(context.Background())
+	if err != nil || info == nil || info.Version != "9.9.9" || hits != 1 {
+		t.Fatalf("proxy Check = %+v err=%v hits=%d", info, err, hits)
+	}
+	if !strings.HasPrefix(proxy.URL, "http://") {
+		t.Fatalf("unexpected proxy URL %q", proxy.URL)
 	}
 }

@@ -1147,20 +1147,25 @@ func (a *piAdapter) applyNotify(text string) {
 
 var dialogMethods = map[string]bool{
 	"select": true, "confirm": true, "input": true, "editor": true,
+	"form": true, "plan": true,
 }
 
 func (a *piAdapter) handleUIRequest(line []byte) {
 	var req struct {
-		ID          string   `json:"id"`
-		Method      string   `json:"method"`
-		Title       string   `json:"title"`
-		Message     string   `json:"message"`
-		Options     []string `json:"options"`
-		StatusKey   string   `json:"statusKey"`
-		StatusText  string   `json:"statusText"`
-		NotifyType  string   `json:"notifyType"`
-		WidgetKey   string   `json:"widgetKey"`
-		WidgetLines []string `json:"widgetLines"`
+		ID          string               `json:"id"`
+		Method      string               `json:"method"`
+		Title       string               `json:"title"`
+		Message     string               `json:"message"`
+		Options     []string             `json:"options"`
+		Fields      []protocol.FormField `json:"fields"`
+		Plan        string               `json:"plan"`
+		ToolName    string               `json:"toolName"`
+		ToolArgs    json.RawMessage      `json:"toolArgs"`
+		StatusKey   string               `json:"statusKey"`
+		StatusText  string               `json:"statusText"`
+		NotifyType  string               `json:"notifyType"`
+		WidgetKey   string               `json:"widgetKey"`
+		WidgetLines []string             `json:"widgetLines"`
 	}
 	if err := json.Unmarshal(line, &req); err != nil {
 		return
@@ -1195,6 +1200,7 @@ func (a *piAdapter) handleUIRequest(line []byte) {
 	kind := map[string]protocol.ApprovalRequestKind{
 		"select": protocol.ApprovalSelect, "confirm": protocol.ApprovalConfirm,
 		"input": protocol.ApprovalInput, "editor": protocol.ApprovalEditor,
+		"form": protocol.ApprovalForm, "plan": protocol.ApprovalPlanReview,
 	}[req.Method]
 	a.emit(protocol.Event{
 		Type:   protocol.EventApprovalRequested,
@@ -1202,6 +1208,8 @@ func (a *piAdapter) handleUIRequest(line []byte) {
 		Approval: &protocol.ApprovalRequest{
 			ID: req.ID, SessionID: a.sid, Kind: kind,
 			Title: req.Title, Message: req.Message, Options: req.Options,
+			Fields: req.Fields, Plan: req.Plan,
+			ToolName: req.ToolName, ToolArgs: req.ToolArgs,
 			CreatedAt: time.Now(),
 		},
 	})
@@ -1394,8 +1402,13 @@ func (a *piAdapter) ResolveApproval(ctx context.Context, d protocol.ApprovalDeci
 	switch {
 	case d.Cancelled:
 		resp["cancelled"] = true
-	case pu.method == "confirm":
+	case pu.method == "confirm" || pu.method == "plan":
 		resp["confirmed"] = d.Allow
+		if !d.Allow && d.Value != "" {
+			resp["value"] = d.Value
+		}
+	case pu.method == "form":
+		resp["answers"] = d.Answers
 	default:
 		resp["value"] = d.Value
 		if d.Value == "" && d.Allow {

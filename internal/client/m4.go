@@ -233,6 +233,30 @@ func (c *Client) SaveWorktreeSettings(ctx context.Context, sessionID string, st 
 	return out, nil
 }
 
+// RunConfigs lists repository and local run configurations with trust state.
+func (c *Client) RunConfigs(ctx context.Context, sessionID string) (protocol.RunConfigsResponse, error) {
+	var res protocol.RunConfigsResponse
+	if err := c.doJSON(ctx, http.MethodGet,
+		"/api/v1/sessions/"+url.PathEscape(sessionID)+"/run-configs", nil, &res); err != nil {
+		return protocol.RunConfigsResponse{}, err
+	}
+	return res, nil
+}
+
+// RunConfigRun executes one approved run configuration and waits for its
+// bounded result. A streaming-style client without the short JSON timeout
+// is used because the daemon enforces the configuration's own timeout.
+func (c *Client) RunConfigRun(ctx context.Context, sessionID string, req protocol.RunConfigRunRequest) (protocol.RunConfigRunResult, error) {
+	hc := *c.httpClient()
+	hc.Timeout = 0
+	var res protocol.RunConfigRunResult
+	if err := c.doJSONWithHTTP(ctx, &hc, http.MethodPost,
+		"/api/v1/sessions/"+url.PathEscape(sessionID)+"/run-configs/run", req, &res); err != nil {
+		return protocol.RunConfigRunResult{}, err
+	}
+	return res, nil
+}
+
 // --- Workspace files (M4) ------------------------------------------------
 
 // FileTree lists the direct children of rel (workspace root when empty).

@@ -150,6 +150,7 @@ func (a *App) applyAuthRejected(err error) {
 	a.hostHealth.Set("healthy")
 	a.authState.Set("rejected")
 	a.online.Set(false)
+	a.syncKeepAwake()
 	a.connectedURL.Set("")
 	if st := a.connState.Peek(); st == "online" || st == "connecting" {
 		a.connState.Set("offline")
@@ -164,6 +165,7 @@ func (a *App) applyUnreachable(err error) {
 	a.hostHealth.Set("unreachable")
 	a.authState.Set("unknown")
 	a.online.Set(false)
+	a.syncKeepAwake()
 	a.connectedURL.Set("")
 	if st := a.connState.Peek(); st == "online" || st == "connecting" {
 		a.connState.Set("offline")
@@ -178,6 +180,7 @@ func (a *App) applyHealthResult(gen int, b Backend, err error) {
 		a.hostHealth.Set("healthy")
 		a.authState.Set("ok")
 		a.online.Set(true)
+		a.syncKeepAwake()
 		a.connState.Set("online")
 		if a.connURL != "" {
 			a.connectedURL.Set(a.connURL)
@@ -273,6 +276,7 @@ func (a *App) startConnectionLoop(gen int, b Backend) {
 }
 
 func (a *App) connectionTick(gen int, b Backend) {
+	a.checkAutoLock()
 	if !a.online.Peek() {
 		return
 	}
@@ -431,6 +435,7 @@ func (a *App) startSessionEvents(gen int, b Backend) {
 // regains focus, without waiting for the next background tick.
 func (a *App) WindowActivated() {
 	a.post(func() {
+		a.checkAutoLock()
 		if a.closed || !a.started || a.backend == nil {
 			return
 		}

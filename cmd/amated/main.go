@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	"amate/internal/daemon"
+	"amate/internal/version"
 )
 
 // defaultDataDir resolves the session data directory:
@@ -43,8 +45,24 @@ func run(ctx context.Context, args []string, stderr *log.Logger) error {
 	addr := fs.String("addr", "127.0.0.1:7777", "address the HTTP/SSE server listens on")
 	token := fs.String("token", "", "bearer token required on /api requests, empty disables auth")
 	dataDir := fs.String("data-dir", defaultDataDir(), "session data directory")
+	showVersion := fs.Bool("version", false, "print version and exit")
+	checkUpd := fs.Bool("check-update", false, "check the public release feed for a newer amated and exit")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *showVersion {
+		_, err := os.Stdout.WriteString(version.Number + "\n")
+		return err
+	}
+	if *checkUpd {
+		available, err := checkUpdate(ctx, version.Number, checkUpdateURL, os.Stdout)
+		if err != nil {
+			return err
+		}
+		if available {
+			return errUpdateAvailable
+		}
+		return nil
 	}
 
 	store, err := daemon.NewStore(*dataDir)
@@ -81,6 +99,7 @@ func run(ctx context.Context, args []string, stderr *log.Logger) error {
 		mgr.Close(shutdownCtx)
 	}()
 	srv := daemon.NewServer(mgr, *token)
+	defer srv.Close()
 
 	httpSrv := &http.Server{
 		Handler: srv.Handler(),
@@ -127,6 +146,9 @@ func main() {
 	defer stop()
 	stderr := log.New(os.Stderr, "amated: ", 0)
 	if err := run(ctx, os.Args[1:], stderr); err != nil {
+		if errors.Is(err, errUpdateAvailable) {
+			os.Exit(1)
+		}
 		stderr.Fatal(err)
 	}
 }

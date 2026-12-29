@@ -1,7 +1,15 @@
 package ui
 
 import (
+	"bytes"
+	"context"
 	"encoding/base64"
+	"errors"
+	"fmt"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	"image/png"
 	"path/filepath"
 	"strings"
 
@@ -9,6 +17,13 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+)
+
+const (
+	imageMaxConcurrentFetches = 4
+	maxPickedImageBytes       = 8 << 20
+	maxPickedImageDimension   = 8192
+	maxPickedImagePixels      = 32 << 20
 )
 
 // PickedImage is one image chosen by the host file picker.
@@ -39,14 +54,132 @@ func (a *App) pickImages() {
 	if len(images) == 0 {
 		return
 	}
-	cur := append([]protocol.ImageAttachment(nil), a.pendingImages.Peek()...)
 	for _, im := range images {
-		cur = append(cur, protocol.ImageAttachment{
-			Name: im.Name, MimeType: im.MimeType, Data: im.Data,
-			Size: int64(base64.StdEncoding.DecodedLen(len(im.Data))),
-		})
+		if err := a.StagePickedImage(im); err != nil {
+			a.showActionError(T("Could not attach image")+": "+err.Error(), "image-pick", a.pickImages)
+			return
+		}
 	}
+}
+
+// NormalizePickedImage validates a picked or clipboard image and returns
+// a canonical attachment: the detected MIME type is authoritative, the
+// base filename extension matches the detected format, and corrupt or
+// oversized payloads are rejected before upload.
+func NormalizePickedImage(im PickedImage) (PickedImage, error) {
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(im.Data))
+	if err != nil {
+		return PickedImage{}, errors.New("image data is not valid base64")
+	}
+	if len(raw) == 0 {
+		return PickedImage{}, errors.New("image is empty")
+	}
+	if len(raw) > maxPickedImageBytes {
+		return PickedImage{}, fmt.Errorf("image exceeds %d MiB limit", maxPickedImageBytes>>20)
+	}
+	mime := detectPickedMime(raw)
+	if mime == "" {
+		return PickedImage{}, errors.New("unsupported image format (use PNG, JPEG, GIF or WebP)")
+	}
+	if im.MimeType != "" && im.MimeType != mime {
+		return PickedImage{}, fmt.Errorf("image content is %s, not %s", mime, im.MimeType)
+	}
+	if err := validatePickedImage(mime, raw); err != nil {
+		return PickedImage{}, err
+	}
+	ext, _ := pickedImageExtension(mime)
+	base := strings.TrimSpace(strings.TrimSuffix(filepath.Base(strings.ReplaceAll(im.Name, "\\", "/")), filepath.Ext(im.Name)))
+	if base == "" || base == "." || base == "/" {
+		base = "image"
+	}
+	return PickedImage{
+		Name: base + ext, MimeType: mime,
+		Data: base64.StdEncoding.EncodeToString(raw),
+	}, nil
+}
+
+func pickedImageExtension(mime string) (string, bool) {
+	switch mime {
+	case "image/png":
+		return ".png", true
+	case "image/jpeg":
+		return ".jpg", true
+	case "image/gif":
+		return ".gif", true
+	case "image/webp":
+		return ".webp", true
+	}
+	return "", false
+}
+
+func detectPickedMime(data []byte) string {
+	if len(data) >= 8 && bytes.Equal(data[:8], []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a}) {
+		return "image/png"
+	}
+	if len(data) >= 3 && data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff {
+		return "image/jpeg"
+	}
+	if len(data) >= 6 && (string(data[:6]) == "GIF87a" || string(data[:6]) == "GIF89a") {
+		return "image/gif"
+	}
+	if len(data) >= 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP" {
+		return "image/webp"
+	}
+	return ""
+}
+
+func validatePickedImage(mime string, raw []byte) error {
+	if mime == "image/webp" {
+		return nil
+	}
+	if mime == "image/png" {
+		cfg, err := png.DecodeConfig(bytes.NewReader(raw))
+		if err != nil {
+			return errors.New("invalid PNG image")
+		}
+		if err := validatePickedDims(cfg.Width, cfg.Height); err != nil {
+			return err
+		}
+		if _, err := png.Decode(bytes.NewReader(raw)); err != nil {
+			return errors.New("invalid PNG image")
+		}
+		return nil
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(raw))
+	if err != nil {
+		return fmt.Errorf("invalid %s image", strings.TrimPrefix(mime, "image/"))
+	}
+	return validatePickedDims(cfg.Width, cfg.Height)
+}
+
+func validatePickedDims(w, h int) error {
+	if w <= 0 || h <= 0 {
+		return errors.New("image has invalid dimensions")
+	}
+	if w > maxPickedImageDimension || h > maxPickedImageDimension {
+		return fmt.Errorf("image dimensions %dx%d exceed the %dpx limit", w, h, maxPickedImageDimension)
+	}
+	if int64(w)*int64(h) > maxPickedImagePixels {
+		return fmt.Errorf("image dimensions %dx%d exceed the %d pixel limit", w, h, maxPickedImagePixels)
+	}
+	return nil
+}
+
+// StagePickedImage validates and appends one image to the pending
+// composer attachments. Hosts may call it for clipboard images too.
+func (a *App) StagePickedImage(im PickedImage) error {
+	norm, err := NormalizePickedImage(im)
+	if err != nil {
+		return err
+	}
+	rawLen := base64.StdEncoding.DecodedLen(len(norm.Data))
+	cur := append([]protocol.ImageAttachment(nil), a.pendingImages.Peek()...)
+	cur = append(cur, protocol.ImageAttachment{
+		Name: norm.Name, MimeType: norm.MimeType, Data: norm.Data,
+		Size: int64(rawLen),
+	})
 	a.pendingImages.Set(cur)
+	return nil
 }
 
 func (a *App) removePendingImage(idx int) {
@@ -63,45 +196,107 @@ func imageKey(sessionID string, im protocol.ImageAttachment) string {
 	return sessionID + ":" + im.ID
 }
 
-// ensureImage starts an async fetch for a chat thumbnail/preview.
+// ensureImage starts an async fetch for a chat thumbnail/preview with
+// a per-connection concurrency cap and bounded decoded-bitmap cache.
 func (a *App) ensureImage(sessionID string, im protocol.ImageAttachment) {
-	if im.ID == "" || a.backend == nil || a.imageCache[imageKey(sessionID, im)] != nil || a.ctx == nil {
+	key := imageKey(sessionID, im)
+	if im.ID == "" || a.backend == nil || a.ctx == nil || a.imageCache.get(key) != nil {
 		return
 	}
-	key := imageKey(sessionID, im)
 	if a.imageLoading[key] || a.imageErr[key] {
 		return
 	}
+	a.imageSeq++
+	token := a.imageSeq
+	ctx, cancel := context.WithCancel(a.workCtxOrBG())
 	a.imageLoading[key] = true
+	a.imageToken[key] = token
+	a.imageInflight[key] = cancel
+	sem := a.imageSem
+	if sem == nil {
+		sem = make(chan struct{}, imageMaxConcurrentFetches)
+		a.imageSem = sem
+	}
 	gen := a.connGen
 	b := a.backend
-	ctx := a.workCtxOrBG()
+	a.imageWG.Add(1)
 	go func() {
+		defer a.imageWG.Done()
+		defer cancel()
+		select {
+		case <-ctx.Done():
+			return
+		case sem <- struct{}{}:
+		}
+		defer func() { <-sem }()
 		raw, _, err := b.GetImage(ctx, sessionID, im.ID)
+		if err == nil && ctx.Err() != nil {
+			return
+		}
 		var bm *ui.Bitmap
 		if err == nil {
 			bm, err = ui.DecodeBitmap(raw)
 		}
-		a.ctx.Post(func() {
-			if !a.live(gen) {
-				return
-			}
-			delete(a.imageLoading, key)
-			if err != nil {
-				a.imageErr[key] = true
-			} else {
-				delete(a.imageErr, key)
-				a.imageCache[key] = bm
-			}
-			a.imageRev.Set(a.imageRev.Peek() + 1)
-		})
+		if err != nil && ctx.Err() != nil {
+			return
+		}
+		cost := imageCacheCost(raw)
+		a.post(func() { a.finishImageFetch(key, token, gen, bm, err, cost) })
 	}()
+}
+
+func (a *App) finishImageFetch(key string, token, gen int, bm *ui.Bitmap, err error, cost int64) {
+	if a.imageToken[key] != token {
+		return
+	}
+	delete(a.imageLoading, key)
+	delete(a.imageToken, key)
+	delete(a.imageInflight, key)
+	if !a.live(gen) {
+		return
+	}
+	if err == nil && a.imageCache.put(key, bm, cost) {
+		delete(a.imageErr, key)
+	} else {
+		a.imageErr[key] = true
+	}
+	a.imageRev.Set(a.imageRev.Peek() + 1)
+}
+
+func (a *App) retryImage(sessionID string, im protocol.ImageAttachment) {
+	key := imageKey(sessionID, im)
+	delete(a.imageErr, key)
+	a.imageRev.Set(a.imageRev.Peek() + 1)
+	a.ensureImage(sessionID, im)
+}
+
+func (a *App) cancelImageFetches() {
+	for _, cancel := range a.imageInflight {
+		cancel()
+	}
+	a.imageSeq++
+	a.imageInflight = map[string]context.CancelFunc{}
+	a.imageLoading = map[string]bool{}
+	a.imageToken = map[string]int{}
+}
+
+func (a *App) resetImageState() {
+	a.cancelImageFetches()
+	if a.imageCache == nil {
+		a.imageCache = newImageCache(imageCacheDefaultEntries, imageCacheDefaultBytes)
+	} else {
+		a.imageCache.clear()
+	}
+	a.imageLoading = map[string]bool{}
+	a.imageErr = map[string]bool{}
+	a.imageToken = map[string]int{}
+	a.imageSem = make(chan struct{}, imageMaxConcurrentFetches)
 }
 
 func (a *App) openImagePreview(sessionID string, im protocol.ImageAttachment) {
 	a.dismissTransientOverlays()
 	key := imageKey(sessionID, im)
-	bm := a.imageCache[key]
+	bm := a.imageCache.get(key)
 	if bm == nil {
 		return
 	}
@@ -142,7 +337,7 @@ func (a *App) imageThumb(sessionID string, im protocol.ImageAttachment, maxW, ma
 	a.ensureImage(sessionID, im)
 	key := imageKey(sessionID, im)
 	ui.DynamicOn(a.imageRev.Get, func(_ int) {
-		bm := a.imageCache[key]
+		bm := a.imageCache.get(key)
 		if bm == nil {
 			label := T("Loading image…")
 			if a.imageErr[key] {
@@ -151,6 +346,10 @@ func (a *App) imageThumb(sessionID string, im protocol.ImageAttachment, maxW, ma
 			ui.Row().Style(s.Width(maxW), s.Height(maxH), s.Radius(10),
 				s.Background(selectedColor), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 				ui.Text(label).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+				if a.imageErr[key] {
+					ghostPillButton("Retry image").Style(s.MinHeight(28)).
+						OnClick(func() { a.retryImage(sessionID, im) })
+				}
 			})
 			return
 		}

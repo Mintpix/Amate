@@ -41,6 +41,9 @@ func main() {
 	// Persisted hosts/settings; degrades to memory-only where the
 	// platform has no config dir.
 	store := config.Open()
+	// Host integrations install privacy defaults and the unlock bridge
+	// before settings load so a first launch with app lock starts locked.
+	configurePlatformIntegrations(a, store)
 	a.SetConfigStore(store)
 	// LAN connection: an explicit env endpoint wins (tests, kiosks);
 	// otherwise the saved active host is used, and with neither the
@@ -67,6 +70,7 @@ func main() {
 	})
 	configureOpenAtLogin(a, store)
 	configureImagePicker(a)
+	configureFileTransferPickers(a)
 	a.SetUpdater(newHostUpdater())
 	a.SetOnAgentPathsChange(local.updateAgentPaths)
 
@@ -97,8 +101,16 @@ func main() {
 	})
 	mygo.App.OnDidBecomeActive(func() {
 		mygo.ClearNotifications()
+		a.SetAppActive(true)
 		a.WindowActivated()
 	})
+	mygo.App.OnDidResignActive(func() {
+		a.SetAppActive(false)
+	})
+	mygo.Power.OnSuspend(func() { a.SetAppActive(false) })
+	mygo.Power.OnResume(func() { a.SetAppActive(true) })
+	mygo.Power.OnLockScreen(func() { a.SetAppActive(false) })
+	mygo.Power.OnUnlockScreen(func() { a.SetAppActive(true) })
 	quitConfirmed := false
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
 		if e.SessionEnding || quitConfirmed {
@@ -130,7 +142,7 @@ func main() {
 		// The desktop bridge may load libghostty-vt only on a real
 		// window; headless testers keep the pure-Go fallback.
 		a.SetLiveWindow(true)
-		mygo.NewWindow(mygo.WindowOptions{
+		win := mygo.NewWindow(mygo.WindowOptions{
 			Title:           "Amate",
 			Width:           1280,
 			Height:          720,
@@ -142,6 +154,7 @@ func main() {
 			BackgroundColor: "light-dark(#f5f5f7, #0d1117)",
 			Content:         ui.View(a.View),
 		})
+		a.SetContentProtectionHook(func(v bool) { win.SetContentProtection(v) })
 	})
 	runErr := mygo.App.Run()
 	// Always release resources, even when the run returned an error.

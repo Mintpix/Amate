@@ -70,6 +70,25 @@ func fakePiDialogsMain() {
 			return map[string]any{"t": "extension_ui_request", "id": "ed-1",
 				"method": "editor", "title": "Notes?", "message": "release notes"}
 		},
+		func() map[string]any {
+			return map[string]any{"t": "extension_ui_request", "id": "form-1",
+				"method": "form", "title": "Release form", "message": "fill all fields",
+				"fields": []map[string]any{
+					{"id": "name", "prompt": "Release name", "kind": "text", "required": true},
+					{"id": "count", "prompt": "Build count", "kind": "number", "required": true},
+					{"id": "target", "prompt": "Target", "kind": "select", "options": []string{"staging", "prod"}},
+					{"id": "checks", "prompt": "Checks", "kind": "multi", "options": []string{"lint", "tests"}},
+					{"id": "confirm", "prompt": "Confirm", "kind": "confirm", "required": true},
+				}}
+		},
+		func() map[string]any {
+			return map[string]any{"t": "extension_ui_request", "id": "plan-1",
+				"method": "plan", "title": "Review plan", "plan": "## Plan\n1. audit"}
+		},
+		func() map[string]any {
+			return map[string]any{"t": "extension_ui_request", "id": "plan-2",
+				"method": "plan", "title": "Review plan", "plan": "## Plan v2"}
+		},
 	}
 	next := 0
 	sc := bufio.NewScanner(os.Stdin)
@@ -604,6 +623,67 @@ func TestPiAdapterDialogKindsRoundTrip(t *testing.T) {
 	cs.waitFor(t, func(e protocol.Event) bool {
 		return e.Type == protocol.EventTextDelta && strings.Contains(e.Delta, `line one\nline two`)
 	}, "editor response echo", 5*time.Second)
+
+	// Form request: fields arrive intact and answers are echoed in the
+	// extension_ui_response payload.
+	formReq := cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventApprovalRequested && e.Approval != nil && e.Approval.ID == "form-1"
+	}, "form request", 5*time.Second)
+	if formReq.Approval.Kind != protocol.ApprovalForm || len(formReq.Approval.Fields) != 5 ||
+		formReq.Approval.Fields[0].ID != "name" || formReq.Approval.Fields[0].Kind != protocol.FormFieldText ||
+		formReq.Approval.Fields[1].Kind != protocol.FormFieldNumber ||
+		formReq.Approval.Fields[2].Options[1] != "prod" ||
+		formReq.Approval.Fields[3].Kind != protocol.FormFieldMulti ||
+		formReq.Approval.Fields[4].Kind != protocol.FormFieldConfirm {
+		t.Fatalf("form approval = %+v", formReq.Approval)
+	}
+	formAnswers := []protocol.FormAnswer{
+		{FieldID: "name", Value: "1.4"},
+		{FieldID: "count", Value: "7"},
+		{FieldID: "target", Value: "staging"},
+		{FieldID: "checks", Selected: []string{"lint", "tests"}},
+		{FieldID: "confirm", Value: "true"},
+	}
+	if err := a.ResolveApproval(ctx, protocol.ApprovalDecision{
+		RequestID: "form-1", Allow: true, Answers: formAnswers}); err != nil {
+		t.Fatal(err)
+	}
+	cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventTextDelta &&
+			strings.Contains(e.Delta, `"answers":[{"field_id":"name","value":"1.4"}`) &&
+			strings.Contains(e.Delta, `"field_id":"checks","selected":["lint","tests"]`)
+	}, "form response echo", 5*time.Second)
+
+	// Plan review: approve and revise both carry confirmed/value.
+	planReq := cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventApprovalRequested && e.Approval != nil && e.Approval.ID == "plan-1"
+	}, "plan request", 5*time.Second)
+	if planReq.Approval.Kind != protocol.ApprovalPlanReview || planReq.Approval.Plan != "## Plan\n1. audit" {
+		t.Fatalf("plan approval = %+v", planReq.Approval)
+	}
+	if err := a.ResolveApproval(ctx, protocol.ApprovalDecision{RequestID: "plan-1", Allow: true}); err != nil {
+		t.Fatal(err)
+	}
+	cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventTextDelta && strings.Contains(e.Delta, `"id":"plan-1"`) &&
+			strings.Contains(e.Delta, `"confirmed":true`)
+	}, "plan approve echo", 5*time.Second)
+
+	planRev := cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventApprovalRequested && e.Approval != nil && e.Approval.ID == "plan-2"
+	}, "second plan request", 5*time.Second)
+	if planRev.Approval.Kind != protocol.ApprovalPlanReview || planRev.Approval.Plan != "## Plan v2" {
+		t.Fatalf("second plan approval = %+v", planRev.Approval)
+	}
+	if err := a.ResolveApproval(ctx, protocol.ApprovalDecision{
+		RequestID: "plan-2", Allow: false, Value: "split step 1"}); err != nil {
+		t.Fatal(err)
+	}
+	cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventTextDelta && strings.Contains(e.Delta, `"id":"plan-2"`) &&
+			strings.Contains(e.Delta, `"confirmed":false`) &&
+			strings.Contains(e.Delta, `"value":"split step 1"`)
+	}, "plan revision echo", 5*time.Second)
 	cs.waitFor(t, func(e protocol.Event) bool { return e.Type == protocol.EventTurnDone }, "turn done", 5*time.Second)
 
 	if err := a.Close(ctx); err != nil {
