@@ -188,6 +188,7 @@ func (a *App) selectSession(id string) {
 			if tv := a.views[old]; tv != nil && tv.FindOpen.Peek() {
 				a.closeChatFind(old)
 			}
+			a.closeWorkspaceTerminalFind(old)
 		}
 		a.sessionSeq++
 		a.clearActionError()

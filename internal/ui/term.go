@@ -183,8 +183,11 @@ func (a *App) SetTerminalMode(sid string, mode int) {
 	ws := a.terminalWorkspace(sid)
 	ws.Mode.Set(mode)
 	if mode == 1 {
+		a.closeChatFind(sid)
 		a.ensureTerminalForSession(sid)
+		return
 	}
+	a.closeWorkspaceTerminalFind(sid)
 }
 
 func (a *App) ensureTerminalForSession(sid string) {
@@ -922,7 +925,7 @@ func (a *App) terminalFindBar(ts *TerminalViewState) {
 				ui.Text(ts.FindStatus).Style(smallMuted)
 			})
 			ghostIconButton(iconClose, T("Close terminal find")).OnClick(func() {
-				ts.FindOpen.Set(false)
+				a.closeTerminalFind(ts)
 			})
 		})
 	})
@@ -1123,7 +1126,11 @@ func (a *App) terminalBody() {
 					})
 					ghostPillButton("Find").Style(s.Of(ghostPillStyle, s.MinHeight(30), s.Padding(4, 8))).Tooltip(T("Find in terminal")).
 						OnClick(func() {
-							ts.FindOpen.Set(!ts.FindOpen.Peek())
+							if ts.FindOpen.Peek() {
+								a.closeTerminalFind(ts)
+								return
+							}
+							ts.FindOpen.Set(true)
 							ts.FindStatus.Set("")
 						})
 					ghostPillButton("Paste").Style(s.Of(ghostPillStyle, s.MinHeight(30), s.Padding(4, 8))).Tooltip(T("Paste from clipboard")).OnClick(func() { a.pasteTerminal(ts) })

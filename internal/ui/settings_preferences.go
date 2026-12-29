@@ -89,6 +89,14 @@ func (a *App) registerShortcuts(c *ui.Context) {
 			return
 		}
 		if id := a.activeID.Peek(); id != "" {
+			if a.activeInTerminalMode(id) {
+				if ws := a.termWS[id]; ws != nil {
+					if ts := ws.active(); ts != nil && ts.FindOpen.Peek() {
+						a.closeTerminalFind(ts)
+					}
+				}
+				return
+			}
 			if tv := a.views[id]; tv != nil && tv.FindOpen.Peek() {
 				a.closeChatFind(id)
 			}
@@ -126,12 +134,7 @@ func (a *App) registerShortcuts(c *ui.Context) {
 		a.openConnectDialog()
 	})
 	register("find-conversation", ui.Cmd, ui.KeyF, func() {
-		if a.modalOpen() || a.settingsOpen.Peek() {
-			return
-		}
-		if id := a.activeID.Peek(); id != "" {
-			a.openChatFind(id)
-		}
+		a.openActiveFind()
 	})
 	register("palette", ui.Cmd, ui.KeyK, a.paletteShortcut)
 	register("palette-alt", ui.Cmd|ui.Shift, ui.KeyP, a.paletteShortcut)

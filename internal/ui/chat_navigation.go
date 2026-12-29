@@ -329,6 +329,54 @@ func MatchChatItems(th *SessionThread, query string) []int {
 	return out
 }
 
+func (a *App) activeInTerminalMode(id string) bool {
+	if id == "" || a.sessionReadOnly(id) {
+		return false
+	}
+	ws := a.termWS[id]
+	return ws != nil && ws.Mode.Peek() == 1
+}
+
+func (a *App) openActiveFind() {
+	if a.modalOpen() || a.settingsOpen.Peek() {
+		return
+	}
+	id := a.activeID.Peek()
+	if id == "" {
+		return
+	}
+	if a.activeInTerminalMode(id) {
+		ws := a.termWS[id]
+		if ts := ws.active(); ts != nil {
+			ts.FindOpen.Set(true)
+		}
+		return
+	}
+	a.openChatFind(id)
+}
+
+func (a *App) closeTerminalFind(ts *TerminalViewState) {
+	if ts == nil {
+		return
+	}
+	ts.FindOpen.Set(false)
+	ts.FindQuery.Set("")
+	ts.FindStatus.Set("")
+	ts.findQuery = ""
+	ts.findLines = nil
+	ts.findPos = 0
+}
+
+func (a *App) closeWorkspaceTerminalFind(sid string) {
+	ws := a.termWS[sid]
+	if ws == nil {
+		return
+	}
+	for _, ts := range ws.Tabs.Peek() {
+		a.closeTerminalFind(ts)
+	}
+}
+
 func (a *App) openChatFind(id string) {
 	tv := a.views[id]
 	if tv == nil {

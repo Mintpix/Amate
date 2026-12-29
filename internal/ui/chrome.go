@@ -148,13 +148,9 @@ func (a *App) titleBar() {
 			iconButton(iconPlus, "New session").Tooltip(T("New session")).
 				OnClick(a.openNewSessionDialog)
 			iconButton(iconSearch, "Find in conversation").
-				Disabled(func() bool { return a.activeID.Get() == "" }).
+				Disabled(func() bool { return a.activeID.Get() == "" || a.settingsOpen.Get() }).
 				Tooltip(T("Find in conversation")).
-				OnClick(func() {
-					if id := a.activeID.Peek(); id != "" {
-						a.openChatFind(id)
-					}
-				})
+				OnClick(a.openActiveFind)
 			ui.ButtonBase().Label(T("Toggle inspector")).Style(s.Dynamic(func() s.Attr {
 				if a.inspector.Get() != paneNone {
 					return iconBtnActive
@@ -460,12 +456,8 @@ func (a *App) narrowTopBar() {
 		})
 		narrowBarButton(iconSearch, "Find in conversation").
 			Tooltip(T("Find in conversation")).
-			Disabled(func() bool { return a.activeID.Get() == "" }).
-			OnClick(func() {
-				if id := a.activeID.Peek(); id != "" {
-					a.openChatFind(id)
-				}
-			})
+			Disabled(func() bool { return a.activeID.Get() == "" || a.settingsOpen.Get() }).
+			OnClick(a.openActiveFind)
 		narrowBarButton(iconPanelRight, "Inspector").Tooltip(T("Inspector")).
 			Disabled(func() bool { return a.activeID.Get() == "" }).
 			OnClick(func() { a.openSheet(a.sheetPaneOr(paneGit)) })
