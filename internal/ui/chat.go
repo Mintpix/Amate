@@ -138,7 +138,7 @@ func (a *App) chatBody() {
 				scroll.Children(func() {
 					// Comfortable centered reading column, max 820 DIPs.
 					ui.Column().Style(s.Align(s.Center)).Children(func() {
-						ui.Column().Style(s.MaxWidth(780), s.Width(s.Fill), s.Padding(20, 24), s.Gap(14)).Children(func() {
+						ui.Column().Style(s.MaxWidth(752), s.Width(s.Fill), s.Padding(16, 22), s.Gap(10)).Children(func() {
 							ui.Show(func() bool {
 								return len(tv.VisibleRows.Get()) == 0 && !a.threadRunning(id)
 							}, func() {
@@ -251,11 +251,8 @@ func (a *App) chatRowBody(r *ChatRow, sid string) {
 		ui.Row().Style(s.Justify(s.End)).Children(func() {
 			ui.Column().Style(s.Align(s.End), s.Gap(6), s.MaxWidth(580)).Children(func() {
 				ui.Show(func() bool { return r.Text.Get() != "" }, func() {
-					ui.Text(r.Text).Selectable().Style(s.Padding(10, 14), s.Radius(14),
-						s.MaxWidth(580),
-						s.Background(accentSoftColor),
-						s.BorderWidth(1), s.BorderColor(borderColor),
-						s.Shadow(shadowSoft))
+					ui.Text(r.Text).Selectable().Style(s.Padding(8, 13), s.Radius(10),
+						s.MaxWidth(580), s.Background(raisedColor))
 				})
 				ui.Dynamic(func() {
 					imgs := r.Images.Get()
@@ -308,10 +305,10 @@ func (a *App) chatRowBody(r *ChatRow, sid string) {
 			})
 		})
 	case KindThinking:
-		// Low-key recessed card with a chevron and breathing detail.
-		ui.Column().Style(s.Gap(3), s.Padding(6, 10), s.Radius(10),
-			s.Background(chromeColor), s.BorderWidth(1), s.BorderColor(borderColor),
-			microMotion()).OnClick(func() { r.Expanded.Set(!r.Expanded.Get()) }).Children(func() {
+		// A quiet inline step line that expands in place.
+		ui.Column().Style(s.Gap(3), s.Padding(2, 4), s.Radius(6),
+			s.Hover(s.Background(hoverColor)), microMotion()).
+			OnClick(func() { r.Expanded.Set(!r.Expanded.Get()) }).Children(func() {
 			ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
 				ui.Dynamic(func() {
 					if r.Expanded.Get() {
@@ -328,16 +325,23 @@ func (a *App) chatRowBody(r *ChatRow, sid string) {
 						return T("Thinking…")
 					}
 					return T("Thinking")
-				}).Style(s.FontSize(11), s.FontWeight(s.Semibold), muted)
+				}).Style(s.FontSize(13), muted)
 			})
 			ui.Show(r.Expanded, func() {
 				ui.Text(r.Text).Style(s.FontSize(12), muted)
 			})
 		})
 	case KindTool:
-		// Compact tool card: status glyph, mono name, human-readable arg
-		// summary, Raw toggle and fold button; expanded output is bounded.
-		ui.Column().Style(cardStyle, s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
+		// Compact step line: a hairline frame only while its details show.
+		ui.Column().Style(s.Dynamic(func() s.Attr {
+			base := s.Of(s.Gap(4), s.Padding(4, 4), s.Radius(6),
+				s.Hover(s.Background(hoverColor)), microMotion())
+			if r.Expanded.Get() {
+				return s.Of(base, s.Padding(6, 10), s.Radius(8),
+					s.Background(chromeColor), s.BorderWidth(1), s.BorderColor(borderColor))
+			}
+			return base
+		})).Children(func() {
 			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 				ui.Icon(func() *ui.SVG {
 					if r.IsError.Get() {
@@ -425,9 +429,8 @@ func (a *App) chatRowBody(r *ChatRow, sid string) {
 		})
 	case KindDecision:
 		rec := r.Decision.Get()
-		ui.Column().Style(s.Width(s.Fill), s.Padding(9, 12), s.Radius(12), s.Gap(4),
-			s.Background(raisedColor), s.BorderWidth(1), s.BorderColor(borderColor),
-			s.Shadow(shadowSoft)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Padding(8, 10), s.Radius(8), s.Gap(4),
+			s.Background(chromeColor), s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
 			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 				ui.Icon(iconCheck).Style(s.Width(11), s.Height(11), s.TextColor(successColor))
 				ui.Text(T("Answered")).Style(s.FontSize(10), s.FontWeight(s.Semibold),
@@ -451,9 +454,9 @@ func (a *App) chatRowBody(r *ChatRow, sid string) {
 // chatErrorCard renders a turn failure with retry and terminal actions
 // only when the thread is live; read-only history stays informational.
 func (a *App) chatErrorCard(r *ChatRow, sid string) {
-	ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12), s.Radius(12), s.Gap(7),
+	ui.Column().Style(s.Width(s.Fill), s.Padding(8, 10), s.Radius(8), s.Gap(7),
 		s.BorderWidth(1), s.BorderColor(dangerColor.Alpha(0.45)),
-		s.Background(dangerSoftColor), s.Shadow(shadowSoft)).Children(func() {
+		s.Background(dangerSoftColor)).Children(func() {
 		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 			ui.Icon(iconAlert).Style(s.Width(13), s.Height(13), s.TextColor(dangerColor))
 			ui.Text(T("Error")).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(dangerColor))
@@ -542,10 +545,9 @@ func (a *App) approvalBar(req *protocol.ApprovalRequest) {
 	// Centered with the reading column; accent marks questions, amber
 	// marks tool permissions, and the outer padding aligns with composer.
 	ui.Column().Style(s.Align(s.Center), s.Width(s.Fill), s.Padding(0, 10, 4, 10)).Children(func() {
-		ui.Row().Style(s.MaxWidth(820), s.Width(s.Fill), s.Radius(12),
-			s.Background(raisedColor),
+		ui.Row().Style(s.MaxWidth(752), s.Width(s.Fill), s.Radius(10),
+			s.Background(popoverColor),
 			s.BorderWidth(1), s.BorderColor(borderColor),
-			s.Shadow(shadowCard),
 			s.Overflow(s.Clip)).Children(func() {
 			ui.Box().Style(s.Width(3), s.Height(s.Fill), s.Background(stripe))
 			ui.Column().Style(s.Padding(12, 14), s.Gap(8), s.Grow(1), s.MinWidth(0)).Children(func() {
@@ -728,9 +730,8 @@ func (a *App) runningStatusStrip() {
 			(th.Info.Status == protocol.StatusIdle && th.Progress != ""))
 	}, func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center),
-			s.Padding(7, 12), s.Radius(10), s.Background(raisedColor),
-			s.BorderWidth(1), s.BorderColor(borderColor),
-			s.Shadow(shadowSoft)).Children(func() {
+			s.Padding(6, 10), s.Radius(8), s.Background(popoverColor),
+			s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
 			breathingDot(7, s.Palette.Accent)
 			ui.Text(func() string {
 				label, _ := a.runningStatusParts()
@@ -971,10 +972,9 @@ func (a *App) openSummaryNewSession() {
 func (a *App) historyComposerFooter() {
 	ui.Column().Style(s.Align(s.Center), s.Width(s.Fill),
 		s.Padding(8, 10, 10, 10)).Children(func() {
-		ui.Row().Style(s.MaxWidth(820), s.Width(s.Fill),
-			s.Padding(10, 12), s.Gap(8), s.Align(s.Center), s.Wrap(true), s.Radius(12),
-			s.Background(raisedColor), s.BorderWidth(1), s.BorderColor(borderColor),
-			s.Shadow(shadowSoft)).Label(T("Read-only history")).Children(func() {
+		ui.Row().Style(s.MaxWidth(752), s.Width(s.Fill),
+			s.Padding(8, 10), s.Gap(8), s.Align(s.Center), s.Wrap(true), s.Radius(10),
+			s.Background(popoverColor), s.BorderWidth(1), s.BorderColor(borderColor)).Label(T("Read-only history")).Children(func() {
 			ui.Icon(iconHistory).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 				ui.Text(T("Read-only history")).Style(s.FontSize(12), s.FontWeight(s.Semibold))
@@ -1068,20 +1068,18 @@ func (a *App) composerActive() {
 		a.completionBar()
 		a.pendingImagesBar()
 		ui.Show(func() bool { return a.activeRunning() }, func() {
-			ui.Row().Style(s.MaxWidth(820), s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Row().Style(s.MaxWidth(796), s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 				ui.Text(T("Steer")).Style(softBadge(s.Palette.Accent))
 				ui.Text(T("Session running — sending now steers the agent")).Style(
 					s.FontSize(11), s.TextColor(s.Palette.TextMuted),
 					s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
 			})
 		})
-		ui.Row().Style(s.MaxWidth(820), s.Width(s.Fill),
-			s.Padding(6, 6, 6, 8), s.Gap(6), s.Align(s.Center), s.Radius(14),
-			s.Background(raisedColor),
-			s.BorderWidth(1), s.BorderColor(inputBorderColor),
-			s.Shadow(shadowCard),
-			s.FocusWithin(s.BorderColor(s.Palette.Focus),
-				s.Shadow(shadowCard))).Children(func() {
+		ui.Row().Style(s.MaxWidth(752), s.Width(s.Fill),
+			s.Padding(4, 6), s.Gap(4), s.Align(s.Center), s.Radius(22),
+			s.Background(s.Palette.Background),
+			s.BorderWidth(1), s.BorderColor(borderColor),
+			s.FocusWithin(s.BorderColor(s.Palette.Focus))).Children(func() {
 			a.attachImageButton()
 			a.newlineButton()
 			in := ui.TextArea(a.composer).Placeholder(func() string {
@@ -1131,15 +1129,12 @@ func (a *App) composerActive() {
 			})
 			ui.Show(func() bool { return a.activeRunning() }, func() {
 				ui.ButtonBase().Label(T("Stop")).Style(s.Of(
-					s.MinHeight(32), s.Padding(5, 10), s.Radius(8), s.Gap(4), s.Align(s.Center), s.Justify(s.Center),
-					s.Background(dangerSoftColor),
-					s.BorderWidth(1), s.BorderColor(s.Palette.Danger),
-					s.Hover(s.Background(s.Palette.Danger.Alpha(0.24))),
+					s.Width(32), s.Height(32), s.Radius(999), s.Align(s.Center), s.Justify(s.Center),
+					s.Background(selectedColor), s.TextColor(s.Palette.Text),
+					s.Hover(s.Background(hoverColor)),
 					s.Pressed(s.Background(selectedColor)), microMotion(),
 				)).Tooltip(T("Stop turn (interrupts the running turn)")).OnClick(a.abortActive).Children(func() {
-					ui.Icon(iconSquare).Style(s.Width(10), s.Height(10), s.TextColor(s.Palette.Danger))
-					ui.Text(T("Stop")).Style(s.FontSize(11), s.FontWeight(s.Semibold),
-						s.TextColor(s.Palette.Danger), s.SingleLine(true))
+					ui.Box().Style(s.Width(10), s.Height(10), s.Radius(2), s.Background(s.Palette.Text))
 				})
 			})
 			ui.ButtonBase().Label(T("Send")).Disabled(func() bool {
@@ -1153,8 +1148,7 @@ func (a *App) composerActive() {
 				}
 				return s.Of(base, s.Background(s.Palette.Accent),
 					s.Hover(s.Background(s.Palette.AccentHover)),
-					s.Pressed(s.Background(s.Palette.AccentPressed)),
-					s.Shadow(shadowSoft))
+					s.Pressed(s.Background(s.Palette.AccentPressed)))
 			})).Tooltip(func() string {
 				if a.activeRunning() {
 					return T("Send steer")
