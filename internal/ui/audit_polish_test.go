@@ -250,6 +250,7 @@ func TestSkillRefreshCannotSupersedeInstall(t *testing.T) {
 	waitUI(t, tt, func() bool { return a.skillInfo.Peek().Status == "missing" })
 	click(t, tt, "Settings")
 	click(t, tt, "Agents")
+	waitUI(t, tt, func() bool { return !a.skillBusy.Peek() })
 	scrollSettingsToLabel(t, tt, "Install skill")
 	click(t, tt, "Install skill")
 	select {

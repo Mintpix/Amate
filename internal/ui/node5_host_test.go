@@ -270,6 +270,7 @@ func TestNode5SSHDiscoveryExplicitFillAndIsolation(t *testing.T) {
 	if len(store.SSHHosts()) != 1 || len(store.Hosts()) != 0 {
 		t.Fatalf("discovery isolation failed: ssh=%d hosts=%d", len(store.SSHHosts()), len(store.Hosts()))
 	}
+	scrollSettingsToLabel(t, tt, "Fill connection form for devbox")
 	click(t, tt, "Fill connection form for devbox")
 	waitUI(t, tt, func() bool { return a.hostFormName.Peek() == "devbox" && a.pendingSSH != nil })
 	if a.hostFormURL.Peek() != "" || a.editHostID.Peek() != "" || len(store.Hosts()) != 0 {
@@ -291,6 +292,7 @@ func TestNode5SSHDiscoveryExplicitFillAndIsolation(t *testing.T) {
 	a.SetSSHConfigDiscovery(func() ([]SSHHostCandidate, error) {
 		return nil, errors.New("open /home/private/.ssh/config: secret")
 	})
+	scrollSettingsToLabel(t, tt, "Discover SSH hosts")
 	click(t, tt, "Discover SSH hosts")
 	waitUI(t, tt, func() bool { return a.sshErr.Peek() != "" })
 	if strings.Contains(a.sshErr.Peek(), "/home/private") || strings.Contains(a.sshErr.Peek(), "secret") {

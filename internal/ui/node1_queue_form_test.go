@@ -239,6 +239,7 @@ func TestApprovalFormNarrow390x600ValidationAndOptimisticTrace(t *testing.T) {
 	}
 
 	// Local validation blocks missing required fields before any request.
+	scrollPendingToLabel(t, tt, "Submit answers")
 	click(t, tt, "Submit answers")
 	waitUI(t, tt, func() bool {
 		return strings.Contains(tt.Texts()[0]+strings.Join(tt.Texts(), "|"), "Release name is required")
@@ -253,12 +254,15 @@ func TestApprovalFormNarrow390x600ValidationAndOptimisticTrace(t *testing.T) {
 		t.Fatalf("pending lost after validation error: %d", len(th.Pending))
 	}
 
+	scrollQuestionFormToLabel(t, tt, "Release name *")
 	focus(t, tt, "Release name")
 	tt.Type("1.4")
 	tt.Frame()
+	scrollQuestionFormToLabel(t, tt, "Build count *")
 	focus(t, tt, "Build count")
 	tt.Type("abc")
 	tt.Frame()
+	scrollPendingToLabel(t, tt, "Submit answers")
 	click(t, tt, "Submit answers")
 	waitUI(t, tt, func() bool {
 		for _, s := range tt.Texts() {
@@ -275,26 +279,25 @@ func TestApprovalFormNarrow390x600ValidationAndOptimisticTrace(t *testing.T) {
 	}
 	m.mu.Unlock()
 
+	scrollQuestionFormToLabel(t, tt, "Build count *")
 	focus(t, tt, "Build count")
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("7")
 	tt.Frame()
+	scrollQuestionFormToLabel(t, tt, "staging")
 	click(t, tt, "staging")
 	tt.Frame()
 	if got := a.approvalForms["form-ui"].selected["target"].Peek(); len(got) != 1 || got[0] != "staging" {
 		t.Fatalf("target selection after click = %v", got)
 	}
+	scrollQuestionFormToLabel(t, tt, "lint")
 	click(t, tt, "lint")
 	tt.Frame()
-	// The confirm row sits below the fold inside the form's bounded
-	// ScrollView on a 390x600 viewport; scroll the form to reach it.
-	if r, ok := tt.Find("staging"); ok {
-		tt.Scroll(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}, 0, 200)
-	}
-	tt.Frame()
+	scrollQuestionFormToLabel(t, tt, "Yes")
 	click(t, tt, "Yes")
 	tt.Frame()
 	// Keyboard path: pressing Enter in a form input submits the form.
+	scrollQuestionFormToLabel(t, tt, "Build count *")
 	focus(t, tt, "Build count")
 	tt.Key(0, ui.KeyEnter)
 	waitUI(t, tt, func() bool {
@@ -435,4 +438,47 @@ func TestApprovalPlanReviewAndToolPermissionReasonScope(t *testing.T) {
 	}
 	// Advance time window so no delayed animation leaks into later tests.
 	tt.Advance(20 * time.Millisecond)
+}
+
+func scrollPendingToLabel(t *testing.T, tt *ui.Tester, label string) {
+	t.Helper()
+	for range 120 {
+		viewport, ok := tt.Find("Pending approvals")
+		if !ok {
+			t.Fatalf("pending approvals viewport missing: %v", tt.Texts())
+		}
+		el, found := tt.Find(label)
+		if found && el.H > 0 && el.Y >= viewport.Y-0.5 && el.Y+el.H <= viewport.Y+viewport.H+0.5 {
+			return
+		}
+		dy := float32(16)
+		if found && el.Y < viewport.Y {
+			dy = -16
+		}
+		tt.Scroll(ui.Point{X: viewport.X + viewport.W/2, Y: viewport.Y + viewport.H/2}, 0, dy)
+		tt.Frame()
+	}
+	t.Fatalf("could not scroll %q into the pending approvals viewport", label)
+}
+
+func scrollQuestionFormToLabel(t *testing.T, tt *ui.Tester, label string) {
+	t.Helper()
+	scrollPendingToLabel(t, tt, "Question form")
+	for range 120 {
+		viewport, ok := tt.Find("Question form")
+		if !ok {
+			t.Fatalf("question form viewport missing: %v", tt.Texts())
+		}
+		el, found := tt.Find(label)
+		if found && el.H > 0 && el.Y >= viewport.Y-0.5 && el.Y+el.H <= viewport.Y+viewport.H+0.5 {
+			return
+		}
+		dy := float32(24)
+		if found && el.Y < viewport.Y {
+			dy = -24
+		}
+		tt.Scroll(ui.Point{X: viewport.X + viewport.W/2, Y: viewport.Y + viewport.H/2}, 0, dy)
+		tt.Frame()
+	}
+	t.Fatalf("could not scroll %q into the question form viewport", label)
 }
