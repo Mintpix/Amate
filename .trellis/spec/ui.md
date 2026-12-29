@@ -45,8 +45,9 @@ Local 显式传入带平台引号的 agy hook 命令。
 
 - 全部界面使用 MyGo v1 原生 Go 视图与样式，不新增外部运行时或
   脚本层。视觉方向是克制的编码工作台：以紧凑的中性表面阶梯
-  区分画布、外框、卡片与浮层，配 1 DIP 细描边、柔和多层阴影和
-  低饱和语义 tint，而不是给每个区域都铺同一种灰卡片。
+  区分画布、外框、卡片与浮层，配 1 DIP 细描边、仅浮层投影和
+  低饱和语义 tint；行内卡片与按钮保持扁平，不给每个区域都铺
+  同一种灰卡片或柔和阴影。
 - 五套 Amate 风格方案（GitHub Dark 默认、Tokyo Night、
   Catppuccin Mocha、Gruvbox Dark、GitHub Light）由
   `themeForScheme(sc, density)` 生成 `ui.Theme`；`ApplyTheme` 即时
@@ -54,20 +55,20 @@ Local 显式传入带平台引号的 agy hook 命令。
   侧栏底栏日/月图标保留为暗/亮快捷切换（GitHub Dark/GitHub Light），
   完整五套与字号/密度在 Settings → Appearance。
 - 表面阶梯：暗色画布 `#0d1117`、chrome `#090c10`、raised
-  `#161c24`、popover `#1d2430`；亮色画布 `#f7f8fa`、chrome
-  `#eef0f3`、raised/popover 为白色。标题栏、侧栏、图标轨、检查器
-  外壳用 chrome；工作区画布用背景色；聊天卡片、工具卡、审批卡、
-  Settings 分组卡与输入条用 raised；弹窗/浮层/激活 pill 用 popover
-  并配 `shadowFloating`/`shadowCard`/`shadowSoft` 三级柔和阴影
-  （按主题明暗重建）。`accentSoftColor`、`successSoftColor`、
-  `warningSoftColor`、`dangerSoftColor` 由当前方案语义色派生，用于
-  徽章、运行条、错误卡、成功反馈和选中态，避免整块高饱和色块。
-  外壳几何保持不变：标题栏 38 DIP、手机顶栏 48 DIP、图标轨
-  40 DIP、检查器头 28 DIP。
+  `#2c3035`、popover `#25292e`；亮色画布与 chrome 为白色、raised
+  `#f6f6f6`、popover 白色。标题栏、侧栏、图标轨、检查器外壳用
+  chrome；工作区画布用背景色；用户气泡、激活设置卡等内联面用
+  raised；弹窗/浮层/审批容器用 popover 并仅用 `shadowFloating`
+  投影（`shadowSoft`/`shadowCard` 保持为空，按主题明暗重建）。
+  `accentSoftColor`、`successSoftColor`、`warningSoftColor`、
+  `dangerSoftColor` 由当前方案语义色派生，用于徽章、运行条、错误
+  卡、成功反馈和选中态，避免整块高饱和色块。共享圆角基数为 6 DIP，
+  输入条为 22 DIP 胶囊框，浮层卡片为 12 DIP。外壳几何：标题栏
+  36 DIP、手机顶栏 48 DIP、图标轨 40 DIP、检查器头 28 DIP。
 - 密度 `comfortable|compact` 除主题 `Spacing`（4/3）外，还真实改变
-  侧栏内边距、分区头高度（32→28）、工作区组行高（34→30）与会话
-  行高（40→34），切换后立即可见；字号 12–18 通过 `SetZoom(fs/14)`
-  生效并持久化。
+  会话行高（有副标题 44→36 DIP、单行 32→28 DIP），切换后立即可见；
+  工作区组头固定 44 DIP，分区头固定 36 DIP；字号 12–18 通过
+  `SetZoom(fs/14)` 生效并持久化。
 - 语义色：chrome（侧栏/标题栏）、raised（气泡/卡片/芯片）、
   popover（弹窗）、hover/selected 淡色层、`inputBorderColor`、
   `deepTerminalBg`+`terminalFg`（两模式同深的工具输出/终端面）。
@@ -86,12 +87,15 @@ Local 显式传入带平台引号的 agy hook 命令。
   `segmentControl`（`ui.SegmentedBase` 原生 radio 语义 + 内凹
   chrome 轨道 + popover 激活 pill + 小阴影，保留方向键/Home/End
   与无障碍标签；长度按内容收紧，填满模式只用于 Git 视图切换）。
-  共享视觉原语还有 `surfaceCard`（raised 底 + 细边 + `shadowCard`）、
-  `softBadge`/`neutralBadge`（语义 tint 胶囊标签）、`iconTile`
-  （柔和色底图标块）。Chat 用户气泡为右侧 accent tint 气泡；
-  工具/审批/错误卡用 raised 或语义 tint 卡面；composer 为圆角
-  浮起输入条与圆形主发送按钮。Settings 七段导航、分组开关卡、
-  主机/主题卡和弹窗统一走上述表面与阴影层级；Brief 阅读视图用
+  共享视觉原语还有 `surfaceCard`（raised 底 + 细边，无 elevated
+  阴影）、`softBadge`/`neutralBadge`（语义 tint 胶囊标签）、
+  `iconTile`（柔和色底图标块）与 `workspaceAvatar`（按名称种子
+  选色的首字母方块）。Chat 用户气泡为右侧 raised 中性气泡（10 DIP
+  圆角、8×13 内边距）；Thinking 与折叠工具行为扁平内联步骤行，
+  仅展开时出现 1 DIP 细框；审批卡用 popover/语义 tint 8 DIP 卡面；
+  composer 为 22 DIP 胶囊输入框与 32 DIP 圆形发送/停止按钮。
+  Settings 七段导航、分组开关卡、主机/主题卡和弹窗统一走上述
+  表面层级；Brief 阅读视图用
   紧凑统一的 Markdown 标题字号；Files 文件元信息行允许换行，
   避免窄检查器中 `Preview Markdown` 等操作被挤出可点击区域。
 
@@ -168,15 +172,18 @@ Local 显式传入带平台引号的 agy hook 命令。
   no-op）；连接远程/离线/未配置时保留当前主机行，并在其下
   置顶只读 **Local (This Machine)** 切换入口（点击拨 Local，
   不可删，不落盘；Local 随机令牌绝不出现在 UI/表单/配置文件
-  中）。**红色错误文本不进侧栏**。底栏为设置入口 + 连接状态
-  词（online 绿 / offline 琥珀 / 其余弱化）。
+  中）。**红色错误文本不进侧栏**。侧栏顶部为扁平快捷入口
+  （`Open command palette`、`Past conversations`）；底栏为连接
+  状态词（online 绿 / offline 琥珀 / 其余弱化）+ 主题切换 +
+  设置入口。
 
 ## 外壳布局（断点 `Wide(w)=w≥720`）
 
-**宽屏**：38 DIP chrome 标题栏（侧栏折叠、标题+分支芯片、
-`Chat|Terminal` ghost 分段、`+` 新建会话、检查器折叠、停止会话）
-＋三列 `ui.Split`：可拖拽/折叠左侧栏（180–360，默认 248）、
-中央工作区、可拖拽/折叠右侧检查器（220–480，默认 320）＋最右
+**宽屏**：36 DIP chrome 标题栏（左侧与侧栏等宽的品牌/折叠列、
+标题+分支芯片、`Chat|Terminal` ghost 分段、`+` 新建会话、
+检查器折叠、停止会话）
+＋三列 `ui.Split`：可拖拽/折叠左侧栏（150–360，默认 240）、
+中央工作区、可拖拽/折叠右侧检查器（200–480，默认 320）＋最右
 固定 40 DIP 图标轨道（Files/Git/Diff/Brief + agy PTY；点击已开
 项折叠，轨道保留；激活项柔和底+左侧 2 DIP 强调竖条）。**Host
 区归属左侧栏**（状态点+主机名+Connect+Refresh 图标，桌面端
@@ -186,15 +193,15 @@ Local 已连接时合并为单行、远程时置顶切换行），标题栏不�
 并在在线时直接列出最多 3 个 Recent conversations（点击选中会话）
 与 Workspaces 快捷入口（点击以该工作区目录打开 New session）；
 Offline/Setup 卡替换整个工作区容器。侧栏底部 36 DIP
-footer（顶边分隔线：设置/主题切换/连接状态词）。检查器
+footer（顶边分隔线：左侧连接状态词，右侧主题切换与设置）。检查器
 首行统一 28 DIP `viewer_header`（图标+名称+分支/路径元信息+刷
 新+关闭）。连接与新建会话表单为 `ui.Dialog` 弹窗。
 
 **720 宽度不变量**：外层 `Split.Second()`
-`FirstMin:421`（侧栏180+线1+工作区240 取定保底）、
-`SecondMin:220/SecondMax:480`；内层
-`FirstMin:180/FirstMax:360/SecondMin:240`；两栏同开实测
-180+1+240+1+258+40=720，fit 的最小值优先保证永不溢出。
+`FirstMin:391`（侧栏150+线1+工作区240 取定保底）、
+`SecondMin:200/SecondMax:480`；内层
+`FirstMin:150/FirstMax:360/SecondMin:240`；两栏同开实测
+150+1+240+1+288+40=720，fit 的最小值优先保证永不溢出。
 **窄宽屏折让**：宽屏但 `<960` 时打开检查器自动折叠左侧栏
 （`openPane` 读 `winSize`），保证阅读区与检查器空间；用户可
 手动重开。
@@ -302,9 +309,10 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   路径身份去重（同主机 Windows 忽略大小写/分隔符，Unix 区分大小写与
   尾随空格），保留首次记录原始路径字节供请求使用，每个会话最多归属
   第一个匹配组。
-  默认按工作区文件夹分组，组头显示 12×12 居中 SVG chevron、文件夹
-  名、分支与状态摘要（会话数/running/needs you），点击组头折叠并
-  落盘；组头 `+` 以该路径预填 cwd 新建会话（请求保留原始字节），
+  默认按工作区文件夹分组，44 DIP 组头显示工作区首字母色块、
+  名称、分支与状态摘要（会话数/running/needs you）及尾部折叠
+  chevron，点击组头折叠并落盘；组头 `+` 以该路径预填 cwd 新建会话
+  （请求保留原始字节），
   `×` 移除分组（会话回落到 Sessions 列表，不删除后端会话）。未匹配
   分组的会话列在常规 `Sessions (N)` 下；分组开启且没有未分组会话时
   不渲染 `Sessions` 标题（手机抽屉的新会话入口并入 Workspaces 标题
@@ -480,9 +488,9 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
 - **Sidebar**：分组/平铺（`SidebarGrouped`）、显示分支与状态
   徽章（`ShowBranchStatus`，隐藏时侧栏元信息只保留会话计数）、
   显示 Needs You 区块/手机顶栏提醒（`ShowNeedsYou`）与
-  `Reset split widths`（重置为 248/320）均即时生效、落盘并更新
+  `Reset split widths`（重置为 240/320）均即时生效、落盘并更新
   几何；宽度记忆仍走原有 `PaneWidths`。
-- **历史会话、命令面板与通知**：侧栏底部 `Past conversations` 或
+- **历史会话、命令面板与通知**：侧栏顶部 `Past conversations` 或
   `Ctrl/Cmd+Shift+O` 打开全部持久会话列表（含 `archived`，由
   `SearchSessions` 请求 `include_archived=1`），支持按标题/代理/目录/ID/
   状态/branch 实时过滤、刷新与失败重试；
@@ -517,7 +525,7 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   面板内 ↑/↓ 选择、Enter 执行、Esc 关闭；
   键盘移动选中项时用 `ScrollIntoView` 保证列表超出视口后最后一项
   不被裁剪（`TestCommandPaletteKeyboardSelectionScrollsLastMatch`）。
-  侧栏底部 `Open command palette` 按钮（手机抽屉同样可达）是命令面板
+  侧栏顶部 `Open command palette` 按钮（手机抽屉同样可达）是命令面板
   的可见入口。
   Sidebar 设置中的 `Desktop notifications for background sessions`
   （默认开启，持久化 `hide_notifications`，重置恢复）在后台会话进入
@@ -659,12 +667,13 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   存档恢复；PTY 快照按 `SnapshotSeq` 排序、空事件不清理。
 - 编辑器契约：非空才可 Send；运行中 Send 文本 steer 当前轮，
   另有 Stop→Abort。终端模式切换走 `SetTerminalMode`（含终端
-  创建/恢复副作用），绝不直接写 `ws.Mode`。Composer 为单层圆
-  角容器（raised+inputBorder+FocusWithin 环），内层为无边框无背景的
-  多行 `TextArea`（`Lines(1,8)`、`MinHeight(0)`）；用户气泡右对齐
-  raised+发丝边；Thinking 用
-  chevron SVG（不用 unicode ▸/▾）；工具卡 Show/Hide/Raw、审批
-  Deny/Cancel、文件树行、面包屑、PTY 软键均为 ghost 原语。
+  创建/恢复副作用），绝不直接写 `ws.Mode`。Composer 为单层 22 DIP
+  圆角胶囊容器（背景画布色 + 发丝边 + FocusWithin 焦点边），内层为
+  无边框无背景的多行 `TextArea`（`Lines(1,8)`、`MinHeight(0)`）；
+  用户气泡右对齐、10 DIP 圆角 raised 中性面；Thinking 用
+  chevron SVG（不用 unicode ▸/▾）；工具/步骤卡折叠时扁平、展开时
+  才显示细框，Show/Hide/Raw、审批 Deny/Cancel、文件树行、面包屑、
+  PTY 软键均为 ghost 原语。
 
 ## 终端工作区（`term.go`、`term_desktop/mobile.go`）
 
