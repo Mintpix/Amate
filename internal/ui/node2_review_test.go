@@ -116,6 +116,7 @@ func TestHostSwitchResetsPickerAndWorkspaces(t *testing.T) {
 func TestWorkspaceNewSessionCwdAndCloseInactive(t *testing.T) {
 	a, m, _, tt := seedWorkspaceApp(t)
 	waitUI(t, tt, func() bool { return textsHave(tt, "New session in amate") })
+	hover(t, tt, "Workspace: amate")
 	click(t, tt, "New session in amate")
 	waitUI(t, tt, func() bool { return a.newSessDlg.Peek() && a.cwdIn.Peek() == "/repo" })
 	click(t, tt, "Create session")

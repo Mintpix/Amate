@@ -59,7 +59,7 @@ Local 显式传入带平台引号的 agy hook 命令。
   `#f6f6f6`、popover 白色。标题栏、侧栏、图标轨、检查器外壳用
   chrome；工作区画布用背景色；用户气泡、激活设置卡等内联面用
   raised；弹窗/浮层/审批容器用 popover 并仅用 `shadowFloating`
-  投影（`shadowSoft`/`shadowCard` 保持为空，按主题明暗重建）。
+  投影，行内卡片与控件不挂阴影。
   `accentSoftColor`、`successSoftColor`、`warningSoftColor`、
   `dangerSoftColor` 由当前方案语义色派生，用于徽章、运行条、错误
   卡、成功反馈和选中态，避免整块高饱和色块。共享圆角基数为 6 DIP，
@@ -311,8 +311,9 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   第一个匹配组。
   默认按工作区文件夹分组，44 DIP 组头显示工作区首字母色块、
   名称、分支与状态摘要（会话数/running/needs you）及尾部折叠
-  chevron，点击组头折叠并落盘；组头 `+` 以该路径预填 cwd 新建会话
-  （请求保留原始字节），
+  chevron，右侧常驻新建/移除图标；Pin/Open in/Rename 在桌面悬停时
+  浮于组头右侧，窄屏则显示在组头下方的操作行；点击组头折叠并落盘；
+  组头 `+` 以该路径预填 cwd 新建会话（请求保留原始字节），
   `×` 移除分组（会话回落到 Sessions 列表，不删除后端会话）。未匹配
   分组的会话列在常规 `Sessions (N)` 下；分组开启且没有未分组会话时
   不渲染 `Sessions` 标题（手机抽屉的新会话入口并入 Workspaces 标题

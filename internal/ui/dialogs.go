@@ -232,7 +232,7 @@ func mobileDrawer(a *App) {
 	mobile.Drawer(a.drawerOpen, mobile.DrawerOptions{}, func() {
 		ui.Column().Style(fillStyle, s.Background(chromeColor)).Children(func() {
 			ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
-				ui.Column().Style(s.Width(s.Fill), s.Padding(6)).Children(a.sidebarContent)
+				ui.Column().Style(s.Width(s.Fill), s.Padding(4)).Children(a.sidebarContent)
 			})
 			a.sidebarFooter()
 		})
@@ -241,17 +241,18 @@ func mobileDrawer(a *App) {
 
 func mobileSheet(a *App) {
 	mobile.Sheet(a.sheetOpen, mobile.SheetOptions{Detents: []float32{0.9}, Label: "Inspector"}, func() {
+		sheetActive := s.Of(ghostIconNarrow, s.Background(selectedColor), s.TextColor(s.Palette.Text))
 		ui.Column().Style(fillStyle, s.Background(popoverColor)).Children(func() {
-			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Padding(8), s.Height(36),
+			ui.Row().Style(s.Gap(4), s.Align(s.Center), s.Padding(6, 8), s.Height(44),
 				s.BorderWidth(s.Pad(0, 0, 1, 0)), s.BorderColor(borderColor)).Children(func() {
-				// Pane chooser: the rail's phone counterpart.
+				// Pane chooser: the rail's phone counterpart (32 DIP targets).
 				for _, p := range []inspectorPane{paneFiles, paneGit, paneDiff, paneBrief} {
 					pane := p
 					ui.ButtonBase().Label(paneLabel(pane)).Style(s.Dynamic(func() s.Attr {
 						if a.sheetPane.Get() == pane {
-							return iconBtnActive
+							return sheetActive
 						}
-						return iconBtnStyle
+						return ghostIconNarrow
 					})).Tooltip(paneLabel(pane)).OnClick(func() { a.openSheet(pane) }).Children(func() {
 						ui.Icon(paneIcon(pane)).Style(s.Width(16), s.Height(16))
 					})
@@ -265,19 +266,19 @@ func mobileSheet(a *App) {
 					}
 					ui.ButtonBase().Label(T("PTY")).Style(s.Dynamic(func() s.Attr {
 						if a.sheetPane.Get() == panePTY {
-							return iconBtnActive
+							return sheetActive
 						}
-						return iconBtnStyle
+						return ghostIconNarrow
 					})).Tooltip(T("PTY")).OnClick(func() { a.openSheet(panePTY) }).Children(func() {
 						ui.Icon(iconPty).Style(s.Width(16), s.Height(16))
 					})
 				})
 				ui.Spacer()
 				// Shared reload entry, as the wide viewer header's.
-				iconButton(iconRefresh, "Reload pane").Tooltip(T("Reload")).
-					OnClick(func() { a.loadPane(a.sheetPane.Peek()) })
-				iconButton(iconClose, "Close").Tooltip(T("Close")).
-					OnClick(func() { a.sheetOpen.Set(false) })
+				iconButton(iconRefresh, "Reload pane").Style(s.Width(32), s.Height(32)).
+					Tooltip(T("Reload")).OnClick(func() { a.loadPane(a.sheetPane.Peek()) })
+				iconButton(iconClose, "Close").Style(s.Width(32), s.Height(32)).
+					Tooltip(T("Close")).OnClick(func() { a.sheetOpen.Set(false) })
 			})
 			ui.ScrollView().Style(s.Grow(1), s.Padding(10)).Children(func() {
 				ui.DynamicOn(a.activeID.Get, func(id string) {

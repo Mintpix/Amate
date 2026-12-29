@@ -79,6 +79,7 @@ func TestWorkspacePinRenameAndOpenIn(t *testing.T) {
 	m.openTargetList = []protocol.OpenTarget{{ID: "vscode", Name: "VS Code"}}
 	m.mu.Unlock()
 
+	hover(t, tt, "Workspace: amate")
 	click(t, tt, "Pin workspace amate")
 	waitUI(t, tt, func() bool {
 		for _, w := range store.Workspaces() {
@@ -89,6 +90,7 @@ func TestWorkspacePinRenameAndOpenIn(t *testing.T) {
 		return false
 	})
 
+	hover(t, tt, "Workspace: docs")
 	click(t, tt, "Rename workspace docs")
 	waitUI(t, tt, func() bool { return a.wsRenameOpen.Peek() })
 	typeInto(t, tt, "Workspace name", "Documents")
@@ -98,6 +100,7 @@ func TestWorkspacePinRenameAndOpenIn(t *testing.T) {
 			textsHave(tt, "Workspace: Documents") && !textsHave(tt, "Workspace: docs")
 	})
 
+	hover(t, tt, "Workspace: Documents")
 	click(t, tt, "Open workspace Documents in external app")
 	waitUI(t, tt, func() bool {
 		return a.wsOpenInOpen.Peek() && textsHave(tt, "VS Code")

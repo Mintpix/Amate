@@ -92,6 +92,7 @@ func TestWorkspaceGroupsCollapseAndRemove(t *testing.T) {
 	waitUI(t, tt, func() bool { return !store.Workspaces()[0].Collapsed })
 	waitUI(t, tt, func() bool { return textsHave(tt, "Session: Repo one") })
 
+	hover(t, tt, "Workspace: docs")
 	click(t, tt, "Close workspace docs")
 	waitUI(t, tt, func() bool {
 		ws := store.Workspaces()
@@ -126,6 +127,7 @@ func TestSidebarSessionRowCloseButton(t *testing.T) {
 func TestNewSessionBrowseAndDirectoryPicker(t *testing.T) {
 	a, _, _, tt := seedWorkspaceApp(t)
 	waitUI(t, tt, func() bool { return textsHave(tt, "New session in amate") })
+	hover(t, tt, "Workspace: amate")
 	click(t, tt, "New session in amate")
 	waitUI(t, tt, func() bool { return a.newSessDlg.Peek() && a.cwdIn.Peek() == "/repo" })
 	click(t, tt, "Close New session dialog")

@@ -178,7 +178,7 @@ func (a *App) settingsNav(horizontal bool) {
 			}
 			if a.settingsTab.Get() == tab {
 				return s.Of(base, s.Background(popoverColor), s.TextColor(s.Palette.Text),
-					s.FontWeight(s.Semibold), s.Shadow(shadowSoft))
+					s.FontWeight(s.Semibold))
 			}
 			return base
 		})).OnClick(func() { a.openSettings(tab) }).Children(func() {
@@ -195,8 +195,7 @@ func (a *App) settingsNav(horizontal bool) {
 		return
 	}
 	ui.Column().Style(s.Width(168), s.Gap(2), s.Padding(6), s.Radius(12),
-		s.Background(raisedColor), s.BorderWidth(1), s.BorderColor(borderColor),
-		s.Shadow(shadowCard)).Children(func() {
+		s.Background(raisedColor), s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
 		for _, sec := range settingsSections {
 			btn(sec.title, sec.tab)
 		}
@@ -551,8 +550,7 @@ func (a *App) settingsChoiceElements(selected *ui.Signal[int], group string, lab
 				s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)),
 				s.Pressed(s.Background(selectedColor), s.TextColor(s.Palette.Text)),
 				s.Checked(s.Background(popoverColor), s.TextColor(s.Palette.Text),
-					s.FontWeight(s.Medium), s.BorderColor(s.Palette.Accent),
-					s.Shadow(shadowSoft)),
+					s.FontWeight(s.Medium), s.BorderColor(s.Palette.Accent)),
 				microMotion(),
 			))
 			item.Children(func() {
@@ -588,7 +586,7 @@ func (a *App) settingsAppearance() {
 				ui.ButtonBase().Label(Tf("Theme: %s", scheme.Label)).Style(s.Dynamic(func() s.Attr {
 					base := s.Of(s.Width(s.Fill), s.Padding(8, 10), s.Radius(12),
 						s.Background(raisedColor), s.BorderWidth(1), s.BorderColor(borderColor),
-						s.Hover(s.Background(hoverColor)), s.Shadow(shadowSoft), microMotion())
+						s.Hover(s.Background(hoverColor)), microMotion())
 					if a.themeName.Get() == scheme.Key {
 						return s.Of(base, s.BorderColor(s.Palette.Accent),
 							s.Background(accentSoftColor))

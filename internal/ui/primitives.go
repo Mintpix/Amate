@@ -235,7 +235,6 @@ func surfaceCard(py, px float32) s.Attr {
 	return s.Of(
 		s.Padding(py, px), s.Radius(12), s.Gap(8),
 		s.Background(raisedColor), s.BorderWidth(1), s.BorderColor(borderColor),
-		s.Shadow(shadowCard),
 	)
 }
 

@@ -169,16 +169,12 @@ var (
 // floating panels. Rebuilt per scheme so dark themes stay soft-black
 // and light themes stay light-grey.
 var (
-	shadowSoft     []s.BoxShadow
-	shadowCard     []s.BoxShadow
 	shadowFloating []s.BoxShadow
 )
 
 func buildElevation(dark bool) {
 	// Inline rows, cards and pills stay flat; only floating panels
 	// lift above the page.
-	shadowSoft = nil
-	shadowCard = nil
 	if dark {
 		shadowFloating = []s.BoxShadow{
 			{Y: 2, Blur: 4, Color: s.RGBA(0, 0, 0, 0.32)},

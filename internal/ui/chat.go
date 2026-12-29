@@ -247,12 +247,19 @@ func (a *App) chatRow(r *ChatRow, sid string) {
 func (a *App) chatRowBody(r *ChatRow, sid string) {
 	switch r.Kind {
 	case KindUser:
-		// Soft accent-tinted bubble with a hairline border, aligned right.
+		// Neutral raised bubble aligned right: 82% of the desktop
+		// reading column, 94% on narrow screens.
 		ui.Row().Style(s.Justify(s.End)).Children(func() {
-			ui.Column().Style(s.Align(s.End), s.Gap(6), s.MaxWidth(580)).Children(func() {
+			bubble := s.Dynamic(func() s.Attr {
+				if a.narrowViewport() {
+					return s.MaxWidth(s.Percent(94))
+				}
+				return s.MaxWidth(s.Percent(82))
+			})
+			ui.Column().Style(s.Align(s.End), s.Gap(6), bubble).Children(func() {
 				ui.Show(func() bool { return r.Text.Get() != "" }, func() {
 					ui.Text(r.Text).Selectable().Style(s.Padding(8, 13), s.Radius(10),
-						s.MaxWidth(580), s.Background(raisedColor))
+						s.Background(raisedColor))
 				})
 				ui.Dynamic(func() {
 					imgs := r.Images.Get()
@@ -1068,7 +1075,7 @@ func (a *App) composerActive() {
 		a.completionBar()
 		a.pendingImagesBar()
 		ui.Show(func() bool { return a.activeRunning() }, func() {
-			ui.Row().Style(s.MaxWidth(796), s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Row().Style(s.MaxWidth(752), s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 				ui.Text(T("Steer")).Style(softBadge(s.Palette.Accent))
 				ui.Text(T("Session running — sending now steers the agent")).Style(
 					s.FontSize(11), s.TextColor(s.Palette.TextMuted),

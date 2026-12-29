@@ -145,7 +145,7 @@ func (a *App) toggleSidebarShortcut(width float32) {
 func shortcutRow(entry shortcutEntry) {
 	ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Start),
 		s.Padding(7, 10), s.Radius(10), s.Background(raisedColor),
-		s.BorderWidth(1), s.BorderColor(borderColor), s.Shadow(shadowSoft)).Children(func() {
+		s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
 		ui.Text(entry.keys).Style(s.Font("monospace"), s.FontSize(12),
 			s.FontWeight(s.Semibold), s.MinWidth(126), s.TextColor(s.Palette.Text))
 		ui.Text(T(entry.desc)).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted),

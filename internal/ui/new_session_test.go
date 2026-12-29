@@ -105,6 +105,7 @@ func TestNewSessionFailurePersistsAndRetryWorks(t *testing.T) {
 	m.createEntered = entered
 	m.mu.Unlock()
 
+	hover(t, tt, "Workspace: amate")
 	click(t, tt, "New session in amate")
 	waitUI(t, tt, func() bool {
 		return a.newSessDlg.Peek() && a.cwdIn.Peek() == "/repo" && textsHave(tt, "New session agent: agy")

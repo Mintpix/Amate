@@ -1109,6 +1109,15 @@ func click(t *testing.T, tt *ui.Tester, s string) {
 	}
 }
 
+func hover(t *testing.T, tt *ui.Tester, s string) {
+	t.Helper()
+	trackTester(t, tt)
+	if err := tt.Hover(s); err != nil {
+		t.Fatalf("Hover(%q): %v (texts %q)", s, err, tt.Texts())
+	}
+	tt.Frame()
+}
+
 func seedApp(t *testing.T) (*App, *mockBackend) {
 	t.Helper()
 	m := newMock()

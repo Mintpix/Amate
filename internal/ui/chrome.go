@@ -17,7 +17,7 @@ var (
 	muted      = s.TextColor(s.Palette.TextMuted)
 	smallMuted = s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 	cardStyle  = s.Of(s.Padding(10), s.Radius(12), s.Background(raisedColor),
-		s.BorderWidth(1), s.BorderColor(borderColor), s.Gap(6), s.Shadow(shadowCard))
+		s.BorderWidth(1), s.BorderColor(borderColor), s.Gap(6))
 	// toolOutStyle: dark mono output inside a tool card.
 	toolOutStyle = s.Of(s.Font("monospace"), s.FontSize(11), s.Padding(8), s.Radius(8),
 		s.Background(deepTerminalBg), s.TextColor(terminalFg))
@@ -53,7 +53,7 @@ var (
 // theme's surface/state colors after a live scheme switch.
 func refreshChromeStyles() {
 	cardStyle = s.Of(s.Padding(10), s.Radius(12), s.Background(raisedColor),
-		s.BorderWidth(1), s.BorderColor(borderColor), s.Gap(6), s.Shadow(shadowCard))
+		s.BorderWidth(1), s.BorderColor(borderColor), s.Gap(6))
 	toolOutStyle = s.Of(s.Font("monospace"), s.FontSize(11), s.Padding(8), s.Radius(8),
 		s.Background(deepTerminalBg), s.TextColor(terminalFg))
 	titleBarStyle = s.Of(s.Width(s.Fill), s.Height(36), s.Align(s.Center),
@@ -191,7 +191,7 @@ func (a *App) modeSegment(ws *TerminalWorkspace) {
 				s.Pressed(s.Background(selectedColor)), microMotion())
 			if ws.Mode.Get() == mode {
 				return s.Of(base, s.Background(popoverColor), s.TextColor(s.Palette.Text),
-					s.FontWeight(s.Medium), s.Shadow(shadowSoft))
+					s.FontWeight(s.Medium))
 			}
 			return base
 		})).OnClick(func() { a.SetTerminalMode(a.activeID.Peek(), mode) }).Children(func() {

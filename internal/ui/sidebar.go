@@ -415,51 +415,69 @@ func (a *App) workspaceMeta(sessions []protocol.SessionInfo) (branch, meta strin
 func (a *App) workspaceGroup(w config.WorkspaceConfig, sessions []protocol.SessionInfo) {
 	name := workspaceDisplayName(w)
 	_, meta := a.workspaceMeta(sessions)
+	hovered := ui.NewSignal(false)
+	manageActions := func() {
+		pinLabel := Tf("Pin workspace %s", name)
+		if w.Pinned {
+			pinLabel = Tf("Unpin workspace %s", name)
+		}
+		iconButton(iconCheck, pinLabel).Tooltip(T("Pin")).
+			OnClick(func() { a.toggleWorkspacePinned(w) })
+		iconButton(iconFolder, Tf("Open workspace %s in external app", name)).Tooltip(T("Open in")).
+			OnClick(func() { a.openWorkspaceIn(w) })
+		iconButton(iconEdit, Tf("Rename workspace %s", name)).Tooltip(T("Rename workspace")).
+			OnClick(func() { a.openRenameWorkspace(w) })
+	}
+	primaryActions := func() {
+		iconButton(iconPlus, Tf("New session in %s", name)).Tooltip(T("New session here")).
+			OnClick(func() {
+				a.openNewSessionDialogAt(w.Path)
+			})
+		iconButton(iconClose, Tf("Close workspace %s", name)).Tooltip(T("Remove workspace group")).
+			OnClick(func() { a.removeWorkspace(w) })
+	}
 	ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Height(44),
+		ui.Row().OnHover(hovered.Set).Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Height(44),
 			s.Padding(0, 4), s.Radius(6), s.Hover(s.Background(hoverColor)), microMotion()).Group().Children(func() {
-			ui.ButtonBase().Label(Tf("Workspace: %s", name)).Style(s.Of(ghostStyle,
-				s.Grow(1), s.Justify(s.Start), s.Padding(0, 4), s.Height(44), s.MinWidth(0))).
-				OnClick(func() { a.toggleWorkspaceCollapsed(w) }).Children(func() {
-				workspaceAvatar(name, w.Path, 20)
-				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(0)).Children(func() {
-					ui.Row().Style(s.Gap(4), s.Align(s.Center), s.MinWidth(0)).Children(func() {
-						ui.Text(name).Style(s.FontSize(14), s.FontWeight(s.Medium),
-							s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
-						if w.Pinned {
-							ui.Icon(iconCheck).Style(s.Width(11), s.Height(11), s.TextColor(s.Palette.TextMuted))
-						}
+			ui.Row().Style(s.Of(
+				s.Grow(1), s.Justify(s.Start), s.Align(s.Center), s.Gap(6), s.Padding(0, 4),
+				s.Height(44), s.MinWidth(0))).Group().OnClick(func() { a.toggleWorkspaceCollapsed(w) }).
+				Children(func() {
+					workspaceAvatar(name, w.Path, 20)
+					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(0)).Children(func() {
+						ui.Row().Style(s.Width(s.MaxContent), s.Gap(4), s.Align(s.Center), s.MinWidth(0)).
+							Label(Tf("Workspace: %s", name)).
+							OnClick(func() { a.toggleWorkspaceCollapsed(w) }).Children(func() {
+							ui.Text(name).Style(s.FontSize(14), s.FontWeight(s.Medium),
+								s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
+							if w.Pinned {
+								ui.Icon(iconCheck).Style(s.Width(11), s.Height(11), s.TextColor(s.Palette.TextMuted))
+							}
+						})
+						ui.Text(meta).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted),
+							s.SingleLine(true), s.Ellipsis("…"))
 					})
-					ui.Text(meta).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted),
-						s.SingleLine(true), s.Ellipsis("…"))
-				})
-				if w.Collapsed {
-					ui.Icon(iconChevronRight).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.TextMuted))
-				} else {
-					ui.Icon(iconChevronDown).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.TextMuted))
-				}
-			})
-			ui.Row().Style(s.Gap(2), s.Align(s.Center)).Group().Children(func() {
-				ui.Row().Style(s.Of(s.Gap(2), s.Align(s.Center), groupActionsStyle())).Children(func() {
-					pinLabel := Tf("Pin workspace %s", name)
-					pinText := T("Pin")
-					if w.Pinned {
-						pinLabel = Tf("Unpin workspace %s", name)
-						pinText = T("Unpin")
+					if w.Collapsed {
+						ui.Icon(iconChevronRight).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.TextMuted))
+					} else {
+						ui.Icon(iconChevronDown).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.TextMuted))
 					}
-					ghostPillButtonNamed(pinLabel, pinText).OnClick(func() { a.toggleWorkspacePinned(w) })
-					ghostPillButtonNamed(Tf("Open workspace %s in external app", name), T("Open in")).
-						OnClick(func() { a.openWorkspaceIn(w) })
-					iconButton(iconEdit, Tf("Rename workspace %s", name)).Tooltip(T("Rename workspace")).
-						OnClick(func() { a.openRenameWorkspace(w) })
 				})
-				iconButton(iconPlus, Tf("New session in %s", name)).Tooltip(T("New session here")).
-					OnClick(func() {
-						a.openNewSessionDialogAt(w.Path)
-					})
-				iconButton(iconClose, Tf("Close workspace %s", name)).Tooltip(T("Remove workspace group")).
-					OnClick(func() { a.removeWorkspace(w) })
+			primaryActions()
+			ui.Show(func() bool { return !a.narrowViewport() }, func() {
+				ui.Row().IgnoreInput(func() bool { return !hovered.Get() }).
+					Style(s.Of(s.Align(s.Center), s.Dynamic(func() s.Attr {
+						if hovered.Get() {
+							return s.Opacity(1)
+						}
+						return s.Opacity(0)
+					}), s.Position(s.Absolute), s.Right(64), s.Top(8),
+						s.Radius(6), s.Background(chromeColor))).Group().Children(manageActions)
 			})
+		})
+		ui.Show(a.narrowViewport, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(2), s.Align(s.Center),
+				s.Justify(s.End), s.Padding(0, 4, 2, 4)).Children(manageActions)
 		})
 		if w.Collapsed {
 			return
