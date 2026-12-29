@@ -228,7 +228,10 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   且操作行可换行；长说明限高可滚动。多条待处理审批一起收纳在
   composer 上方的 `Pending approvals` 限高滚动区，每条独立提交、
   互不覆盖，短视口（390×600、18 DIP 字号 + Spacious）下滚动审批区
-  时 composer 仍固定在窗口内。
+  时 composer 仍固定在窗口内；审批提示中的反引号行内代码以不拉伸的等宽 chip 呈现，
+  次级操作按钮具备 ≥32 DIP 的边框触控目标。Abort、运行时错误、停止与守护进程关闭
+  都清理待处理审批与 Needs You 状态，延迟回合结果在最后一个审批解决后恢复；
+  Agy 新工作区的 workspace-trust 提示只显示非阻塞的 Terminal 引导，绝不替用户自动接受。
 - **Tool Permission**：显式显示 `Tool` 名称与格式化后的等宽参数/
   命令预览（限高可滚动），再提供 `Allow`/`Deny`/`Cancel`。
 - **回答留痕**：任何提问或审批解决后，卡片不得凭空消失；时间线
@@ -236,7 +239,9 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   （`Agent question`/`Tool permission` + 标题）与用户选择/决定。
   本地成功解决立即记录，随后到达的 `approval.resolved` 按
   `RequestID` 幂等，绝不重复追加；选择/拒绝/取消都必须留下记录。
-- **状态与工具卡**：`StatusRunning` 显示实时状态条
+- **状态与工具卡**：工具卡仅由摘要区域切换展开/收起，展开后的参数与输出可交互且
+  不会因点击正文而误折叠，展开区提供 Copy tool output 控件；
+  `StatusRunning` 显示实时状态条
   （等待首 token、流式回复、思考中、工具执行），并实时展示 pi
   `setStatus`/`notify` 进度（剥离 ANSI，按 `statusKey` 清除；空
   `status` 的 `status.changed` 只更新 `Progress`，绝不改变生命周期
@@ -272,13 +277,16 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   每会话按 `hostKey + sessionID` 在 `config.json` 的 `read_seqs` 持久化当前
   可见的最高事件 seq：切换主机/会话、关闭应用时写入，重开/切回时按该 seq
   定位并恢复非底部阅读位置；跟随底部且未在平滑滚动时写入最新 seq；
-  `ResetPreferences` 保留阅读位置。
+  `ResetPreferences` 保留阅读位置。切换会话、主机或异步若干文件/Git/Brief/Diff
+  回调时按会话代次丢弃陈旧写入；查找与历史回放产生的旧事件不会重复追加聊天项或
+  制造未读计数。
 - **对话内搜索**：标题栏搜索按钮、手机顶栏搜索按钮、命令面板
   `Find in conversation` 与 `Cmd/Ctrl+F` 打开当前会话查找条；在已加载的
   完整 `Rows` 文本/工具输出中不区分大小写匹配，显示 `1 of N` /
   `No matches`，`Previous`/`Next`（Enter 为下一个）循环跳转，目标不在当前
   窗口时移动有界窗口并 `ScrollIntoView` 定位，关闭查找清空状态并恢复焦点；
-  查找条与历史页脚控件在 390 DIP 窄屏自动换行。
+  查找条与历史页脚控件在 390 DIP 窄屏自动换行；切换会话关闭查找，Esc 在 Settings
+  与查找条中优先关闭对应面板，移动抽屉或检查器 Sheet 打开时 Esc 先交给顶层关闭。
 - **适配器链路**：pi 的 `extension_ui_request`
   `select`/`confirm`/`input`/`editor` 与响应 JSON（`value`、
   `confirmed`、`cancelled`）完整往返；`notify`/`setStatus` 进度不影响
@@ -821,6 +829,13 @@ stopped 行；草稿继续持久化，Continue 恢复会话时回填同一草稿
   context、清空旧会话与草稿视图，旧代回调因 `live(gen)` 失败被丢弃，
   新主机的上次会话和草稿按端点身份恢复；测试覆盖流隔离、草稿/会话
   恢复、旧回调丢弃与 3 次失败标记在新主机重置后重试。
+- **Git 检查器与工作区操作：**Git 分支切换只出现在检查器头部（桌面侧栏与手机
+  Inspector Sheet 共用同一分支选择控件，窄屏触控高度 ≥32 DIP），Changes 内不再
+  重复 Branch 行；文件路径保持可读宽度并保留 Open patch 可访问按钮；Commit 在无
+  提交信息、无暂存文件或忙碌/写入中以明确的中性弱化表面显示禁用态。侧栏工作区
+  操作在桌面保持 28 DIP 紧凑目标，窄屏 32 DIP；Pin 使用工作区专属 tooltip。
+  Needs You 图标在侧栏、会话行和窄屏顶栏统一使用 warning 颜色，手机抽屉只保留
+  一个 `New session` 入口。
 - **手机输入与首启：**窄视口输入栏提供 `New line` 按钮（≥32 DIP
 触控目标），在当前光标位置插入换行且不发送（无 Shift+Enter 也可多行），
 同时保留 Enter 发送 / Shift+Enter 换行 / 显式 Send 行为；运行状态条在
