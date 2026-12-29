@@ -280,13 +280,16 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   `ResetPreferences` 保留阅读位置。切换会话、主机或异步若干文件/Git/Brief/Diff
   回调时按会话代次丢弃陈旧写入；查找与历史回放产生的旧事件不会重复追加聊天项或
   制造未读计数。
-- **对话内搜索**：标题栏搜索按钮、手机顶栏搜索按钮、命令面板
-  `Find in conversation` 与 `Cmd/Ctrl+F` 打开当前会话查找条；在已加载的
-  完整 `Rows` 文本/工具输出中不区分大小写匹配，显示 `1 of N` /
+- **按可见表面查找**：标题栏搜索按钮、手机顶栏搜索按钮、命令面板
+  `Find in conversation` 与 `Cmd/Ctrl+F` 打开当前可见表面的查找条：聊天模式
+  打开聊天查找，终端模式打开活动终端标签的查找；Settings 页面打开时 Find 按钮禁用且
+  快捷键不产生隐藏查找，移动抽屉或检查器 Sheet 打开时 Esc 先交给顶层关闭。
+  聊天查找在已加载的完整 `Rows` 文本/工具输出中不区分大小写匹配，显示 `1 of N` /
   `No matches`，`Previous`/`Next`（Enter 为下一个）循环跳转，目标不在当前
-  窗口时移动有界窗口并 `ScrollIntoView` 定位，关闭查找清空状态并恢复焦点；
-  查找条与历史页脚控件在 390 DIP 窄屏自动换行；切换会话关闭查找，Esc 在 Settings
-  与查找条中优先关闭对应面板，移动抽屉或检查器 Sheet 打开时 Esc 先交给顶层关闭。
+  窗口时移动有界窗口并 `ScrollIntoView` 定位；终端查找按行匹配并显示计数与
+  `No matches`；关闭查找清空查询与匹配状态并恢复焦点。查找条与历史页脚控件在
+  390 DIP 窄屏自动换行；Esc 优先级为模态框/抽屉/Sheet > Settings > 终端查找 >
+  聊天查找；切换会话关闭旧会话的全部终端查找，聊天/终端模式切换互相关闭对侧查找。
 - **适配器链路**：pi 的 `extension_ui_request`
   `select`/`confirm`/`input`/`editor` 与响应 JSON（`value`、
   `confirmed`、`cancelled`）完整往返；`notify`/`setStatus` 进度不影响
@@ -391,6 +394,9 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   除 `← Back` 外有右上角 `×`；侧栏每个会话行末尾有 `GroupHover`
   （无悬停/触屏常显）的 `×` 停止会话按钮（`Stop session: …`）；
   每个工作区组头有 `+`/`×`；检查器头部保持刷新与 `×`。
+  手机抽屉或检查器 Sheet 打开时触发 New workspace / Rename workspace /
+  Open in / Connect / Stop agent 确认等模态入口，必须先关闭两者再打开模态框，
+  关闭模态框后保持抽屉/Sheet 关闭，不得叠加模态层或恢复旧返回位置。
 
 ## Settings 中心（`settings.go`、`settings_preferences.go`、
 `preferences.go`、`agents.go`、`theme.go`）
@@ -545,7 +551,11 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
   主机身份与会话 ID（旧的无主机 ID 按当前主机兼容），点击其他主机
   会话只显示明确提示且不打开；主机切换、选择会话/打开设置/历史/
   命令面板/新建会话，或结果到达时存在模态弹窗都会丢弃待打开目标与
-  在途查找。初始加载和当前活动会话不通知。停止会话的 Git 窗格显示
+  在途查找。模态守卫与通知关闭逻辑共享同一完整清单：Connect、New session、
+  Directory Browser、Past conversations、命令面板、New workspace、Rename workspace、
+  Open in、图片预览、退出确认与 Stop agent 确认；点击通知先统一关闭 Settings、
+  全部模态框、手机抽屉与检查器 Sheet 再跳转，任一模态框打开时迟到通知结果不得切换底层会话。
+  初始加载和当前活动会话不通知。停止会话的 Git 窗格显示
   `Managed worktree` 卡片与 `Remove worktree` 预览（`GET /api/v1/sessions/{id}/worktree`）：
   预览显示未提交文件列表、分支名与未合并提交数；脏工作树把确认按钮改为
   `Remove anyway (discard changes)` 并在确认后以 `force=1` 移除；分支删除开关
@@ -726,10 +736,11 @@ host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
 - **聊天补全与历史分页**：输入 `/` 补全内置斜杠命令，`@` 基于会话根目录
   文件树补全并点击插入；Past conversations 搜索提交给 daemon
   `/sessions?include_stopped=1&q=&limit=&offset=` 并支持 Load more 分页。
-- **终端查找/分屏与偏好**：工具栏 Find 打开查找条，按行匹配 Previous/Next
-  并显示计数与 No matches；Split 并排显示前两个终端标签；Appearance 新增
-  终端 shell、字体族、Option as Meta 与 copy-on-select，持久化到
-  `internal/config` 并传给新终端/已打开桌面终端。
+- **终端查找/分屏与偏好**：终端模式下的工具栏 Find、桌面/手机顶栏 Find 与
+  `Cmd/Ctrl+F` 均打开活动终端标签的查找条，按行匹配 Previous/Next 并显示计数与
+  No matches，Esc 关闭并清空查找状态；切换到聊天或其它会话时清除隐藏的终端查找。
+  Split 并排显示前两个终端标签；Appearance 新增终端 shell、字体族、Option as Meta 与
+  copy-on-select，持久化到 `internal/config` 并传给新终端/已打开桌面终端。
 - **可重绑定快捷键**：Shortcuts 页用 MyGo `ShortcutRecorder` 录制 8 个全局
   动作（含 `Cmd/Ctrl+F` 对话内查找），覆盖写入 `config.json` 的 `keybindings`
   （空字符串表示禁用）；启动时读取并注册，改动通过 `shortcutRev` 重建快捷键注册立即生效。
