@@ -11,6 +11,17 @@ import (
 
 // --- dialogs --------------------------------------------------------------
 
+// dismissTransientOverlays closes the phone Drawer and Inspector Sheet
+// before a modal opens so two modal layers never stack.
+func (a *App) dismissTransientOverlays() {
+	if a.drawerOpen != nil {
+		a.drawerOpen.Set(false)
+	}
+	if a.sheetOpen != nil {
+		a.sheetOpen.Set(false)
+	}
+}
+
 // openNewSessionDialog shows the New session modal over the workspace;
 // on phones it first dismisses the Drawer/Sheet so they cannot cover it.
 func (a *App) openNewSessionDialog() {
@@ -21,8 +32,7 @@ func (a *App) openNewSessionDialog() {
 // working directory (workspace shortcut or the configured default).
 func (a *App) openNewSessionDialogAt(path string) {
 	a.invalidateNotificationLookup()
-	a.drawerOpen.Set(false)
-	a.sheetOpen.Set(false)
+	a.dismissTransientOverlays()
 	a.cancelNewSessionRequest()
 	// Initialize the per-dialog draft from persisted defaults without
 	// sharing the Settings signals: temporary changes in New session
@@ -79,6 +89,7 @@ func dialogHeader(title, closeLabel string, close func()) {
 
 func (a *App) openConnectDialog() {
 	a.invalidateNotificationLookup()
+	a.dismissTransientOverlays()
 	a.connectDlg.Set(true)
 }
 

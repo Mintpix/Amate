@@ -590,6 +590,7 @@ func (a *App) requestStopAgent(id string) {
 			break
 		}
 	}
+	a.dismissTransientOverlays()
 	a.stopConfirmID.Set(id)
 	a.stopConfirmName.Set(name)
 	a.stopConfirm.Set(true)

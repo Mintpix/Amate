@@ -46,6 +46,7 @@ func (a *App) QuitRiskText() string {
 
 // OpenQuitConfirm asks the user to confirm quitting despite active work.
 func (a *App) OpenQuitConfirm(reason string) {
+	a.dismissTransientOverlays()
 	a.quitReason.Set(reason)
 	a.quitPrompt.Set(true)
 }

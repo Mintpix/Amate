@@ -99,6 +99,7 @@ func (a *App) ensureImage(sessionID string, im protocol.ImageAttachment) {
 }
 
 func (a *App) openImagePreview(sessionID string, im protocol.ImageAttachment) {
+	a.dismissTransientOverlays()
 	key := imageKey(sessionID, im)
 	bm := a.imageCache[key]
 	if bm == nil {

@@ -13,6 +13,7 @@ import (
 // --- workspace creation / clone / new directory ---------------------------
 
 func (a *App) openWorkspaceDialog() {
+	a.dismissTransientOverlays()
 	a.wsCloneURL.Set("")
 	a.wsCloneParent.Set("")
 	a.wsMkdirName.Set("")
@@ -211,6 +212,7 @@ func (a *App) workspaceDialog() {
 // --- rename / pin / open in ------------------------------------------------
 
 func (a *App) openRenameWorkspace(w config.WorkspaceConfig) {
+	a.dismissTransientOverlays()
 	a.wsRenameTarget.Set(w)
 	a.wsRenameIn.Set(workspaceDisplayName(w))
 	a.wsRenameErr.Set("")
@@ -276,6 +278,7 @@ func (a *App) toggleWorkspacePinned(w config.WorkspaceConfig) {
 }
 
 func (a *App) openWorkspaceIn(w config.WorkspaceConfig) {
+	a.dismissTransientOverlays()
 	a.wsOpenInTarget.Set(w)
 	a.wsOpenTargets = nil
 	a.wsOpenInErr.Set("")

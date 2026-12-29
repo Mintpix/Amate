@@ -2,6 +2,7 @@ package ui
 
 import (
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -100,4 +101,47 @@ func TestLogicAuditPhoneFindRespectsTerminalMode(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 	waitUI(t, tt, func() bool { return !ts.FindOpen.Peek() })
+}
+
+func TestLogicAuditPhoneModalsDismissDrawer(t *testing.T) {
+	a, _, _, tt := seedWorkspaceAppAt(t, 390, 600)
+	closeModal := func() {
+		t.Helper()
+		tt.Key(0, ui.KeyEscape)
+		tt.Frame()
+		for range 4 {
+			tt.Advance(300 * time.Millisecond)
+			tt.Frame()
+		}
+	}
+
+	openPhoneDrawer(t, tt)
+	click(t, tt, "New Workspace")
+	waitUI(t, tt, func() bool { return a.wsDialogOpen.Peek() && !a.drawerOpen.Peek() })
+	closeModal()
+	waitUI(t, tt, func() bool { return !a.wsDialogOpen.Peek() })
+
+	openPhoneDrawer(t, tt)
+	click(t, tt, "Rename workspace amate")
+	waitUI(t, tt, func() bool { return a.wsRenameOpen.Peek() && !a.drawerOpen.Peek() })
+	closeModal()
+	waitUI(t, tt, func() bool { return !a.wsRenameOpen.Peek() })
+
+	openPhoneDrawer(t, tt)
+	click(t, tt, "Open workspace amate in external app")
+	waitUI(t, tt, func() bool { return a.wsOpenInOpen.Peek() && !a.drawerOpen.Peek() })
+	closeModal()
+	waitUI(t, tt, func() bool { return !a.wsOpenInOpen.Peek() })
+
+	openPhoneDrawer(t, tt)
+	click(t, tt, "Connect to daemon")
+	waitUI(t, tt, func() bool { return a.connectDlg.Peek() && !a.drawerOpen.Peek() })
+	closeModal()
+	waitUI(t, tt, func() bool { return !a.connectDlg.Peek() })
+
+	openPhoneDrawer(t, tt)
+	click(t, tt, "Stop agent: Repo one")
+	waitUI(t, tt, func() bool { return a.stopConfirm.Peek() && !a.drawerOpen.Peek() })
+	closeModal()
+	waitUI(t, tt, func() bool { return !a.stopConfirm.Peek() })
 }
