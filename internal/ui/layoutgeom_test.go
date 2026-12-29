@@ -28,13 +28,13 @@ func TestWideLayoutFillsViewport(t *testing.T) {
 	for _, h := range []float32{720, 900} {
 		_, _, tt := seedShotApp(t, 1280, h, false)
 		bar := findRect(t, tt, "Title bar")
-		if bar.Y != 0 || bar.H != 38 {
-			t.Fatalf("h=%v title bar at %v, want y=0 h=38", h, bar)
+		if bar.Y != 0 || bar.H != 36 {
+			t.Fatalf("h=%v title bar at %v, want y=0 h=36", h, bar)
 		}
 		div := findRect(t, tt, "Sidebar width")
-		want := h - 38
-		if div.Y != 38 || div.H < want-1 {
-			t.Fatalf("h=%v sidebar divider %v, want y=38 h≈%v", h, div, want)
+		want := h - 36
+		if div.Y != 36 || div.H < want-1 {
+			t.Fatalf("h=%v sidebar divider %v, want y=36 h≈%v", h, div, want)
 		}
 	}
 }

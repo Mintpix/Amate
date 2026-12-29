@@ -22,9 +22,9 @@ var (
 	toolOutStyle = s.Of(s.Font("monospace"), s.FontSize(11), s.Padding(8), s.Radius(8),
 		s.Background(deepTerminalBg), s.TextColor(terminalFg))
 
-	// Shell geometry: the 38 DIP title bar, 48 DIP phone bar, 40 DIP
+	// Shell geometry: the 36 DIP title bar, 48 DIP phone bar, 40 DIP
 	// icon rail, and the 28 DIP pane headers (viewer_header).
-	titleBarStyle = s.Of(s.Width(s.Fill), s.Height(38), s.Align(s.Center),
+	titleBarStyle = s.Of(s.Width(s.Fill), s.Height(36), s.Align(s.Center),
 		s.Gap(6), s.Padding(0, 8),
 		s.Background(chromeColor),
 		s.BorderWidth(s.Pad(0, 0, 1, 0)), s.BorderColor(borderColor))
@@ -56,7 +56,7 @@ func refreshChromeStyles() {
 		s.BorderWidth(1), s.BorderColor(borderColor), s.Gap(6), s.Shadow(shadowCard))
 	toolOutStyle = s.Of(s.Font("monospace"), s.FontSize(11), s.Padding(8), s.Radius(8),
 		s.Background(deepTerminalBg), s.TextColor(terminalFg))
-	titleBarStyle = s.Of(s.Width(s.Fill), s.Height(38), s.Align(s.Center),
+	titleBarStyle = s.Of(s.Width(s.Fill), s.Height(36), s.Align(s.Center),
 		s.Gap(6), s.Padding(0, 8),
 		s.Background(chromeColor),
 		s.BorderWidth(s.Pad(0, 0, 1, 0)), s.BorderColor(borderColor))
@@ -76,86 +76,103 @@ func refreshChromeStyles() {
 
 // --- window chrome ------------------------------------------------------
 
-// titleBar is the 38 DIP control bar: sidebar toggle, session
-// title + branch, the Chat|Terminal mode switch, New session, the
-// inspector toggle and close-session. Connection status lives only
-// in the sidebar's host row — never duplicated here.
+// titleBar is the 36 DIP control bar: a left column aligned to the
+// sidebar (brand + sidebar toggle), then the workspace and inspector
+// controls. Connection status lives only in the sidebar host row.
 func (a *App) titleBar() {
 	bar := ui.Current().TitleBar()
 	ui.Row().DragWindow().Style(s.Of(titleBarStyle, s.Dynamic(func() s.Attr {
 		b := bar.Get()
-		return s.Of(s.Height(max(b.Height, 38)), s.Padding(0, b.Right+8, 0, b.Left+8))
+		return s.Of(s.Height(max(b.Height, 36)), s.Padding(0, b.Right, 0, b.Left))
 	}))).Label(T("Title bar")).Children(func() {
-		ui.ButtonBase().Label(T("Toggle sidebar")).Style(ghostIconStyle).
-			Tooltip(T("Toggle sidebar")).
-			OnClick(func() { a.leftOpen.Set(!a.leftOpen.Peek()) }).Children(func() {
-			ui.Dynamic(func() {
-				if a.leftOpen.Get() {
-					ui.Icon(iconPanelLeftClose).Style(s.Width(16), s.Height(16))
-					return
-				}
-				ui.Icon(iconPanelLeftOpen).Style(s.Width(16), s.Height(16))
+		// Left column shares the sidebar surface and ends at its border.
+		ui.Row().Style(s.Dynamic(func() s.Attr {
+			if !a.leftOpen.Get() {
+				return s.Of(s.Width(48), s.Height(s.Fill), s.Align(s.Center),
+					s.Justify(s.Center), s.Padding(0, 8), s.NoShrink(true))
+			}
+			return s.Of(s.Width(a.sidebarWidth.Get()), s.Height(s.Fill), s.Align(s.Center),
+				s.Gap(8), s.Padding(0, 8), s.NoShrink(true),
+				s.BorderWidth(s.Pad(0, 1, 0, 0)), s.BorderColor(borderColor))
+		})).Children(func() {
+			ui.Show(a.leftOpen.Get, func() {
+				ui.Icon(iconPty).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.Accent))
+				ui.Text("Amate").Style(s.FontSize(14), s.FontWeight(s.Medium),
+					s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
+			})
+			ui.ButtonBase().Label(T("Toggle sidebar")).Style(ghostIconStyle).
+				Tooltip(T("Toggle sidebar")).
+				OnClick(func() { a.leftOpen.Set(!a.leftOpen.Peek()) }).Children(func() {
+				ui.Dynamic(func() {
+					if a.leftOpen.Get() {
+						ui.Icon(iconPanelLeftClose).Style(s.Width(16), s.Height(16))
+						return
+					}
+					ui.Icon(iconPanelLeftOpen).Style(s.Width(16), s.Height(16))
+				})
 			})
 		})
-		ui.Row().Style(s.Gap(6), s.Align(s.Center), s.MinWidth(0)).Children(func() {
-			ui.Text(func() string { return a.activeTitle() }).
-				Tooltip(func() string { return a.activeTitle() }).
-				Style(s.FontWeight(s.Medium), s.SingleLine(true), s.Ellipsis("…"))
-			ui.Show(func() bool {
-				a.threadsVer.Get()
-				th := a.activeThread()
-				return th != nil && th.Info.Branch != ""
-			}, func() {
-				ui.Text(func() string {
+		ui.Row().Style(s.Gap(4), s.Align(s.Center), s.Grow(1), s.MinWidth(0), s.Height(s.Fill),
+			s.Padding(0, 6)).Children(func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center), s.MinWidth(0)).Children(func() {
+				ui.Text(func() string { return a.activeTitle() }).
+					Tooltip(func() string { return a.activeTitle() }).
+					Style(s.FontWeight(s.Medium), s.SingleLine(true), s.Ellipsis("…"))
+				ui.Show(func() bool {
 					a.threadsVer.Get()
 					th := a.activeThread()
-					if th == nil {
-						return ""
-					}
-					return th.Info.Branch
-				}).Style(s.FontSize(10), s.FontWeight(s.Medium),
-					s.LetterSpacing(0.2), s.TextColor(s.Palette.Accent),
-					s.Padding(1, 7), s.Radius(999), s.Background(accentSoftColor))
+					return th != nil && th.Info.Branch != ""
+				}, func() {
+					ui.Text(func() string {
+						a.threadsVer.Get()
+						th := a.activeThread()
+						if th == nil {
+							return ""
+						}
+						return th.Info.Branch
+					}).Style(s.FontSize(12), s.FontWeight(s.Medium),
+						s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Ellipsis("…"))
+				})
 			})
-		})
-		a.updatePill()
-		ui.Spacer()
-		ui.DynamicOn(a.activeID.Get, func(id string) {
-			if id == "" {
-				return
-			}
-			ws := a.terminalWorkspace(id)
-			ui.Show(func() bool { return !a.activeReadOnly() }, func() {
-				a.modeSegment(ws)
-			})
-		})
-		iconButton(iconPlus, "New session").Tooltip(T("New session")).
-			OnClick(a.openNewSessionDialog)
-		iconButton(iconSearch, "Find in conversation").
-			Disabled(func() bool { return a.activeID.Get() == "" }).
-			Tooltip(T("Find in conversation")).
-			OnClick(func() {
-				if id := a.activeID.Peek(); id != "" {
-					a.openChatFind(id)
+			a.updatePill()
+			ui.Spacer()
+			ui.DynamicOn(a.activeID.Get, func(id string) {
+				if id == "" {
+					return
 				}
+				ws := a.terminalWorkspace(id)
+				ui.Show(func() bool { return !a.activeReadOnly() }, func() {
+					a.modeSegment(ws)
+				})
 			})
-		ui.ButtonBase().Label(T("Toggle inspector")).Style(s.Dynamic(func() s.Attr {
-			if a.inspector.Get() != paneNone {
-				return iconBtnActive
-			}
-			return iconBtnStyle
-		})).Disabled(func() bool { return a.activeID.Get() == "" }).Tooltip(T("Toggle inspector")).OnClick(func() {
-			if a.inspector.Peek() == paneNone {
-				a.openPane(paneGit)
-				return
-			}
-			a.inspector.Set(paneNone)
-		}).Children(func() {
-			ui.Icon(iconPanelRight).Style(s.Width(16), s.Height(16))
-		})
-		ui.Show(func() bool { return a.activeID.Get() != "" }, func() {
-			iconButton(iconClose, "✕").Tooltip(func() string { return a.activeDismissVerb() }).
-				OnClick(a.dismissActive)
+			iconButton(iconPlus, "New session").Tooltip(T("New session")).
+				OnClick(a.openNewSessionDialog)
+			iconButton(iconSearch, "Find in conversation").
+				Disabled(func() bool { return a.activeID.Get() == "" }).
+				Tooltip(T("Find in conversation")).
+				OnClick(func() {
+					if id := a.activeID.Peek(); id != "" {
+						a.openChatFind(id)
+					}
+				})
+			ui.ButtonBase().Label(T("Toggle inspector")).Style(s.Dynamic(func() s.Attr {
+				if a.inspector.Get() != paneNone {
+					return iconBtnActive
+				}
+				return iconBtnStyle
+			})).Disabled(func() bool { return a.activeID.Get() == "" }).Tooltip(T("Toggle inspector")).OnClick(func() {
+				if a.inspector.Peek() == paneNone {
+					a.openPane(paneGit)
+					return
+				}
+				a.inspector.Set(paneNone)
+			}).Children(func() {
+				ui.Icon(iconPanelRight).Style(s.Width(16), s.Height(16))
+			})
+			ui.Show(func() bool { return a.activeID.Get() != "" }, func() {
+				iconButton(iconClose, "✕").Tooltip(func() string { return a.activeDismissVerb() }).
+					OnClick(a.dismissActive)
+			})
 		})
 	})
 }
@@ -342,8 +359,8 @@ func (a *App) wideView() {
 				func() {
 					ui.Split(a.sidebarWidth, a.sidebarPane, a.workspacePane).
 						Collapsed(func() bool { return !a.leftOpen.Get() }).
-						Reset(248).Label(T("Sidebar width")).
-						Limits(ui.SplitLimits{FirstMin: 180, FirstMax: 360,
+						Reset(240).Label(T("Sidebar width")).
+						Limits(ui.SplitLimits{FirstMin: 150, FirstMax: 360,
 							// 240 DIPs is the chosen composer floor (input
 							// + Stop + Send).
 							SecondMin: 240}).Style(s.Width(s.Fill), s.Height(s.Fill))
@@ -353,10 +370,9 @@ func (a *App) wideView() {
 			inner.Second().Collapsed(func() bool { return a.inspector.Get() == paneNone }).
 				Reset(320).Label(T("Inspector width")).
 				Limits(ui.SplitLimits{
-					// First keeps 421 = sidebar 180 + divider 1 + workspace
-					// 240, so at 720 DIPs of window the panes measure
-					// 180 + 240 + ~258 + rail 40.
-					FirstMin: 421, SecondMin: 220, SecondMax: 480}).
+					// First keeps 391 = sidebar 150 + divider 1 + workspace
+					// 240, so at 720 DIPs of window the panes keep usable room.
+					FirstMin: 391, SecondMin: 200, SecondMax: 480}).
 				Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinWidth(0), s.MinHeight(0))
 			a.iconRail()
 		})
@@ -568,13 +584,6 @@ func sessionTitle(info protocol.SessionInfo) string {
 	return T("session")
 }
 
-func (a *App) agentBadge(k protocol.AgentKind) string {
-	if k == protocol.AgentAgy {
-		return "agy"
-	}
-	return "pi"
-}
-
 // iconRail is the fixed 40 DIP strip at the window's right edge.
 func (a *App) iconRail() {
 	railBtn := func(p inspectorPane, ic *ui.SVG) {
@@ -583,14 +592,10 @@ func (a *App) iconRail() {
 		// left border on inactive buttons keeps the icon centered.
 		ui.ButtonBase().Label(label).Style(s.Dynamic(func() s.Attr {
 			if a.inspector.Get() == p {
-				return s.Of(ghostIconStyle, s.Background(accentSoftColor),
-					s.TextColor(s.Palette.Accent),
-					s.BorderWidth(s.Pad(0, 0, 0, 2)),
-					s.BorderColor(s.Palette.Accent))
+				return s.Of(ghostIconStyle, s.Background(selectedColor),
+					s.TextColor(s.Palette.Text))
 			}
-			return s.Of(ghostIconStyle,
-				s.BorderWidth(s.Pad(0, 0, 0, 2)),
-				s.BorderColor(s.Transparent))
+			return ghostIconStyle
 		})).Disabled(func() bool { return a.activeID.Get() == "" }).
 			Tooltip(label).OnClick(func() { a.openPane(p) }).Children(func() {
 			ui.Icon(ic).Style(s.Width(16), s.Height(16))
@@ -609,14 +614,10 @@ func (a *App) iconRail() {
 			}
 			ui.ButtonBase().Label(T("PTY")).Style(s.Dynamic(func() s.Attr {
 				if a.inspector.Get() == panePTY {
-					return s.Of(ghostIconStyle, s.Background(accentSoftColor),
-						s.TextColor(s.Palette.Accent),
-						s.BorderWidth(s.Pad(0, 0, 0, 2)),
-						s.BorderColor(s.Palette.Accent))
+					return s.Of(ghostIconStyle, s.Background(selectedColor),
+						s.TextColor(s.Palette.Text))
 				}
-				return s.Of(ghostIconStyle,
-					s.BorderWidth(s.Pad(0, 0, 0, 2)),
-					s.BorderColor(s.Transparent))
+				return ghostIconStyle
 			})).Tooltip(T("PTY")).OnClick(func() { a.openPane(panePTY) }).Children(func() {
 				ui.Icon(iconPty).Style(s.Width(16), s.Height(16))
 			})

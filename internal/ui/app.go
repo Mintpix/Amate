@@ -463,7 +463,7 @@ func NewApp() *App {
 		connectDlg:         ui.NewSignal(false),
 		newSessDlg:         ui.NewSignal(false),
 		leftOpen:           ui.NewSignal(true),
-		sidebarWidth:       ui.NewSignal(float32(248)),
+		sidebarWidth:       ui.NewSignal(float32(240)),
 		inspWidth:          ui.NewSignal(float32(320)),
 		winSize:            ui.NewSignal(ui.Size{}),
 		settingsOpen:       ui.NewSignal(false),

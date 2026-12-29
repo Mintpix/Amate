@@ -17,7 +17,7 @@ import (
 func (a *App) sidebarPane() {
 	ui.Column().Style(chromeFill).Children(func() {
 		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(a.densitySize(4, 3))).Children(a.sidebarContent)
+			ui.Column().Style(s.Width(s.Fill), s.Padding(4, 4), s.Gap(2)).Children(a.sidebarContent)
 		})
 		a.sidebarFooter()
 	})
@@ -47,17 +47,17 @@ func (a *App) workspacePane() {
 	})
 }
 
-// sidebarFooter is the compact bottom strip: theme toggle + status.
+// sidebarFooter is the compact bottom strip: status + theme + settings.
 func (a *App) sidebarFooter() {
 	ui.Row().Style(s.Width(s.Fill), s.Height(36), s.Align(s.Center), s.Gap(2),
 		s.Padding(0, 4),
 		s.BorderWidth(s.Pad(1, 0, 0, 0)), s.BorderColor(borderColor)).Children(func() {
-		iconButton(iconSettings, "Settings").Tooltip(T("Settings")).
-			OnClick(func() { a.openSettings(0) })
-		iconButton(iconHistory, "Past conversations").Tooltip(T("Past conversations")).
-			OnClick(a.openHistory)
-		iconButton(iconSearch, "Open command palette").Tooltip(T("Command palette")).
-			OnClick(a.paletteShortcut)
+		ui.Text(func() string {
+			return a.connectionStatusText()
+		}).Style(s.FontSize(11), s.Dynamic(func() s.Attr {
+			return connectionStatusColor(a.connectionStateKey())
+		}))
+		ui.Spacer()
 		ui.ButtonBase().Label(T("Toggle theme")).Style(ghostIconStyle).Tooltip(T("Toggle theme")).
 			OnClick(func() {
 				if a.darkMode.Peek() {
@@ -74,24 +74,20 @@ func (a *App) sidebarFooter() {
 				ui.Icon(iconMoon).Style(s.Width(15), s.Height(15))
 			})
 		})
-		ui.Spacer()
-		ui.Text(func() string {
-			return a.connectionStatusText()
-		}).Style(s.FontSize(11), s.Dynamic(func() s.Attr {
-			return connectionStatusColor(a.connectionStateKey())
-		}))
+		iconButton(iconSettings, "Settings").Tooltip(T("Settings")).
+			OnClick(func() { a.openSettings(0) })
 	})
 }
 
 // --- sidebar --------------------------------------------------------------
 
-// sectionHeader is a sidebar section heading: xs semibold at
+// sectionHeader is a sidebar section heading: 12px semibold at
 // 70% opacity with a trailing action.
 func (a *App) sectionHeader(label func() string, trailing func()) {
-	ui.Row().Style(s.Width(s.Fill), s.Height(a.densitySize(32, 28)), s.Align(s.Center),
-		s.Padding(0, 6), s.Gap(4)).Children(func() {
-		ui.Text(label).Style(s.FontSize(10), s.FontWeight(s.Semibold),
-			s.LetterSpacing(0.5), s.TextColor(s.Palette.TextMuted),
+	ui.Row().Style(s.Width(s.Fill), s.Height(36), s.Align(s.Center),
+		s.Padding(0, 4), s.Gap(4)).Children(func() {
+		ui.Text(label).Style(s.FontSize(12), s.FontWeight(s.Semibold),
+			s.TextColor(s.Palette.TextMuted.Alpha(0.7)),
 			s.Grow(1), s.SingleLine(true))
 		if trailing != nil {
 			trailing()
@@ -163,7 +159,8 @@ func (a *App) sidebarHostArea() {
 }
 
 func (a *App) sidebarContent() {
-	ui.Column().Style(s.Width(s.Fill), s.Gap(a.densitySize(4, 3))).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+		a.sidebarQuickEntries()
 		a.sidebarHostArea()
 		ui.Show(func() bool { return a.sessionsErr.Get() != "" }, func() {
 			ui.Text(func() string { return Tf("Session refresh failed: %s", a.sessionsErr.Get()) }).Style(smallMuted)
@@ -182,20 +179,7 @@ func (a *App) sidebarContent() {
 			})
 		})
 
-		// Workspaces: persisted host folders added through the directory
-		// browser, each collapsible and holding its matching sessions.
-		ui.Show(a.sidebarGrouped.Get, func() {
-			a.sectionHeader(func() string { return T("Workspaces") }, func() {
-				ui.Row().Style(s.Gap(2), s.Align(s.Center)).Children(func() {
-					ghostPillButtonNamed("New Workspace", "+ New Workspace").
-						OnClick(a.openWorkspaceDialog)
-					a.phoneNewSessionButton()
-				})
-			})
-			a.workspacesSection()
-		})
-
-		// Needs you, only while it holds anything and enabled.
+		// Needs you rides above workspace folders, only while non-empty.
 		ui.Show(func() bool {
 			return a.showNeedsYou.Get() && len(a.needsYou.Get()) > 0
 		}, func() {
@@ -213,11 +197,8 @@ func (a *App) sidebarContent() {
 				if name == "" {
 					name = it.SessionID
 				}
-				ui.Row().Style(s.Gap(7), s.Align(s.Center), s.Padding(0, 6), s.Height(32),
-					s.Radius(8),
-					s.Background(warningColor.Alpha(0.08)),
-					s.BorderWidth(1), s.BorderColor(borderColor),
-					s.Hover(s.Background(hoverColor)), microMotion()).
+				ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Padding(0, 4), s.Height(44),
+					s.Radius(6), s.Hover(s.Background(hoverColor)), microMotion()).
 					Label(Tf("Needs you: %s", name)).
 					OnClick(func() {
 						a.selectSession(it.SessionID)
@@ -225,12 +206,25 @@ func (a *App) sidebarContent() {
 					}).Children(func() {
 					ui.Icon(iconBell).Style(s.Width(14), s.Height(14), s.TextColor(warningColor))
 					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(0)).Children(func() {
-						ui.Text(name).Style(s.FontSize(13), s.SingleLine(true), s.Ellipsis("…"))
-						ui.Text(it.Reason).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted),
+						ui.Text(name).Style(s.FontSize(14), s.SingleLine(true), s.Ellipsis("…"))
+						ui.Text(it.Reason).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted),
 							s.SingleLine(true), s.Ellipsis("…"))
 					})
 				})
 			})
+		})
+
+		// Workspaces: persisted host folders added through the directory
+		// browser, each collapsible and holding its matching sessions.
+		ui.Show(a.sidebarGrouped.Get, func() {
+			a.sectionHeader(func() string { return T("Workspaces") }, func() {
+				ui.Row().Style(s.Gap(2), s.Align(s.Center)).Children(func() {
+					ghostPillButtonNamed("New Workspace", "+ New Workspace").
+						OnClick(a.openWorkspaceDialog)
+					a.phoneNewSessionButton()
+				})
+			})
+			a.workspacesSection()
 		})
 
 		// Grouped mode shows matching sessions under their workspace; the
@@ -267,6 +261,20 @@ func (a *App) sidebarContent() {
 			})
 		})
 	})
+}
+
+// sidebarQuickEntries is the flat top action pair above the host.
+func (a *App) sidebarQuickEntries() {
+	entry := func(label string, ic *ui.SVG, action func()) {
+		ui.ButtonBase().Label(T(label)).Style(s.Of(ghostStyle, s.Width(s.Fill),
+			s.Justify(s.Start), s.Height(32), s.Padding(0, 6), s.Radius(6),
+			s.Gap(8), s.TextColor(s.Palette.Text))).OnClick(action).Children(func() {
+			ui.Icon(ic).Style(s.Width(15), s.Height(15), s.TextColor(s.Palette.Text))
+			ui.Text(T(label)).Style(s.FontSize(14), s.SingleLine(true))
+		})
+	}
+	entry("Open command palette", iconSearch, a.paletteShortcut)
+	entry("Past conversations", iconHistory, a.openHistory)
 }
 
 // workspacesSection renders the persisted workspace folder groups and
@@ -408,28 +416,28 @@ func (a *App) workspaceGroup(w config.WorkspaceConfig, sessions []protocol.Sessi
 	name := workspaceDisplayName(w)
 	_, meta := a.workspaceMeta(sessions)
 	ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Align(s.Center), s.Height(a.densitySize(36, 32)),
-			s.Padding(0, 4), s.Radius(8), s.Hover(s.Background(hoverColor)), microMotion()).Group().Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Height(44),
+			s.Padding(0, 4), s.Radius(6), s.Hover(s.Background(hoverColor)), microMotion()).Group().Children(func() {
 			ui.ButtonBase().Label(Tf("Workspace: %s", name)).Style(s.Of(ghostStyle,
-				s.Grow(1), s.Justify(s.Start), s.Padding(0, 4), s.Height(30), s.MinWidth(0))).
+				s.Grow(1), s.Justify(s.Start), s.Padding(0, 4), s.Height(44), s.MinWidth(0))).
 				OnClick(func() { a.toggleWorkspaceCollapsed(w) }).Children(func() {
-				ui.Dynamic(func() {
-					if w.Collapsed {
-						ui.Icon(iconChevronRight12).Style(s.Width(12), s.Height(12))
-					} else {
-						ui.Icon(iconChevronDown12).Style(s.Width(12), s.Height(12))
-					}
-				})
-				ui.Icon(iconFolder).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
+				workspaceAvatar(name, w.Path, 20)
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(0)).Children(func() {
-					if w.Pinned {
-						ui.Icon(iconCheck).Style(s.Width(10), s.Height(10), s.TextColor(s.Palette.Accent))
-					}
-					ui.Text(name).Style(s.FontSize(13), s.FontWeight(s.Medium),
-						s.SingleLine(true), s.Ellipsis("…"))
-					ui.Text(meta).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted),
+					ui.Row().Style(s.Gap(4), s.Align(s.Center), s.MinWidth(0)).Children(func() {
+						ui.Text(name).Style(s.FontSize(14), s.FontWeight(s.Medium),
+							s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
+						if w.Pinned {
+							ui.Icon(iconCheck).Style(s.Width(11), s.Height(11), s.TextColor(s.Palette.TextMuted))
+						}
+					})
+					ui.Text(meta).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted),
 						s.SingleLine(true), s.Ellipsis("…"))
 				})
+				if w.Collapsed {
+					ui.Icon(iconChevronRight).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.TextMuted))
+				} else {
+					ui.Icon(iconChevronDown).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.TextMuted))
+				}
 			})
 			ui.Row().Style(s.Gap(2), s.Align(s.Center)).Group().Children(func() {
 				ui.Row().Style(s.Of(s.Gap(2), s.Align(s.Center), groupActionsStyle())).Children(func() {
@@ -529,32 +537,33 @@ func (a *App) sessionRow(si protocol.SessionInfo) {
 	case protocol.StatusError:
 		markColor = s.TextColor(dangerColor)
 	}
+	showSub := func() bool { return a.showBranchStatus == nil || a.showBranchStatus.Get() }
 	ui.Row().Style(s.Dynamic(func() s.Attr {
-		base := s.Of(s.Gap(7), s.Align(s.Center), s.Padding(0, 6), s.Height(a.densitySize(42, 36)),
-			s.Radius(8), s.Hover(s.Background(hoverColor)), microMotion())
+		base := s.Of(s.Gap(8), s.Align(s.Center), s.Padding(0, 4),
+			s.Height(a.densitySize(32, 28)), s.Radius(6), s.Hover(s.Background(hoverColor)), microMotion())
+		if showSub() {
+			base = s.Of(base, s.Height(a.densitySize(44, 36)))
+		}
 		if active.Get() {
-			return s.Of(base, s.Background(accentSoftColor), s.Shadow(shadowSoft))
+			return s.Of(base, s.Background(selectedColor), s.TextColor(s.Palette.Text))
 		}
 		return base
 	})).Group().OnClick(func() { a.selectSession(si.ID) }).
 		Label("Session: " + title).Children(func() {
-		ui.Icon(mark).Style(s.Width(12), s.Height(12), markColor)
+		ui.Icon(mark).Style(s.Width(14), s.Height(14), markColor)
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(0)).Children(func() {
-			ui.Text(title).Style(s.FontSize(13), s.SingleLine(true), s.Ellipsis("…"),
+			ui.Text(title).Style(s.FontSize(14), s.SingleLine(true), s.Ellipsis("…"),
 				s.Dynamic(func() s.Attr {
 					if active.Get() {
 						return s.FontWeight(s.Medium)
 					}
 					return s.Attr{}
 				}))
-			ui.Show(func() bool {
-				return a.showBranchStatus == nil || a.showBranchStatus.Get()
-			}, func() {
-				ui.Text(subtitle()).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted),
+			ui.Show(showSub, func() {
+				ui.Text(subtitle()).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted),
 					s.SingleLine(true), s.Ellipsis("…"))
 			})
 		})
-		ui.Text(a.agentBadge(info.Agent)).Style(neutralBadge(), s.Font("monospace"))
 		ui.Row().Style(s.Gap(2), s.Align(s.Center), s.Dynamic(groupActionsStyle)).Children(func() {
 			verb := sessionDismissVerb(info)
 			iconButton(iconClose, verb+": "+title).

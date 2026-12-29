@@ -339,11 +339,11 @@ func TestSettingsDensityAndSidebarControls(t *testing.T) {
 	click(t, tt, "Reset split widths")
 	waitUI(t, tt, func() bool {
 		side, insp := store.PaneWidths()
-		return a.sidebarWidth.Peek() == 248 && a.inspWidth.Peek() == 320 && side == 248 && insp == 320
+		return a.sidebarWidth.Peek() == 240 && a.inspWidth.Peek() == 320 && side == 240 && insp == 320
 	})
 	waitUI(t, tt, func() bool {
 		x := findRect(t, tt, "Sidebar width").X
-		return x >= 243 && x <= 253
+		return x >= 235 && x <= 245
 	})
 }
 

@@ -124,7 +124,7 @@ const (
 	DefaultCodeFontSize   = float32(13)
 	MinCodeFontSize       = float32(10)
 	MaxCodeFontSize       = float32(22)
-	DefaultSidebarWidth   = float32(248)
+	DefaultSidebarWidth   = float32(240)
 	DefaultInspectorWidth = float32(320)
 )
 
