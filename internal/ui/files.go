@@ -257,14 +257,14 @@ func (a *App) filesInspector() {
 							continue
 						}
 						visible++
-						// A tree row: glyph + name, muted size on files.
-						ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Radius(6),
-							s.Padding(2, 6), s.Hover(s.Background(hoverColor))).Children(func() {
+						// A 28 DIP flat tree row: glyph + name, muted size on files.
+						ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Height(28), s.Radius(6),
+							s.Padding(0, 6), s.Hover(s.Background(hoverColor))).Children(func() {
 							icon := iconFile
 							if e.IsDir {
 								icon = iconFolder
 							}
-							ui.Icon(icon).Style(s.Width(13), s.Height(13),
+							ui.Icon(icon).Style(s.Width(14), s.Height(14),
 								s.TextColor(s.Palette.TextMuted))
 							label := e.Name
 							if e.IsDir {
@@ -279,7 +279,7 @@ func (a *App) filesInspector() {
 									a.filesOpenFile(tv.Thread.Info.ID, e.Path)
 								}
 							}).Children(func() {
-								ui.Text(label).Style(s.FontSize(13), s.SingleLine(true), s.Ellipsis("…"))
+								ui.Text(label).Style(s.FontSize(14), s.SingleLine(true), s.Ellipsis("…"))
 							})
 							if !e.IsDir {
 								ui.Text(humanBytes(e.Size)).Style(smallMuted)

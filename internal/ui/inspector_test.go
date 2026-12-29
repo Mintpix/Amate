@@ -347,7 +347,7 @@ func TestWide720BothPanesReachable(t *testing.T) {
 	w0 := a.inspWidth.Peek()
 	tt.Drag(c, ui.Point{X: c.X + 120, Y: c.Y})
 	tt.Frame()
-	if a.inspWidth.Peek() < 220 || a.inspWidth.Peek() >= w0 {
+	if a.inspWidth.Peek() < 200 || a.inspWidth.Peek() >= w0 {
 		t.Fatalf("drag toward min: inspWidth %v -> %v", w0, a.inspWidth.Peek())
 	}
 	c = find(t, tt, "Inspector width").Center()

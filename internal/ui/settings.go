@@ -56,7 +56,7 @@ func (a *App) firstRunCard() {
 	ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		ui.Column().Style(s.MinHeight(s.Percent(100)), s.Width(s.Fill),
 			s.Align(s.Center), s.Justify(s.Center), s.Padding(24)).Children(func() {
-			ui.Column().Style(s.MaxWidth(460), s.Radius(16), s.Background(popoverColor),
+			ui.Column().Style(s.MaxWidth(460), s.Radius(12), s.Background(popoverColor),
 				s.BorderWidth(1), s.BorderColor(borderColor),
 				s.Shadow(shadowFloating),
 				s.Padding(26), s.Gap(14)).Children(func() {
@@ -108,7 +108,7 @@ func (a *App) offlineCard() {
 	ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		ui.Column().Style(s.MinHeight(s.Percent(100)), s.Width(s.Fill),
 			s.Align(s.Center), s.Justify(s.Center), s.Padding(24)).Children(func() {
-			ui.Column().Style(s.MaxWidth(460), s.Radius(16), s.Background(popoverColor),
+			ui.Column().Style(s.MaxWidth(460), s.Radius(12), s.Background(popoverColor),
 				s.BorderWidth(1), s.BorderColor(borderColor),
 				s.Shadow(shadowFloating),
 				s.Padding(26), s.Gap(12)).Children(func() {
