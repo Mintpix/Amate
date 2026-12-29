@@ -326,3 +326,45 @@ func TestAutoRawRebuilds(t *testing.T) {
 		t.Fatalf("event raw clobbered: %q", th2.Items[0].Raw)
 	}
 }
+
+func TestApprovalDeferredOutcomeMirrorsDaemon(t *testing.T) {
+	th := thread()
+	req := &protocol.ApprovalRequest{ID: "ap-1", SessionID: "s-1", Kind: protocol.ApprovalToolPermission, Title: "Allow?"}
+	th.ApplyEvent(protocol.Event{Seq: 1, Type: protocol.EventApprovalRequested, Approval: req})
+	th.ApplyEvent(protocol.Event{Seq: 2, Type: protocol.EventTurnDone})
+	if th.Info.Status != protocol.StatusNeedsYou {
+		t.Fatalf("turn.done over approval changed status: %s", th.Info.Status)
+	}
+	th.ApplyEvent(protocol.Event{Seq: 3, Type: protocol.EventApprovalResolved,
+		Decision: &protocol.ApprovalDecision{RequestID: "ap-1", Allow: true}})
+	if th.Info.Status != protocol.StatusDone || th.Info.NeedsYouReason != "" {
+		t.Fatalf("resolved deferred outcome = %s reason=%q", th.Info.Status, th.Info.NeedsYouReason)
+	}
+
+	req2 := &protocol.ApprovalRequest{ID: "ap-2", SessionID: "s-1", Kind: protocol.ApprovalConfirm, Title: "Again?"}
+	th.ApplyEvent(protocol.Event{Seq: 4, Type: protocol.EventApprovalRequested, Approval: req2})
+	th.ApplyEvent(protocol.Event{Seq: 5, Type: protocol.EventTurnError, Detail: "boom"})
+	if th.Info.Status != protocol.StatusNeedsYou {
+		t.Fatalf("turn.error over approval changed status: %s", th.Info.Status)
+	}
+	th.ApplyEvent(protocol.Event{Seq: 6, Type: protocol.EventApprovalResolved,
+		Decision: &protocol.ApprovalDecision{RequestID: "ap-2", Cancelled: true}})
+	if th.Info.Status != protocol.StatusError || len(th.Pending) != 0 {
+		t.Fatalf("resolved deferred error = %s pending=%d", th.Info.Status, len(th.Pending))
+	}
+}
+
+func TestStoppedStatusClearsPendingApprovals(t *testing.T) {
+	th := thread()
+	th.ApplyEvent(protocol.Event{Seq: 1, Type: protocol.EventApprovalRequested,
+		Approval: &protocol.ApprovalRequest{ID: "ap-1", SessionID: "s-1", Kind: protocol.ApprovalConfirm, Title: "Run?"}})
+	th.ApplyEvent(protocol.Event{Seq: 2, Type: protocol.EventStatusChanged, Status: protocol.StatusStopped})
+	if len(th.Pending) != 0 || th.Info.Status != protocol.StatusStopped || th.Info.NeedsYouReason != "" {
+		t.Fatalf("stopped did not clear approval: status=%s pending=%d reason=%q",
+			th.Info.Status, len(th.Pending), th.Info.NeedsYouReason)
+	}
+	th.ApplyEvent(protocol.Event{Seq: 3, Type: protocol.EventStatusChanged, Status: protocol.StatusNeedsYou, Detail: "ghost"})
+	if th.Info.Status != protocol.StatusStopped {
+		t.Fatalf("stale needs_you regressed stopped: %s", th.Info.Status)
+	}
+}

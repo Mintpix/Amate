@@ -454,3 +454,98 @@ func TestConcurrentDeleteAndClose(t *testing.T) {
 		t.Fatalf("leaked %d subscriber buckets", remaining)
 	}
 }
+
+// An abort/exit settle must drop pending approvals and clear the reason
+// both in memory and in the persisted stopped snapshot.
+func TestStoppedAndErrorClearPendingApprovals(t *testing.T) {
+	m, st := newStubManager(t)
+	info := createStub(t, m)
+	m.mu.Lock()
+	ms := m.sessions[info.ID]
+	m.mu.Unlock()
+	rt := ms.runtime.(*stubRuntime)
+
+	rt.sink(protocol.Event{
+		Type:     protocol.EventApprovalRequested,
+		Approval: &protocol.ApprovalRequest{ID: "ap-err", SessionID: info.ID, Kind: protocol.ApprovalConfirm, Title: "Run?"},
+	})
+	rt.sink(protocol.Event{Type: protocol.EventStatusChanged, Status: protocol.StatusError, Detail: "aborted"})
+	got, _ := m.GetSession(info.ID)
+	if got.Status != protocol.StatusError || got.NeedsYouReason != "" {
+		t.Fatalf("status after error = %+v", got)
+	}
+	if items := m.NeedsYou(); len(items) != 0 {
+		t.Fatalf("ghost needs-you after error: %d", len(items))
+	}
+
+	rt.sink(protocol.Event{
+		Type:     protocol.EventApprovalRequested,
+		Approval: &protocol.ApprovalRequest{ID: "ap-stop", SessionID: info.ID, Kind: protocol.ApprovalConfirm, Title: "Run?"},
+	})
+	if err := m.DeleteSession(context.Background(), info.ID); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := st.LoadSession(info.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Status != protocol.StatusStopped || stored.NeedsYouReason != "" {
+		t.Fatalf("persisted stopped session = %+v", stored)
+	}
+	if items := m.NeedsYou(); len(items) != 0 {
+		t.Fatalf("ghost needs-you after stop: %d", len(items))
+	}
+}
+
+// Pi abort withdraws any open extension UI dialog and emits a cancelled
+// resolution so the UI cannot keep a phantom approval card.
+func TestPiAbortCancelsPendingApproval(t *testing.T) {
+	cs := &collectSink{}
+	a := NewPiAdapter("sess-abort-ui", fakePiConfig(t), cs.sink)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := a.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close(ctx)
+	if err := a.SendPrompt(ctx, "go", false); err != nil {
+		t.Fatal(err)
+	}
+	cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventApprovalRequested && e.Approval != nil && e.Approval.ID == "ui-1"
+	}, "approval requested", 10*time.Second)
+	if err := a.Abort(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventApprovalResolved && e.Decision != nil &&
+			e.Decision.RequestID == "ui-1" && e.Decision.Cancelled
+	}, "cancelled approval resolved", 10*time.Second)
+}
+
+// Agy abort unblocks pending PreToolUse waiters and emits a matching
+// cancelled approval resolution.
+func TestAgyAbortCancelsPendingApproval(t *testing.T) {
+	cs := &collectSink{}
+	a := &agyAdapter{
+		sid:     "agy-abort",
+		sink:    cs.sink,
+		done:    make(chan struct{}),
+		pending: map[string]chan protocol.ApprovalDecision{},
+	}
+	ch := make(chan protocol.ApprovalDecision, 1)
+	a.pending["ap-agy"] = ch
+	a.cancelPendingApprovals("turn aborted")
+	select {
+	case d := <-ch:
+		if !d.Cancelled || d.RequestID != "ap-agy" {
+			t.Fatalf("pending decision = %+v", d)
+		}
+	default:
+		t.Fatal("pending hook was not unblocked")
+	}
+	cs.waitFor(t, func(e protocol.Event) bool {
+		return e.Type == protocol.EventApprovalResolved && e.Decision != nil &&
+			e.Decision.RequestID == "ap-agy" && e.Decision.Cancelled
+	}, "cancelled approval resolved", 2*time.Second)
+}

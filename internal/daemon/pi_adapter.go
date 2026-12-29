@@ -1351,8 +1351,31 @@ func piPromptPayload(message string, steer bool, id string, images []protocol.Im
 	return rec, meta
 }
 
-// Abort sends the abort command, which returns once the session is idle.
+// cancelPendingApprovals withdraws every open extension UI request and
+// emits matching approval.resolved events so Needs-you cannot leak a
+// phantom request after an abort.
+func (a *piAdapter) cancelPendingApprovals(reason string) {
+	a.mu.Lock()
+	ids := make([]string, 0, len(a.uiPend))
+	for id := range a.uiPend {
+		ids = append(ids, id)
+		delete(a.uiPend, id)
+	}
+	a.mu.Unlock()
+	sort.Strings(ids)
+	for _, id := range ids {
+		_ = a.writeLine(map[string]any{
+			"type": "extension_ui_response", "id": id, "cancelled": true,
+		})
+		a.emit(protocol.Event{Type: protocol.EventApprovalResolved,
+			Decision: &protocol.ApprovalDecision{RequestID: id, Cancelled: true, Reason: reason}})
+	}
+}
+
+// Abort cancels open dialog requests, then sends the abort command,
+// which returns once the session is idle.
 func (a *piAdapter) Abort(ctx context.Context) error {
+	a.cancelPendingApprovals("turn aborted")
 	_, err := a.command(ctx, map[string]any{"type": "abort"})
 	return err
 }

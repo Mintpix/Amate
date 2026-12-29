@@ -846,10 +846,21 @@ func (a *App) deleteSession(id string) {
 			a.threads[id] = NewSessionThread(stopped)
 		}
 		a.historyReplayReady[id] = true
+		needs := a.needsYou.Peek()
+		filtered := make([]protocol.NeedsYouItem, 0, len(needs))
+		for _, item := range needs {
+			if item.SessionID != id {
+				filtered = append(filtered, item)
+			}
+		}
+		a.needsYou.Set(filtered)
 		a.sessionsSeq++
 		a.sessions.Set(list)
 		a.threadsVer.Set(a.threadsVer.Peek() + 1)
 		a.sessionsVer.Set(a.sessionsVer.Peek() + 1)
+		if a.backend != nil {
+			a.refreshNeedsYou(gen, a.backend)
+		}
 	}
 	a.callError(gen, "Could not delete session", scope, nil, func(ctx context.Context) error {
 		return b.DeleteSession(ctx, id)
@@ -992,6 +1003,19 @@ func (a *App) abortSession(id string) {
 	a.callError(gen, "Could not interrupt turn", scope, valid, func(ctx context.Context) error {
 		return b.Abort(ctx, id)
 	}, retry, func() {
+		if th := a.threads[id]; th != nil {
+			// Abort ends the turn: never leave a phantom approval or a
+			// stuck Needs-you badge if a settle event is delayed.
+			th.Pending = nil
+			th.turnSettled = ""
+			th.Progress = ""
+			th.finalizeStreaming()
+			if th.Info.Status == protocol.StatusNeedsYou || th.Info.Status == protocol.StatusRunning {
+				th.Info.Status = protocol.StatusIdle
+			}
+			th.Info.NeedsYouReason = ""
+			a.syncThreadByID(id)
+		}
 		if a.backend != nil {
 			a.refreshNeedsYou(a.connGen, a.backend)
 		}

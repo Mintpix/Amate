@@ -138,22 +138,21 @@ func (a *App) filesSubmitTreeOp(tv *ThreadView) {
 		}
 		a.filesCancelTreeOp(tv)
 		if mode == "file" && createdPath != "" {
-			a.filesOpenFile(id, createdPath)
-			return
-		}
-		if mode == "rename" && renamedTo != "" {
-			if cur := f.File.Peek(); cur != nil && cur.Path == target {
-				f.File.Set(nil)
-				f.Editor = nil
-				f.EditorPath = ""
-				f.Editing.Set(false)
+			if a.activeID.Peek() == id {
+				a.filesOpenFile(id, createdPath)
 			}
+			return
 		}
 		if cur := f.File.Peek(); cur != nil && cur.Path == target && mode == "rename" {
 			f.File.Set(nil)
+			f.Editor = nil
+			f.EditorPath = ""
+			f.Editing.Set(false)
 		}
-		f.Busy.Set(true)
-		a.loadPane(paneFiles)
+		if a.activeID.Peek() == id {
+			f.Busy.Set(true)
+			a.loadPane(paneFiles)
+		}
 	})
 }
 
@@ -185,7 +184,9 @@ func (a *App) filesConfirmDelete(tv *ThreadView) {
 			f.Editing.Set(false)
 		}
 		f.DeleteTarget.Set("")
-		f.Busy.Set(true)
-		a.loadPane(paneFiles)
+		if a.activeID.Peek() == id {
+			f.Busy.Set(true)
+			a.loadPane(paneFiles)
+		}
 	})
 }

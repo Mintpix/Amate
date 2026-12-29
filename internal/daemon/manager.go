@@ -380,6 +380,12 @@ func (m *Manager) broadcastFor(ms *managedSession, sid string, ev protocol.Event
 			case protocol.StatusRunning:
 				ms.turnSettled = ""
 				ms.info.NeedsYouReason = ""
+			case protocol.StatusError, protocol.StatusStopped, protocol.StatusIdle:
+				// A settle/abort/exit invalidates any still-pending
+				// approvals; otherwise ghost Needs-you items survive.
+				ms.pending = map[string]*protocol.ApprovalRequest{}
+				ms.turnSettled = ""
+				ms.info.NeedsYouReason = ""
 			}
 			m.notifyWaitersLocked(ms)
 		}
@@ -1065,7 +1071,10 @@ func (m *Manager) finalizeStoppedSession(id string, ms *managedSession) (bool, e
 	}
 	delete(m.sessions, id)
 	delete(m.subs, id)
+	ms.pending = map[string]*protocol.ApprovalRequest{}
+	ms.turnSettled = ""
 	ms.info.Status = protocol.StatusStopped
+	ms.info.NeedsYouReason = ""
 	ms.info.UpdatedAt = time.Now()
 	snapshot := ms.info
 	m.mu.Unlock()
@@ -1575,7 +1584,10 @@ func (m *Manager) Close(ctx context.Context) {
 			}
 			// Persist terminal state, then release waiters and streams.
 			ms.evMu.Lock()
+			ms.pending = map[string]*protocol.ApprovalRequest{}
+			ms.turnSettled = ""
 			ms.info.Status = protocol.StatusStopped
+			ms.info.NeedsYouReason = ""
 			ms.info.UpdatedAt = time.Now()
 			snapshot := ms.info
 			ms.evMu.Unlock()

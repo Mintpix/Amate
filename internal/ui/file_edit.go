@@ -108,8 +108,10 @@ func (a *App) saveOpenFile(tv *ThreadView, force bool) {
 			updated.LineCount = countLines(content)
 			fs.File.Set(&updated)
 		}
-		a.loadPane(paneGit)
-		a.loadPane(paneDiff)
+		if a.activeID.Peek() == id {
+			a.loadPane(paneGit)
+			a.loadPane(paneDiff)
+		}
 	})
 }
 

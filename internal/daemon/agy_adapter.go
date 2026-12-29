@@ -318,8 +318,33 @@ func (a *agyAdapter) SendKeys(ctx context.Context, keys string) error {
 	return a.writeTTY([]byte(keys))
 }
 
-// Abort interrupts with Ctrl-C.
+// cancelPendingApprovals unblocks every pending PreToolUse hook with a
+// cancelled decision and emits approval.resolved exactly once.
+func (a *agyAdapter) cancelPendingApprovals(reason string) {
+	a.mu.Lock()
+	type pendingApproval struct {
+		id string
+		ch chan protocol.ApprovalDecision
+	}
+	open := make([]pendingApproval, 0, len(a.pending))
+	for id, ch := range a.pending {
+		open = append(open, pendingApproval{id: id, ch: ch})
+		delete(a.pending, id)
+	}
+	a.mu.Unlock()
+	for _, p := range open {
+		select {
+		case p.ch <- protocol.ApprovalDecision{RequestID: p.id, Cancelled: true, Reason: reason}:
+		default:
+		}
+		a.emit(protocol.Event{Type: protocol.EventApprovalResolved,
+			Decision: &protocol.ApprovalDecision{RequestID: p.id, Cancelled: true, Reason: reason}})
+	}
+}
+
+// Abort clears pending approvals and interrupts with Ctrl-C.
 func (a *agyAdapter) Abort(ctx context.Context) error {
+	a.cancelPendingApprovals("turn aborted")
 	return a.writeTTY([]byte("\x03"))
 }
 

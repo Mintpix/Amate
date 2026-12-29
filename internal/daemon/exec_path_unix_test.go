@@ -264,8 +264,12 @@ func TestZshLoginShellProbeFindsMiseActivatePath(t *testing.T) {
 	fakePI := filepath.Join(customBin, "pi")
 	writeUnixExecutable(t, fakePI, "#!/bin/sh\nexit 0\n")
 	zshrc := "export PATH=\"" + customBin + ":$PATH\"\n"
-	if err := os.WriteFile(filepath.Join(home, ".zshrc"), []byte(zshrc), 0o644); err != nil {
-		t.Fatal(err)
+	// Seed both .zshenv and .zshrc: zsh always sources .zshenv, while
+	// interactive startup may include host login profile noise.
+	for _, name := range []string{".zshenv", ".zshrc"} {
+		if err := os.WriteFile(filepath.Join(home, name), []byte(zshrc), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	minimal := "/var/run/com.apple.security.cryptexd/codex.system/" +
 		"bootstrap/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin"

@@ -260,3 +260,41 @@ func TestStreamingWhileScrolledUpShowsUnreadAndJumpTargets(t *testing.T) {
 		t.Fatalf("jump to latest left unread=%d", tv.NewBelow.Peek())
 	}
 }
+
+func TestDuplicateReconnectEventsDoNotInflateUnread(t *testing.T) {
+	a, m, _, _, tt := seedSettingsApp(t, func(_ *config.Store, mb *mockBackend) {
+		mb.sessions = []protocol.SessionInfo{
+			{ID: "s-1", Name: "Repo one", Agent: protocol.AgentPi, Cwd: "/repo", Status: protocol.StatusIdle},
+		}
+		mb.events["s-1"] = longChatEvents("s-1", 50)
+		mb.streamLive["s-1"] = make(chan protocol.Event, 4)
+	})
+	a.SetAsync(true)
+	waitUI(t, tt, func() bool { return textsHave(tt, "Session: Repo one") })
+	click(t, tt, "Session: Repo one")
+	waitUI(t, tt, func() bool { return a.activeID.Peek() == "s-1" && len(a.threadView("s-1").Rows.Peek()) == 100 })
+	tv := a.threadView("s-1")
+	tv.ChatScroll.ScrollTo(0, 0)
+	tt.Frame()
+	waitUI(t, tt, func() bool { return tv.ChatScroll.Y() < 5 })
+	m.mu.Lock()
+	live := m.streamLive["s-1"]
+	m.mu.Unlock()
+	ev := protocol.Event{Seq: 101, SessionID: "s-1", Type: protocol.EventTextDone, Text: "Catch-up answer"}
+	live <- ev
+	waitUI(t, tt, func() bool { return tv.NewBelow.Peek() == 1 })
+	live <- ev
+	tt.Frame()
+	if tv.NewBelow.Peek() != 1 {
+		t.Fatalf("duplicate catch-up event inflated unread to %d", tv.NewBelow.Peek())
+	}
+	count := 0
+	for _, it := range tv.Thread.Items {
+		if it.Text == "Catch-up answer" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("duplicate catch-up created %d items", count)
+	}
+}

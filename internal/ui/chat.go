@@ -201,6 +201,7 @@ func (a *App) chatBody() {
 					})
 				})
 			})
+			a.agyStartupHint(id)
 			a.reconnectStrip()
 			a.actionErrorStrip()
 			a.composerBar()
@@ -1032,6 +1033,44 @@ func (a *App) historyComposerFooter() {
 					cwd = th.Info.Cwd
 				}
 				a.openNewSessionDialogAt(cwd)
+			})
+		})
+	})
+}
+
+// agyStartupHint tells the reader how to handle a fresh-workspace
+// trust prompt without ever accepting it on the user's behalf.
+func (a *App) agyStartupHint(id string) {
+	ui.Show(func() bool {
+		a.threadsVer.Get()
+		th := a.threads[id]
+		if th == nil || th.Info.Agent != protocol.AgentAgy ||
+			th.Info.NativeConversationID != "" ||
+			th.Info.Status != protocol.StatusRunning || a.sessionReadOnly(id) {
+			return false
+		}
+		hasUser := false
+		for _, it := range th.Items {
+			if it == nil {
+				continue
+			}
+			switch it.Kind {
+			case KindAssistant, KindThinking, KindTool, KindDecision:
+				return false
+			case KindUser:
+				hasUser = true
+			}
+		}
+		return hasUser
+	}, func() {
+		ui.Column().Style(s.Align(s.Center), s.Width(s.Fill), s.Padding(0, 10, 4, 10)).Children(func() {
+			ui.Row().Style(s.MaxWidth(752), s.Width(s.Fill), s.Gap(8), s.Align(s.Center),
+				s.Padding(6, 10), s.Radius(8), s.Background(popoverColor),
+				s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
+				ui.Icon(iconAlert).Style(s.Width(12), s.Height(12), s.TextColor(warningColor))
+				ui.Text(T("Waiting for the agent. If a workspace trust prompt is shown, open Terminal to accept it.")).
+					Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0), s.Wrap(true))
+				ghostPillButton("Open Terminal").OnClick(func() { a.SetTerminalMode(id, 1) })
 			})
 		})
 	})

@@ -1830,3 +1830,60 @@ func TestToolCardMultibyteArgsExpand(t *testing.T) {
 		t.Fatalf("raw view missing, texts %q", tt.Texts())
 	}
 }
+
+func TestAbortClearsPendingApprovalLocally(t *testing.T) {
+	a, m := seedApp(t)
+	tt := newTester(t, a.View, 1280, 800)
+	tt.Frame()
+	selectSession(t, tt, a, "s-2")
+	th := a.threads["s-2"]
+	th.Info.Status = protocol.StatusNeedsYou
+	th.Info.NeedsYouReason = "tool approval"
+	th.Pending = []*protocol.ApprovalRequest{{
+		ID: "ap-abort", SessionID: "s-2", Kind: protocol.ApprovalConfirm, Title: "Run?",
+	}}
+	a.syncThreadByID("s-2")
+	tt.Frame()
+	a.abortActive()
+	waitUI(t, tt, func() bool { return len(th.Pending) == 0 && th.Info.Status == protocol.StatusIdle })
+	if th.Info.NeedsYouReason != "" {
+		t.Fatalf("reason leaked after abort: %q", th.Info.NeedsYouReason)
+	}
+	if len(m.aborts) != 1 || m.aborts[0] != "s-2" {
+		t.Fatalf("aborts = %+v", m.aborts)
+	}
+}
+
+func TestAgyStartupHintOpensTerminalWithoutSendingKeys(t *testing.T) {
+	a, m := seedApp(t)
+	tt := newTester(t, a.View, 1280, 800)
+	tt.Frame()
+	selectSession(t, tt, a, "s-2")
+	th := a.threads["s-2"]
+	th.Items = nil
+	th.Info.Status = protocol.StatusRunning
+	th.ApplyEvent(protocol.Event{Seq: 10, SessionID: "s-2", Type: protocol.EventUserMessage, Text: "hello"})
+	a.syncThreadByID("s-2")
+	tt.Frame()
+	const hint = "Waiting for the agent. If a workspace trust prompt is shown, open Terminal to accept it."
+	waitUI(t, tt, func() bool { return textsHave(tt, hint) })
+	click(t, tt, "Open Terminal")
+	tt.Frame()
+	if ws := a.terminalWorkspace("s-2"); ws == nil || ws.Mode.Peek() != 1 {
+		t.Fatalf("Open Terminal did not switch mode: %+v", ws)
+	}
+	if len(m.keys) != 0 {
+		t.Fatalf("trust hint auto-sent keys: %+v", m.keys)
+	}
+	// The hint is startup-only: a bound native conversation or any
+	// agent output hides it.
+	th.Info.NativeConversationID = "conv-1"
+	a.syncThreadByID("s-2")
+	tt.Frame()
+	waitUI(t, tt, func() bool { return !textsHave(tt, hint) })
+	th.Info.NativeConversationID = ""
+	th.ApplyEvent(protocol.Event{Seq: 11, SessionID: "s-2", Type: protocol.EventTextDone, Text: "started"})
+	a.syncThreadByID("s-2")
+	tt.Frame()
+	waitUI(t, tt, func() bool { return !textsHave(tt, hint) })
+}

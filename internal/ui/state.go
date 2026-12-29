@@ -98,6 +98,10 @@ type SessionThread struct {
 	// still leave an answered trace; answered keeps that trace idempotent.
 	approvals map[string]*protocol.ApprovalRequest
 	answered  map[string]bool
+	// turnSettled mirrors the daemon's deferred done/error outcome that
+	// arrived while waiting on an approval; resolving the last pending
+	// approval restores this instead of blindly returning to running.
+	turnSettled protocol.SessionStatus
 }
 
 // NewSessionThread builds an empty thread for a session.
@@ -269,10 +273,16 @@ func (t *SessionThread) ApplyEvent(ev protocol.Event) {
 			}
 			t.recordDecision(req, ev.Decision.RequestID, ev.Decision.Allow, ev.Decision.Value, ev.Decision.Cancelled)
 			// Mirrors the manager: clearing the last pending of a
-			// needs_you session restores running; settled sessions
-			// (done/error) are not regressed.
+			// needs_you session restores the deferred turn outcome when
+			// one landed while waiting, otherwise running; settled
+			// sessions (done/error) are not regressed.
 			if len(t.Pending) == 0 && t.Info.Status == protocol.StatusNeedsYou {
-				t.Info.Status = protocol.StatusRunning
+				if t.turnSettled != "" {
+					t.Info.Status = t.turnSettled
+				} else {
+					t.Info.Status = protocol.StatusRunning
+				}
+				t.turnSettled = ""
 				t.Info.NeedsYouReason = ""
 			}
 		}
@@ -288,11 +298,26 @@ func (t *SessionThread) ApplyEvent(ev protocol.Event) {
 			t.Progress = ev.Detail
 			break
 		}
+		// Drop a stale needs_you that would regress an already settled
+		// or stopped thread once nothing is pending. Status-only
+		// needs_you from running/idle remains valid.
+		if ev.Status == protocol.StatusNeedsYou && len(t.Pending) == 0 &&
+			(t.Info.Status == protocol.StatusDone || t.Info.Status == protocol.StatusError ||
+				t.Info.Status == protocol.StatusStopped) {
+			break
+		}
 		t.Info.Status = ev.Status
 		if ev.Status == protocol.StatusNeedsYou {
 			t.Info.NeedsYouReason = ev.Detail
 		} else {
 			t.Info.NeedsYouReason = ""
+		}
+		switch ev.Status {
+		case protocol.StatusRunning:
+			t.turnSettled = ""
+		case protocol.StatusError, protocol.StatusStopped, protocol.StatusIdle:
+			t.Pending = nil
+			t.turnSettled = ""
 		}
 		switch ev.Status {
 		case protocol.StatusDone, protocol.StatusError, protocol.StatusStopped, protocol.StatusIdle:
@@ -304,14 +329,20 @@ func (t *SessionThread) ApplyEvent(ev protocol.Event) {
 	case protocol.EventTurnDone:
 		t.finalizeStreaming()
 		t.Progress = ""
-		if t.Info.Status != protocol.StatusNeedsYou {
+		if t.Info.Status == protocol.StatusNeedsYou {
+			t.turnSettled = protocol.StatusDone
+		} else {
 			t.Info.Status = protocol.StatusDone
 			t.Info.NeedsYouReason = ""
 		}
 	case protocol.EventTurnError:
 		t.finalizeStreaming()
 		t.Progress = ""
-		t.Info.Status = protocol.StatusError
+		if t.Info.Status == protocol.StatusNeedsYou {
+			t.turnSettled = protocol.StatusError
+		} else {
+			t.Info.Status = protocol.StatusError
+		}
 		it := t.add(KindError, ev.Seq)
 		it.Text = ev.Detail
 		if it.Text == "" {
@@ -394,7 +425,12 @@ func (t *SessionThread) ApplyLocalApproval(req *protocol.ApprovalRequest, dec pr
 	}
 	t.recordDecision(req, req.ID, dec.Allow, dec.Value, dec.Cancelled)
 	if len(t.Pending) == 0 && t.Info.Status == protocol.StatusNeedsYou {
-		t.Info.Status = protocol.StatusRunning
+		if t.turnSettled != "" {
+			t.Info.Status = t.turnSettled
+		} else {
+			t.Info.Status = protocol.StatusRunning
+		}
+		t.turnSettled = ""
 		t.Info.NeedsYouReason = ""
 	}
 }
