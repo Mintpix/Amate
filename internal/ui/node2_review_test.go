@@ -411,3 +411,41 @@ func TestCurrentHostKeyStable(t *testing.T) {
 		t.Fatalf("reused host id inherited key %q", k)
 	}
 }
+
+func TestEscapeClosesSettingsAndConversationFind(t *testing.T) {
+	a, _ := seedApp(t)
+	tt := newTester(t, a.View, 1280, 800)
+	tt.Frame()
+	selectSession(t, tt, a, "s-1")
+	a.openChatFind("s-1")
+	tt.Frame()
+	if !a.threadView("s-1").FindOpen.Peek() {
+		t.Fatal("find did not open")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	waitUI(t, tt, func() bool { return !a.threadView("s-1").FindOpen.Peek() })
+
+	a.openSettings(0)
+	tt.Frame()
+	if !a.settingsOpen.Peek() {
+		t.Fatal("settings did not open")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	waitUI(t, tt, func() bool { return !a.settingsOpen.Peek() })
+}
+
+func TestSessionSwitchClosesConversationFind(t *testing.T) {
+	a, _ := seedApp(t)
+	tt := newTester(t, a.View, 1280, 800)
+	tt.Frame()
+	selectSession(t, tt, a, "s-1")
+	a.openChatFind("s-1")
+	waitUI(t, tt, func() bool { return a.threadView("s-1").FindOpen.Peek() })
+	selectSession(t, tt, a, "s-2")
+	tt.Frame()
+	if a.threadView("s-1").FindOpen.Peek() {
+		t.Fatal("find stayed open after leaving the session")
+	}
+}

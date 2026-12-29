@@ -107,6 +107,13 @@ func TestLongConversationRendersBoundedWindow(t *testing.T) {
 	waitUI(t, tt, func() bool { return tv.FindStatus.Peek() == "2 of 500" })
 	click(t, tt, "Previous")
 	waitUI(t, tt, func() bool { return tv.FindStatus.Peek() == "1 of 500" })
+	// Wrapping backwards to the last match retargets the bounded
+	// window to the tail and renders that row.
+	click(t, tt, "Previous")
+	waitUI(t, tt, func() bool {
+		return tv.FindStatus.Peek() == "500 of 500" &&
+			tv.winEnd == 1000 && textsHave(tt, "Question 500")
+	})
 	tv.FindQuery.Set("zzz-no-match")
 	a.updateChatFind("s-1")
 	tt.Frame()

@@ -624,6 +624,7 @@ var zhCN = map[string]string{
 	"Paste":            "粘贴",
 	"Open brief %s":    "打开简报 %s",
 	"Copy reply":       "复制回复",
+	"Copy tool output": "复制工具输出",
 	"Local host: %s":   "本地主机：%s",
 	"Pin workspace %s": "置顶工作区 %s",
 	"+ New Workspace":  "+ 新建工作区",

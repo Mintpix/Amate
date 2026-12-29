@@ -185,6 +185,9 @@ func (a *App) selectSession(id string) {
 			a.drafts[old] = a.composer.Peek()
 			a.persistDraft(old, a.composer.Peek())
 			a.saveReadingPosition(old)
+			if tv := a.views[old]; tv != nil && tv.FindOpen.Peek() {
+				a.closeChatFind(old)
+			}
 		}
 		a.sessionSeq++
 		a.clearActionError()

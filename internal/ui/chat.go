@@ -351,33 +351,36 @@ func (a *App) chatRowBody(r *ChatRow, sid string) {
 			return base
 		})).Children(func() {
 			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-				ui.Icon(func() *ui.SVG {
-					if r.IsError.Get() {
-						return iconAlert
-					}
-					if r.Done.Get() {
-						return iconCheck
-					}
-					return iconDot
-				}).Style(s.Width(12), s.Height(12), s.Dynamic(func() s.Attr {
-					if r.IsError.Get() {
-						return s.TextColor(dangerColor)
-					}
-					if r.Done.Get() {
-						return s.TextColor(successColor)
-					}
-					return s.TextColor(warningColor)
-				}))
-				ui.Text(func() string {
-					if n := r.ToolName.Get(); n != "" {
-						return n
-					}
-					return "tool"
-				}).Style(s.Font("monospace"), s.FontSize(12), s.FontWeight(s.Semibold))
-				ui.Text(func() string {
-					return toolArgPreview(r.ToolName.Get(), r.ToolArgs.Get())
-				}).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted),
-					s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
+				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Grow(1), s.MinWidth(0),
+					microMotion()).OnClick(func() { r.Expanded.Set(!r.Expanded.Get()) }).Children(func() {
+					ui.Icon(func() *ui.SVG {
+						if r.IsError.Get() {
+							return iconAlert
+						}
+						if r.Done.Get() {
+							return iconCheck
+						}
+						return iconDot
+					}).Style(s.Width(12), s.Height(12), s.Dynamic(func() s.Attr {
+						if r.IsError.Get() {
+							return s.TextColor(dangerColor)
+						}
+						if r.Done.Get() {
+							return s.TextColor(successColor)
+						}
+						return s.TextColor(warningColor)
+					}))
+					ui.Text(func() string {
+						if n := r.ToolName.Get(); n != "" {
+							return n
+						}
+						return "tool"
+					}).Style(s.Font("monospace"), s.FontSize(12), s.FontWeight(s.Semibold))
+					ui.Text(func() string {
+						return toolArgPreview(r.ToolName.Get(), r.ToolArgs.Get())
+					}).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted),
+						s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
+				})
 				ui.ButtonBase().Label(func() string {
 					if r.Expanded.Get() {
 						return T("Hide")
@@ -430,6 +433,37 @@ func (a *App) chatRowBody(r *ChatRow, sid string) {
 								return T("Pretty")
 							}
 							return T("Raw")
+						}).Style(s.SingleLine(true))
+					})
+					ui.ButtonBase().Label(func() string {
+						if r.Copied.Get() {
+							return T("Copied")
+						}
+						return T("Copy tool output")
+					}).Style(s.Dynamic(func() s.Attr {
+						if r.Copied.Get() {
+							return s.Of(ghostPillStyle, s.TextColor(successColor))
+						}
+						return ghostPillStyle
+					})).Tooltip(T("Copy tool output")).OnClick(func() {
+						text := r.ToolResult.Peek()
+						if r.ShowRaw.Peek() && r.Raw.Peek() != "" {
+							text = r.Raw.Peek()
+						}
+						a.copyRowText(r, text)
+					}).Children(func() {
+						ui.Dynamic(func() {
+							if r.Copied.Get() {
+								ui.Icon(iconCheck).Style(s.Width(11), s.Height(11))
+								return
+							}
+							ui.Icon(iconCopy).Style(s.Width(11), s.Height(11))
+						})
+						ui.Text(func() string {
+							if r.Copied.Get() {
+								return T("Copied")
+							}
+							return T("Copy")
 						}).Style(s.SingleLine(true))
 					})
 				})
@@ -504,7 +538,40 @@ func (a *App) chatErrorCard(r *ChatRow, sid string) {
 }
 
 func approvalGhostButton(label string) ui.Element {
-	return ghostButton(label).Style(s.Of(ghostStyle, s.MinHeight(32)))
+	label = T(label)
+	return ui.ButtonBase().Label(label).Style(s.Of(ghostStyle,
+		s.MinHeight(32), s.Padding(5, 12), s.Radius(8),
+		s.TextColor(s.Palette.Text), s.Background(chromeColor),
+		s.BorderWidth(1), s.BorderColor(borderColor),
+		s.Hover(s.Background(hoverColor), s.BorderColor(s.Palette.Accent)),
+	)).Children(func() {
+		ui.Text(label).Style(s.SingleLine(true))
+	})
+}
+
+// inlineCodeText renders inline `code` spans in approval prompts with a
+// monospace tinted chip so command snippets stay legible.
+func inlineCodeText(text string, styles ...s.Attr) ui.Element {
+	if strings.Count(text, "`")%2 != 0 || !strings.Contains(text, "`") {
+		return ui.Text(text).Style(styles...)
+	}
+	parts := strings.Split(text, "`")
+	row := ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(2), s.Align(s.Center))
+	row.Children(func() {
+		for i, part := range parts {
+			if part == "" {
+				continue
+			}
+			if i%2 == 1 {
+				ui.Text(part).Selectable().Style(s.Of(styles...),
+					s.Font("monospace"), s.FontSize(11.5), s.Padding(1, 4), s.Radius(4),
+					s.Background(selectedColor))
+				continue
+			}
+			ui.Text(part).Selectable().Style(styles...)
+		}
+	})
+	return row
 }
 
 func approvalPrimaryButton(label string) ui.Element {
@@ -529,15 +596,14 @@ func approvalStackMaxHeight() float32 {
 }
 
 func approvalMessageText(message string) ui.Element {
+	styles := []s.Attr{s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Wrap(true)}
 	if strings.Count(message, "\n") >= 4 || utf8.RuneCountInString(message) > 280 {
 		return ui.ScrollView().Label(T("Approval message")).
 			Style(s.Width(s.Fill), s.MaxHeight(100)).Children(func() {
-			ui.Text(message).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted),
-				s.Grow(1), s.MinWidth(0), s.Wrap(true))
+			inlineCodeText(message, styles...)
 		})
 	}
-	return ui.Text(message).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted),
-		s.Grow(1), s.MinWidth(0), s.Wrap(true))
+	return inlineCodeText(message, styles...)
 }
 
 func (a *App) approvalBar(req *protocol.ApprovalRequest) {
@@ -564,7 +630,8 @@ func (a *App) approvalBar(req *protocol.ApprovalRequest) {
 					ui.Text(eyebrow).Style(s.FontSize(10), s.FontWeight(s.Semibold),
 						s.LetterSpacing(0.3), s.TextColor(stripe), s.Grow(1))
 				})
-				ui.Text(approvalQuestionSummary(req)).Style(s.FontSize(13), s.FontWeight(s.Bold), s.Wrap(true))
+				inlineCodeText(approvalQuestionSummary(req),
+					s.FontSize(13), s.FontWeight(s.Bold), s.Wrap(true))
 				ui.Show(func() bool { return strings.TrimSpace(req.Message) != "" }, func() {
 					approvalMessageText(req.Message)
 				})
@@ -816,8 +883,11 @@ func (a *App) copyReply(r *ChatRow) {
 	if r == nil {
 		return
 	}
-	text := cleanAssistantText(r.Text.Peek())
-	if text == "" {
+	a.copyRowText(r, cleanAssistantText(r.Text.Peek()))
+}
+
+func (a *App) copyRowText(r *ChatRow, text string) {
+	if r == nil || text == "" {
 		return
 	}
 	if a.ctx != nil {

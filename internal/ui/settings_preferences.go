@@ -80,6 +80,20 @@ func (a *App) registerShortcuts(c *ui.Context) {
 			ui.Shortcut(m, k, fn)
 		}
 	}
+	ui.Shortcut(0, ui.KeyEscape, func() {
+		if a.modalOpen() || a.drawerOpen.Peek() || a.sheetOpen.Peek() {
+			return
+		}
+		if a.settingsOpen.Peek() {
+			a.closeSettings()
+			return
+		}
+		if id := a.activeID.Peek(); id != "" {
+			if tv := a.views[id]; tv != nil && tv.FindOpen.Peek() {
+				a.closeChatFind(id)
+			}
+		}
+	})
 	register("open-settings", ui.Cmd, ui.KeyComma, func() {
 		if !a.settingsOpen.Peek() {
 			a.openSettings(0)

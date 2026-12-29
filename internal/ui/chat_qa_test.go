@@ -756,3 +756,63 @@ func TestChatFormatHelpers(t *testing.T) {
 		t.Fatalf("cleanAssistantText = %q", got)
 	}
 }
+
+func TestToolCardRowToggleAndCopyOutput(t *testing.T) {
+	a, _ := seedApp(t)
+	tt := newTester(t, a.View, 1280, 800)
+	tt.Frame()
+	selectSession(t, tt, a, "s-1")
+	th := a.threads["s-1"]
+	th.ApplyEvent(protocol.Event{Seq: 20, SessionID: "s-1", Type: protocol.EventToolStart,
+		ToolCallID: "copy-tool", ToolName: "bash", ToolArgs: []byte(`{"command":"echo hi"}`)})
+	th.ApplyEvent(protocol.Event{Seq: 21, SessionID: "s-1", Type: protocol.EventToolEnd,
+		ToolCallID: "copy-tool", ToolName: "bash", ToolResult: "hello output"})
+	a.syncThreadByID("s-1")
+	tt.Frame()
+	click(t, tt, "bash")
+	waitUI(t, tt, func() bool { _, ok := tt.Find("Copy tool output"); return ok })
+	click(t, tt, "Copy tool output")
+	waitUI(t, tt, func() bool { return tt.Clipboard() == "hello output" })
+	// Clicking expanded content (output area) must not collapse the card.
+	click(t, tt, "hello output")
+	tt.Frame()
+	if _, ok := tt.Find("Tool arguments"); !ok {
+		t.Fatal("clicking expanded output collapsed the tool card")
+	}
+	// The explicit Hide button still toggles, and Show reopens.
+	click(t, tt, "Hide")
+	waitUI(t, tt, func() bool { _, ok := tt.Find("Tool arguments"); return !ok })
+	click(t, tt, "Show")
+	waitUI(t, tt, func() bool { _, ok := tt.Find("Tool arguments"); return ok })
+	// Clicking the summary toggles the card closed.
+	click(t, tt, "bash")
+	waitUI(t, tt, func() bool { _, ok := tt.Find("Tool arguments"); return !ok })
+}
+
+func TestApprovalInlineCodeAndSecondaryButtons(t *testing.T) {
+	a, _ := seedApp(t)
+	tt := newTester(t, a.View, 1280, 800)
+	tt.Frame()
+	selectSession(t, tt, a, "s-2")
+	th := a.threads["s-2"]
+	th.ApplyEvent(protocol.Event{Seq: 10, SessionID: "s-2", Type: protocol.EventApprovalRequested,
+		Approval: &protocol.ApprovalRequest{
+			ID: "ap-code", SessionID: "s-2", Kind: protocol.ApprovalConfirm,
+			Title: "Run `git commit` now?", Message: "Check `go test ./...` first.",
+		}})
+	a.syncThreadByID("s-2")
+	tt.Frame()
+	if !textsHave(tt, "git commit") || !textsHave(tt, "go test ./...") {
+		t.Fatalf("inline code spans missing, texts %q", tt.Texts())
+	}
+	if strings.Contains(strings.Join(tt.Texts(), " "), "`") {
+		t.Fatalf("raw backticks leaked into approval text: %q", tt.Texts())
+	}
+	// Secondary actions are visible bordered buttons, not bare labels.
+	for _, label := range []string{"No", "Cancel"} {
+		b := find(t, tt, label)
+		if b.H <= 24 {
+			t.Fatalf("secondary button %q too small: %+v", label, b)
+		}
+	}
+}
