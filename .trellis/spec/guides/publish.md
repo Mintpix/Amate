@@ -27,7 +27,7 @@ nix develop --command just build-daemon
 nix develop --command just build-cli
 nix develop --command just build-macos
 nix develop --command just build-windows
-nix develop .#android --command just build-android
+nix develop .#android --command just build-android   # 仅构建 arm64-v8a（mygo.json android.abis=["arm64"]）
 gofmt -l .                               # 输出必须为空
 git diff --check
 ```
@@ -40,7 +40,10 @@ git push origin vX.Y.Z
 ```
 
 `.github/workflows/release.yml` 按 `mygo.json` 的 version 查找 tag，构建三个平台，
-先把产物上传到 **draft** release。桌面作业在提供 `MYGO_UPDATER_PRIVATE_KEY`
+先把产物上传到 **draft** release。Android 作业不覆盖 ABI 参数，使用
+`go tool mygo build -platform android` 继承 `mygo.json` 的
+`android.abis: ["arm64"]`，因此本机构建与 CI 产出的 APK/AAB 都只包含
+`arm64-v8a`，不包含 `armeabi-v7a` 或 `x86_64`。桌面作业在提供 `MYGO_UPDATER_PRIVATE_KEY`
 时运行 `go tool mygo build -platform <target> -upload`，MyGo 会上传安装包、
 `install.sh`/`install.ps1`、`SHA256SUMS`、签名 archive/delta 与
 `update-<target>.json`（Windows 为 `windows-amd64`，macOS 为

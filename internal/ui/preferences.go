@@ -426,7 +426,7 @@ func (a *App) restoreDefaults() {
 	}
 	a.resetArmed.Set(false)
 	a.settingsNotice.Set("Defaults restored")
-	a.applyTheme("", config.ThemeGitHubDark)
+	a.applyTheme("", config.ThemeGraphite)
 	a.density = ""
 	a.applyDensity("comfortable")
 	a.fontSel.Set(2)

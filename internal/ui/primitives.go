@@ -228,12 +228,12 @@ func directoryField(labelText, placeholder, inputLabel, browseLabel string,
 	})
 }
 
-// surfaceCard is the shared elevated card: subtle fill, hairline
-// border and a quiet shadow. Build it at view time so live theme
-// switches pick up the current tokens and elevation.
+// surfaceCard is the single inline card level: subtle raised fill and
+// one crisp hairline border. Nested content stays flat so cards never
+// stack inside cards. Build it at view time for live theme switches.
 func surfaceCard(py, px float32) s.Attr {
 	return s.Of(
-		s.Padding(py, px), s.Radius(12), s.Gap(8),
+		s.Padding(py, px), s.Radius(10), s.Gap(8),
 		s.Background(raisedColor), s.BorderWidth(1), s.BorderColor(borderColor),
 	)
 }

@@ -247,7 +247,7 @@ func TestNativeThemeFollowsPersistedScheme(t *testing.T) {
 	if got := nativeThemeFor(store); got != mygo.ThemeDark {
 		t.Fatalf("default native theme = %v, want dark", got)
 	}
-	for _, scheme := range []string{"light", config.ThemeGitHubLight} {
+	for _, scheme := range []string{"light", config.ThemePaper} {
 		if err := store.SetTheme(scheme); err != nil {
 			t.Fatal(err)
 		}
@@ -258,8 +258,8 @@ func TestNativeThemeFollowsPersistedScheme(t *testing.T) {
 			t.Fatalf("scheme %q native theme = %v, want light", scheme, got)
 		}
 	}
-	for _, scheme := range []string{config.ThemeGitHubDark, config.ThemeTokyoNight,
-		config.ThemeCatppuccinMocha, config.ThemeGruvboxDark} {
+	for _, scheme := range []string{config.ThemeGraphite, config.ThemeMidnight,
+		config.ThemeDusk, config.ThemeAmber} {
 		if err := store.SetTheme(scheme); err != nil {
 			t.Fatal(err)
 		}

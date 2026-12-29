@@ -90,8 +90,7 @@ func (a *App) briefReadView(tv *ThreadView) {
 		})
 	})
 	ui.Show(func() bool { return tv.Brief.Get() == nil }, func() {
-		ui.Text(T("No brief selected for this session yet. Create one to hand off the goal, plan and acceptance criteria.")).
-			Style(muted)
+		ui.Text(T("No brief yet.")).Style(muted)
 	}, func() {
 		ui.Dynamic(func() {
 			b := tv.Brief.Get()

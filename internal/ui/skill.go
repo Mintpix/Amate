@@ -103,8 +103,6 @@ func (a *App) settingsSkill() {
 	ui.Box().Style(s.Height(1), s.Background(borderColor))
 	ui.Column().Style(surfaceCard(14, 14), s.Width(s.Fill), s.Gap(8)).Children(func() {
 		ui.Text(T("Agent skill")).Style(s.FontSize(14), s.FontWeight(s.Semibold))
-		ui.Text(T("Installs the bundled amate skill for pi and agy so agents know how to use Amate sessions, briefs, and approvals.")).
-			Style(smallMuted)
 		ui.DynamicOn(a.skillInfo.Get, func(st protocol.SkillStatus) {
 			label, tone := skillBadge(st.Status)
 			ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Width(s.Fill), s.Wrap(true)).Children(func() {
@@ -122,9 +120,6 @@ func (a *App) settingsSkill() {
 						return "Installing skill…"
 					}).Style(smallMuted)
 				})
-			})
-			ui.Show(func() bool { return a.connState.Get() != "online" }, func() {
-				ui.Text(T("Connect to a host to check or install the agent skill on that host.")).Style(smallMuted)
 			})
 			if st.Path != "" {
 				ui.Text(st.Path).Style(s.Font("monospace"), s.FontSize(11),

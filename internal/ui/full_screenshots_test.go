@@ -96,7 +96,7 @@ func TestRenderFullShots(t *testing.T) {
 		click(t, tt, "Session: pi @ amate — UI polish")
 		waitUI(t, tt, func() bool { return a.activeID.Peek() == "s-1" })
 		click(t, tt, "Terminal")
-		waitUI(t, tt, func() bool { return textsHave(tt, "Workspace Shell") })
+		waitUI(t, tt, func() bool { return textsHave(tt, "Pi") })
 		shotWriteTerminal(t, tt, a.terminalWorkspace("s-1").active(),
 			"repo $ git status -sb\r\n## feat/ui-craft...origin/main [ahead 1]\r\n"+
 				" M internal/ui/chat.go\r\n M internal/ui/git.go\r\n\r\n"+
@@ -313,7 +313,7 @@ func TestRenderFullShots(t *testing.T) {
 		clickPhoneSession(t, tt, "Session: pi @ amate — UI polish")
 		waitUI(t, tt, func() bool { return a.activeID.Peek() == "s-1" })
 		click(t, tt, "Terminal")
-		waitUI(t, tt, func() bool { return textsHave(tt, "Workspace Shell") })
+		waitUI(t, tt, func() bool { return textsHave(tt, "Pi") })
 		shotWriteTerminal(t, tt, a.terminalWorkspace("s-1").active(),
 			"repo $ go test ./internal/ui\r\nok  \tamate/internal/ui\t0.82s\r\n\r\nrepo $ ")
 		saveShot(t, tt, dir, "17-phone-terminal.png", 390, 844)
@@ -439,7 +439,7 @@ func TestRenderSettingsV0210Shots(t *testing.T) {
 	// font, and Reduce Motion.
 	{
 		a, _, tt := fullShotSeed(t, 1280, 800, false, nil)
-		openDesktopSection(tt, "Appearance", "Theme: GitHub Dark")
+		openDesktopSection(tt, "Appearance", "Theme: Graphite")
 		click(t, tt, "Increase code font")
 		click(t, tt, "Spacious")
 		click(t, tt, "Reduce motion")
@@ -509,7 +509,7 @@ func TestRenderSettingsV0210Shots(t *testing.T) {
 	// Tablet settings: Appearance and Chat & Composer.
 	{
 		_, _, tt := fullShotSeed(t, 1024, 768, false, nil)
-		openDesktopSection(tt, "Appearance", "Theme: GitHub Dark")
+		openDesktopSection(tt, "Appearance", "Theme: Graphite")
 		tt.Frame()
 		saveShot(t, tt, dir, "28-tablet-settings-appearance.png", 1024, 768)
 	}
@@ -538,7 +538,7 @@ func TestRenderSettingsV0210Shots(t *testing.T) {
 		saveShot(t, tt, dir, name, 390, 844)
 	}
 	phoneSection(0, "Connections", "Saved hosts", "30-phone-settings-connections.png")
-	phoneSection(1, "Appearance", "Theme: GitHub Dark", "31-phone-settings-appearance.png")
+	phoneSection(1, "Appearance", "Theme: Graphite", "31-phone-settings-appearance.png")
 	phoneSection(2, "Agents", "Default working directory", "32-phone-settings-agents.png")
 	phoneSection(3, "Chat & Composer", "Send shortcut", "33-phone-settings-chat.png")
 	phoneSection(4, "Sidebar", "Group sessions by Workspace", "34-phone-settings-sidebar.png")
@@ -605,7 +605,7 @@ func TestRenderSettingsV0210Shots(t *testing.T) {
 		click(t, tt, "Appearance")
 		waitUI(t, tt, func() bool {
 			tt.Frame()
-			return a.settingsTab.Peek() == 1 && textsHave(tt, "Theme: GitHub Dark")
+			return a.settingsTab.Peek() == 1 && textsHave(tt, "Theme: Graphite")
 		})
 		click(t, tt, "Spacious")
 		waitUI(t, tt, func() bool {
@@ -630,10 +630,10 @@ func TestRenderSettingsV0210Shots(t *testing.T) {
 	// elevated cards, soft semantic tints and shadow restraint.
 	{
 		a, _, tt := fullShotSeed(t, 1280, 800, false, nil)
-		openDesktopSection(tt, "Appearance", "Theme: GitHub Dark")
-		click(t, tt, "Theme: GitHub Light")
+		openDesktopSection(tt, "Appearance", "Theme: Graphite")
+		click(t, tt, "Theme: Paper")
 		waitUI(t, tt, func() bool {
-			return a.currentScheme == "github-light" && textsHave(tt, "Theme: GitHub Light")
+			return a.currentScheme == "paper" && textsHave(tt, "Theme: Paper")
 		})
 		tt.Frame()
 		saveShot(t, tt, dir, "45-desktop-light-settings-appearance.png", 1280, 800)
@@ -641,7 +641,7 @@ func TestRenderSettingsV0210Shots(t *testing.T) {
 	// 46) Light scheme phone chat with approval bar and composer.
 	{
 		a, _, tt := fullShotSeed(t, 390, 844, true, nil)
-		a.applyTheme("github-light", "github-light")
+		a.applyTheme("paper", "paper")
 		tt.Frame()
 		openPhoneDrawer(t, tt)
 		clickPhoneSession(t, tt, "Session: pi @ amate — UI polish")

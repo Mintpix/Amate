@@ -59,8 +59,17 @@ func TestTerminalPiShellTabsAndInput(t *testing.T) {
 	tt.Frame()
 	ws := a.terminalWorkspace("s-1")
 	ts := ws.active()
-	if ts == nil || ts.SessionPTY || ts.TerminalID != "t-1" {
+	if ts == nil || ts.SessionPTY || ts.TerminalID != "t-1" || ts.Kind != string(protocol.TerminalKindPi) {
 		t.Fatalf("active terminal = %+v", ts)
+	}
+	if !textsHave(tt, "Pi") {
+		t.Fatalf("Pi terminal context missing, texts %q", tt.Texts())
+	}
+	m.mu.Lock()
+	firstKind := m.createTerms[0].Kind
+	m.mu.Unlock()
+	if firstKind != protocol.TerminalKindPi {
+		t.Fatalf("Pi terminal create kind = %q", firstKind)
 	}
 	click(t, tt, "+ Shell")
 	tt.Frame()
@@ -77,24 +86,15 @@ func TestTerminalPiShellTabsAndInput(t *testing.T) {
 	if string(raw) != "ls\r" {
 		t.Fatalf("term input = %q", raw)
 	}
-	// Two shell tabs carry distinct shell names; the rest stays usable.
-	if !textsHave(tt, "Shell #2") {
-		t.Fatalf("second shell tab unlabeled, texts %q", tt.Texts())
+	if !textsHave(tt, "Shell") {
+		t.Fatalf("shell tab unlabeled, texts %q", tt.Texts())
 	}
-	// Close the second shell via its own labeled ×.
-	first := find(t, tt, "Shell")
-	second := find(t, tt, "Shell #2")
-	if second.X <= first.X {
-		t.Fatalf("second tab not right of first: %+v %+v", first, second)
-	}
-	click(t, tt, "Close Shell #2")
+	click(t, tt, "Close Shell")
 	tt.Frame()
 	if len(ws.Tabs.Peek()) != 1 || ws.Tabs.Peek()[0].TerminalID != "t-1" {
 		t.Fatalf("tabs after close = %+v", ws.Tabs.Peek())
 	}
-	// The remaining tab is the text-rendered "Shell" button; it is
-	// distinct from the icon-labeled "+ Shell" add button.
-	tab := find(t, tt, "Shell")
+	tab := find(t, tt, "Pi")
 	tt.ClickAt(tab.Center())
 	tt.Frame()
 	if ws.Active.Peek() != termKeyTerminal("t-1") {

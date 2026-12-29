@@ -453,21 +453,21 @@ func TestRenderScreenshots(t *testing.T) {
 		waitUI(t, tt, func() bool { return textsHave(tt, "Connections") })
 		click(t, tt, "Appearance")
 		waitUI(t, tt, func() bool {
-			return textsHave(tt, "Theme: Tokyo Night") && textsHave(tt, "Density") && textsHave(tt, "Font size")
+			return textsHave(tt, "Theme: Midnight") && textsHave(tt, "Density") && textsHave(tt, "Font size")
 		})
 		saveShot(t, tt, dir, "04-settings-appearance.png", 1280, 720)
 	}
 
-	// 5) Tokyo Night applied live through Settings → Appearance, then
+	// 5) Midnight applied live through Settings → Appearance, then
 	// the real workbench shown with the reskinned palette.
 	{
 		a, _, tt := seedShotApp(t, 1280, 720, false)
 		click(t, tt, "Settings")
 		waitUI(t, tt, func() bool { return textsHave(tt, "Connections") })
 		click(t, tt, "Appearance")
-		waitUI(t, tt, func() bool { return textsHave(tt, "Theme: Tokyo Night") })
-		click(t, tt, "Theme: Tokyo Night")
-		waitUI(t, tt, func() bool { return a.themeName.Peek() == "tokyo-night" })
+		waitUI(t, tt, func() bool { return textsHave(tt, "Theme: Midnight") })
+		click(t, tt, "Theme: Midnight")
+		waitUI(t, tt, func() bool { return a.themeName.Peek() == "midnight" })
 		click(t, tt, "Close settings")
 		waitUI(t, tt, func() bool { return !a.settingsOpen.Peek() })
 		click(t, tt, "Session: pi @ amate — UI polish")

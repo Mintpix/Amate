@@ -10,6 +10,7 @@
   "ios": { "minimumSystemVersion": "17.0" },
   "android": {
     "minSdk": 26,
-    "cleartextLocalhost": false
+    "cleartextLocalhost": false,
+    "abis": ["arm64"]
   }
 }

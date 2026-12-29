@@ -81,9 +81,17 @@ func defaultHandoffPrepare(ctx context.Context, req handoffRequest) (handoffPlan
 	if req.Backend == nil {
 		return handoffPlan{}, errors.New("no connection to open a terminal")
 	}
-	info, err := req.Backend.CreateTerminal(ctx, protocol.CreateTerminalRequest{
-		SessionID: req.SessionID, Cwd: req.Cwd, Shell: req.Shell, Cols: 120, Rows: 40,
-	})
+	kind := protocol.TerminalKindShell
+	if req.Agent == protocol.AgentPi {
+		kind = protocol.TerminalKindPi
+	}
+	termReq := protocol.CreateTerminalRequest{
+		SessionID: req.SessionID, Kind: kind, Cwd: req.Cwd, Cols: 120, Rows: 40,
+	}
+	if kind == protocol.TerminalKindShell {
+		termReq.Shell = req.Shell
+	}
+	info, err := req.Backend.CreateTerminal(ctx, termReq)
 	if err != nil {
 		return handoffPlan{}, err
 	}
@@ -306,7 +314,8 @@ func (a *App) handoffBar() {
 			a.handoffStatusContent(st)
 		default:
 			ui.Row().Style(s.MaxWidth(752), s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
-				ghostPillButton("Hand off to terminal").Style(s.MinHeight(30)).OnClick(func() {
+				ghostPillButton("Hand off to terminal").Style(s.Of(ghostPillStyle,
+					s.MinHeight(32), s.Padding(4, 10), s.TextColor(s.Palette.TextMuted))).OnClick(func() {
 					id := a.activeID.Peek()
 					a.HandOffToTerminal(id)
 				})
@@ -332,13 +341,13 @@ func (a *App) handoffStatusContent(st handoffStatus) {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Wrap(true),
 			s.Padding(4, 8), s.Background(raisedColor)).Children(func() {
 			ui.Text(T("Handing off between chat and terminal…")).Style(smallMuted, s.Grow(1), s.MinWidth(0))
-			ghostPillButton("Cancel handoff").Style(s.MinHeight(30)).OnClick(a.CancelHandoff)
+			ghostPillButton("Cancel handoff").Style(s.MinHeight(32)).OnClick(a.CancelHandoff)
 		})
 	case "failed":
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Wrap(true),
 			s.Padding(4, 8), s.Background(raisedColor)).Children(func() {
 			ui.Text(T("Handoff failed")+": "+st.Err).Style(s.FontSize(11), s.TextColor(s.Palette.Danger), s.Grow(1), s.MinWidth(0))
-			ghostPillButton("Dismiss").Style(s.MinHeight(30)).OnClick(a.DismissHandoffError)
+			ghostPillButton("Dismiss").Style(s.MinHeight(32)).OnClick(a.DismissHandoffError)
 		})
 	}
 }

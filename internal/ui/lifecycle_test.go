@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"amate/internal/client"
 	"amate/internal/config"
 	"amate/internal/protocol"
 )
@@ -31,7 +32,7 @@ func TestStoppedSidebarConversationOffersContinue(t *testing.T) {
 		return a.activeID.Peek() == "h-pi" && a.activeReadOnly() &&
 			textsHave(tt, "Read-only history") &&
 			textsHave(tt, "Continue conversation") &&
-			textsHave(tt, "The daemon restarted and this conversation was interrupted. Continue picks it up again in the same context on pi.")
+			textsHave(tt, "Continue conversation")
 	})
 	waitUI(t, tt, func() bool { return textsHave(tt, "old answer") })
 	click(t, tt, "Continue conversation")
@@ -43,6 +44,71 @@ func TestStoppedSidebarConversationOffersContinue(t *testing.T) {
 			!a.activeReadOnly() && textsHave(tt, "Message") &&
 			!textsHave(tt, "Read-only history")
 	})
+}
+
+// A stopped Pi conversation whose native context is missing turns the
+// Continue dead-end into an explicit summary recovery that preserves the
+// saved transcript and unsent draft.
+func TestResumeMissingNativeContextOffersSummaryWithoutDeadEnd(t *testing.T) {
+	a, m, _, _, tt := seedSettingsApp(t, func(st *config.Store, mb *mockBackend) {
+		mb.history = []protocol.SessionInfo{{
+			ID: "h-missing", Name: "Missing context", Agent: protocol.AgentPi,
+			Cwd: "/repo", Status: protocol.StatusStopped, Interrupted: true,
+		}}
+		mb.events["h-missing"] = []protocol.Event{
+			{Seq: 1, SessionID: "h-missing", Type: protocol.EventUserMessage, Text: "saved question"},
+			{Seq: 2, SessionID: "h-missing", Type: protocol.EventTextDone, Text: "saved answer"},
+		}
+		mb.resumeErr = &client.HTTPError{
+			Method: "POST", Path: "/api/v1/sessions/h-missing/resume", Status: 409,
+			Body: "conversation cannot be resumed: native agent context is missing: pi native context for this conversation was not found; start a new conversation with a summary instead",
+		}
+		_ = st.SetDraft("endpoint:http://127.0.0.1:7777", "h-missing", "unsent draft stays")
+	})
+	waitUI(t, tt, func() bool { return textsHave(tt, "Session: Missing context") })
+	click(t, tt, "Session: Missing context")
+	waitUI(t, tt, func() bool {
+		return a.activeID.Peek() == "h-missing" && textsHave(tt, "Continue conversation") &&
+			textsHave(tt, "saved answer")
+	})
+	if got := a.composer.Peek(); got != "unsent draft stays" {
+		t.Fatalf("read-only draft = %q, want unsent draft stays", got)
+	}
+	click(t, tt, "Continue conversation")
+	waitUI(t, tt, func() bool {
+		return a.resumeContextMissing["h-missing"] &&
+			textsHave(tt, "Native context missing. Transcript and draft preserved.") &&
+			!textsHave(tt, "Continue conversation")
+	})
+	if textsHave(tt, "Retry") {
+		t.Fatalf("missing-context failure still offered a dead-end Retry: %v", tt.Texts())
+	}
+	if errText := a.actionErr.Peek(); strings.Contains(errText, "409") || strings.Contains(errText, "POST") {
+		t.Fatalf("raw HTTP error leaked into action strip: %q", errText)
+	}
+	if got := a.composer.Peek(); got != "unsent draft stays" {
+		t.Fatalf("missing-context resume lost draft: %q", got)
+	}
+	r := find(t, tt, "New conversation with summary")
+	if r.W < 8 || r.H < 30 {
+		t.Fatalf("promoted summary action too small: %+v", r)
+	}
+	click(t, tt, "New conversation with summary")
+	waitUI(t, tt, func() bool {
+		return a.newSessDlg.Peek() && a.newSessHandoff.Peek() &&
+			strings.Contains(a.newSessSummary.Peek(), "saved question") &&
+			strings.Contains(a.newSessSummary.Peek(), "saved answer") &&
+			strings.Contains(a.newSessSummary.Peek(), "unsent draft stays")
+	})
+	if a.activeID.Peek() != "h-missing" {
+		t.Fatalf("summary dialog changed active conversation: %q", a.activeID.Peek())
+	}
+	m.mu.Lock()
+	deleted, archived := len(m.deleted), len(m.archived)
+	m.mu.Unlock()
+	if deleted != 0 || archived != 0 {
+		t.Fatalf("missing-context recovery mutated original: deleted=%d archived=%d", deleted, archived)
+	}
 }
 
 // Archiving a stopped sidebar row hides it without deleting anything;

@@ -78,10 +78,10 @@ func (a *App) worktreeSaveSettings(tv *ThreadView) {
 }
 
 func (a *App) worktreeSettingsPanel(tv *ThreadView) {
-	ui.Column().Style(surfaceCard(8, 10), s.Width(s.Fill), s.Gap(6)).Children(func() {
+	ui.Column().Style(s.Padding(8, 10), s.Radius(8), s.Width(s.Fill), s.Gap(6),
+		s.Background(chromeColor)).Children(func() {
 		ui.Text(T("Worktree settings")).Style(s.FontSize(12), s.FontWeight(s.Semibold))
-		ui.Text(T("Applies to new worktrees created from this repository.")).Style(smallMuted)
-		ui.TextInput(tv.WorktreeInclude).Placeholder(T("Include files (one pattern per line")).
+		ui.TextInput(tv.WorktreeInclude).Placeholder(T("Include files (one pattern per line)")).
 			Label(T("Include files")).Style(s.Width(s.Fill))
 		ui.TextInput(tv.WorktreeSetup).Placeholder(T("Setup command")).
 			Label(T("Setup command")).Style(s.Width(s.Fill))

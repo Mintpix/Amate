@@ -1046,7 +1046,20 @@ func (m *mockBackend) CreateTerminal(ctx context.Context, req protocol.CreateTer
 	m.createTerms = append(m.createTerms, req)
 	id := fmt.Sprintf("t-%d", m.nextTerm)
 	m.mu.Unlock()
-	return protocol.TerminalInfo{ID: id, SessionID: req.SessionID, Cwd: req.Cwd, Alive: true, Cols: 120, Rows: 40}, nil
+	kind := req.Kind
+	if kind == "" {
+		kind = protocol.TerminalKindShell
+	}
+	name := req.Name
+	if name == "" {
+		if kind == protocol.TerminalKindPi {
+			name = "Pi"
+		} else {
+			name = "Shell"
+		}
+	}
+	return protocol.TerminalInfo{ID: id, SessionID: req.SessionID, Name: name, Kind: kind,
+		Cwd: req.Cwd, Alive: true, Cols: 120, Rows: 40}, nil
 }
 func (m *mockBackend) DeleteTerminal(ctx context.Context, id string) error {
 	m.mu.Lock()
@@ -1332,7 +1345,7 @@ func TestWideLayoutReplayAndSessionClick(t *testing.T) {
 	if !textsHave(tt, "Needs you (1)") {
 		t.Fatalf("needs-you badge missing, texts %q", tt.Texts())
 	}
-	if !textsHave(tt, "Choose a session") {
+	if !textsHave(tt, "No session selected.") {
 		t.Fatalf("empty hint missing, texts %q", tt.Texts())
 	}
 	selectSession(t, tt, a, "s-1")
@@ -1947,7 +1960,7 @@ func TestAgyStartupHintOpensTerminalWithoutSendingKeys(t *testing.T) {
 	th.ApplyEvent(protocol.Event{Seq: 10, SessionID: "s-2", Type: protocol.EventUserMessage, Text: "hello"})
 	a.syncThreadByID("s-2")
 	tt.Frame()
-	const hint = "Waiting for the agent. If a workspace trust prompt is shown, open Terminal to accept it."
+	const hint = "Workspace trust may be required"
 	waitUI(t, tt, func() bool { return textsHave(tt, hint) })
 	click(t, tt, "Open Terminal")
 	tt.Frame()

@@ -522,16 +522,27 @@ type LoopbackStatus struct {
 
 // --- Interactive terminal (M4) -------------------------------------------
 
+// TerminalKind identifies the daemon-controlled program hosted by a
+// standalone terminal. The client can request a kind but cannot supply
+// arbitrary program arguments for it.
+type TerminalKind string
+
+const (
+	TerminalKindShell TerminalKind = "shell"
+	TerminalKindPi    TerminalKind = "pi"
+)
+
 // TerminalInfo describes one standalone interactive PTY.
 type TerminalInfo struct {
-	ID        string    `json:"id"`
-	SessionID string    `json:"session_id,omitempty"`
-	Name      string    `json:"name"`
-	Cwd       string    `json:"cwd"`
-	Cols      int       `json:"cols"`
-	Rows      int       `json:"rows"`
-	Alive     bool      `json:"alive"`
-	CreatedAt time.Time `json:"created_at"`
+	ID        string       `json:"id"`
+	SessionID string       `json:"session_id,omitempty"`
+	Name      string       `json:"name"`
+	Kind      TerminalKind `json:"kind,omitempty"`
+	Cwd       string       `json:"cwd"`
+	Cols      int          `json:"cols"`
+	Rows      int          `json:"rows"`
+	Alive     bool         `json:"alive"`
+	CreatedAt time.Time    `json:"created_at"`
 }
 
 // CreateTerminalRequest spawns a standalone shell PTY. SessionID
@@ -539,12 +550,13 @@ type TerminalInfo struct {
 // session's (or daemon's) working directory. Cols/Rows default to
 // 120x40 when zero.
 type CreateTerminalRequest struct {
-	SessionID string `json:"session_id,omitempty"`
-	Name      string `json:"name,omitempty"`
-	Cwd       string `json:"cwd,omitempty"`
-	Shell     string `json:"shell,omitempty"`
-	Cols      int    `json:"cols,omitempty"`
-	Rows      int    `json:"rows,omitempty"`
+	SessionID string       `json:"session_id,omitempty"`
+	Name      string       `json:"name,omitempty"`
+	Kind      TerminalKind `json:"kind,omitempty"`
+	Cwd       string       `json:"cwd,omitempty"`
+	Shell     string       `json:"shell,omitempty"`
+	Cols      int          `json:"cols,omitempty"`
+	Rows      int          `json:"rows,omitempty"`
 }
 
 // TerminalsResponse lists terminals.

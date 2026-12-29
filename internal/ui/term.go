@@ -25,6 +25,7 @@ type TerminalViewState struct {
 	TerminalID string
 	SessionID  string
 	SessionPTY bool
+	Kind       string
 	Cwd        string
 
 	Emu *termemu.Emulator
@@ -138,6 +139,7 @@ type TerminalWorkspace struct {
 	Creating *ui.Signal[bool]
 	Err      *ui.Signal[string]
 	Split    *ui.Signal[bool]
+	MenuOpen *ui.Signal[bool]
 }
 
 func newTerminalWorkspace() *TerminalWorkspace {
@@ -148,6 +150,7 @@ func newTerminalWorkspace() *TerminalWorkspace {
 		Creating: ui.NewSignal(false),
 		Err:      ui.NewSignal(""),
 		Split:    ui.NewSignal(false),
+		MenuOpen: ui.NewSignal(false),
 	}
 }
 
@@ -216,6 +219,10 @@ func (a *App) ensureTerminalForSession(sid string) {
 	if ws.Creating.Peek() {
 		return
 	}
+	desiredKind := protocol.TerminalKindShell
+	if th.Info.Agent == protocol.AgentPi {
+		desiredKind = protocol.TerminalKindPi
+	}
 	ws.Creating.Set(true)
 	ws.Err.Set("")
 	gen := a.connGen
@@ -231,16 +238,24 @@ func (a *App) ensureTerminalForSession(sid string) {
 		list, lerr := b.ListTerminals(ctx)
 		if lerr == nil {
 			for _, t := range list {
-				if t.SessionID == sid && t.Alive {
+				kind := t.Kind
+				if kind == "" {
+					kind = protocol.TerminalKindShell
+				}
+				if t.SessionID == sid && t.Alive && kind == desiredKind {
 					info = t
 					break
 				}
 			}
 		}
 		if info.ID == "" {
-			info, err = b.CreateTerminal(ctx, protocol.CreateTerminalRequest{
-				SessionID: sid, Cwd: cwd, Shell: a.terminalShell(), Cols: 120, Rows: 40,
-			})
+			req := protocol.CreateTerminalRequest{
+				SessionID: sid, Kind: desiredKind, Cwd: cwd, Cols: 120, Rows: 40,
+			}
+			if desiredKind == protocol.TerminalKindShell {
+				req.Shell = a.terminalShell()
+			}
+			info, err = b.CreateTerminal(ctx, req)
 		}
 		a.post(func() {
 			if !a.live(gen) || a.termWS[sid] != ws {
@@ -299,7 +314,7 @@ func (a *App) addShellTerminal(sid string) {
 	cwd := th.Info.Cwd
 	a.run(func() {
 		info, err := b.CreateTerminal(ctx, protocol.CreateTerminalRequest{
-			SessionID: sid, Cwd: cwd, Shell: a.terminalShell(), Cols: 120, Rows: 40,
+			SessionID: sid, Kind: protocol.TerminalKindShell, Cwd: cwd, Shell: a.terminalShell(), Cols: 120, Rows: 40,
 		})
 		a.post(func() {
 			if !a.live(gen) || a.termWS[sid] != ws {
@@ -327,10 +342,15 @@ func (a *App) addTerminalTab(ws *TerminalWorkspace, sid string, info protocol.Te
 	if rows <= 0 {
 		rows = 40
 	}
+	kind := string(info.Kind)
+	if kind == "" {
+		kind = string(protocol.TerminalKindShell)
+	}
 	ts := &TerminalViewState{
 		Key:        termKeyTerminal(info.ID),
 		TerminalID: info.ID,
 		SessionID:  sid,
+		Kind:       kind,
 		Cwd:        info.Cwd,
 		Emu:        termemu.New(cols, rows),
 		InputLine:  ui.NewSignal(""),
@@ -788,9 +808,17 @@ func (a *App) restartTerminalTab(sid, key string) {
 	}
 	ws.Err.Set("")
 	a.run(func() {
-		info, err := b.CreateTerminal(ctx, protocol.CreateTerminalRequest{
-			SessionID: sid, Cwd: cwd, Cols: 120, Rows: 40,
-		})
+		kind := old.Kind
+		if kind == "" {
+			kind = string(protocol.TerminalKindShell)
+		}
+		req := protocol.CreateTerminalRequest{
+			SessionID: sid, Kind: protocol.TerminalKind(kind), Cwd: cwd, Cols: 120, Rows: 40,
+		}
+		if req.Kind == protocol.TerminalKindShell {
+			req.Shell = a.terminalShell()
+		}
+		info, err := b.CreateTerminal(ctx, req)
 		a.post(func() {
 			if !a.live(gen) || a.termWS[sid] != ws {
 				return
@@ -1116,7 +1144,7 @@ func (a *App) terminalGraphicsStrip(ts *TerminalViewState) {
 					ui.Text(fmt.Sprintf(T("Image %dx%d"), g.Width, g.Height)).Style(smallMuted)
 				}
 			}
-			ghostPillButton("Clear images").Style(s.Of(ghostPillStyle, s.MinHeight(30), s.Padding(4, 8))).
+			ghostPillButton("Clear images").Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(4, 10))).
 				OnClick(func() {
 					ts.Emu.ClearGraphics()
 					ts.Rev.Set(ts.Rev.Peek() + 1)
@@ -1131,11 +1159,16 @@ func (a *App) renderPureTerminal(ts *TerminalViewState) {
 		return
 	}
 	a.startPureTerminalStream(ts)
-	root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).ObserveInput(func(ev ui.InputEvent) {
+	root := ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Overflow(s.Clip)).ObserveInput(func(ev ui.InputEvent) {
 		a.observeTerminalInput(ts, ev)
 	}).Children(func() {
 		ui.Show(func() bool { return ts.Err.Get() != "" }, func() {
-			ui.Text(ts.Err).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center),
+				s.Padding(5, 10), s.Background(dangerSoftColor)).Children(func() {
+				ui.Icon(iconAlert).Style(s.Width(12), s.Height(12), s.TextColor(dangerColor))
+				ui.Text(ts.Err).Style(s.FontSize(11), s.TextColor(s.Palette.Danger),
+					s.Grow(1), s.MinWidth(0), s.Wrap(true))
+			})
 		})
 		ui.Show(func() bool { return !ts.Alive.Get() }, func() {
 			ui.Text(T("Terminal closed")).Style(smallMuted)
@@ -1160,7 +1193,7 @@ func (a *App) renderPureTerminal(ts *TerminalViewState) {
 				k := key
 				if k == "Ctrl" {
 					ui.ButtonBase().Label("Ctrl").Tooltip(T("Toggle Ctrl modifier")).Style(s.Dynamic(func() s.Attr {
-						base := s.Of(ghostPillStyle, s.MinHeight(30), s.Padding(4, 10))
+						base := s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(4, 10))
 						if ts.CtrlSticky != nil && ts.CtrlSticky.Get() {
 							return s.Of(base, s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText))
 						}
@@ -1174,16 +1207,20 @@ func (a *App) renderPureTerminal(ts *TerminalViewState) {
 					})
 					continue
 				}
-				ghostPillButton(k).Style(s.Of(ghostPillStyle, s.MinHeight(30), s.Padding(4, 10))).
+				ghostPillButton(k).Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(4, 10))).
 					OnClick(func() { a.sendTerminalKey(ts, k) })
 			}
 		})
 		ui.Show(func() bool { return ts.Preedit != nil && ts.Preedit.Get() != "" }, func() {
-			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center),
-				s.Padding(4, 8), s.Background(raisedColor)).Children(func() {
-				ui.Text(T("Composition")).Style(smallMuted)
-				ui.Text(ts.Preedit).Style(s.FontSize(12), s.Grow(1))
-				ghostPillButton("Cancel composition").Style(s.MinHeight(30)).
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center),
+				s.Padding(6, 8), s.Background(raisedColor),
+				s.BorderWidth(s.Pad(1, 0, 1, 0)), s.BorderColor(borderColor)).Children(func() {
+				ui.Text(T("Composition")).Style(smallMuted, s.NoShrink(true))
+				ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Padding(3, 8), s.Radius(6),
+					s.Background(chromeColor), s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
+					ui.Text(ts.Preedit).Style(s.FontSize(12), s.Wrap(true))
+				})
+				ghostPillButton("Cancel composition").Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(4, 10))).
 					OnClick(func() { a.cancelTerminalPreedit(ts) })
 			})
 		})
@@ -1250,11 +1287,8 @@ func (a *App) terminalBody() {
 					return s.Of(base, s.Hover(s.Background(hoverColor)))
 				})).Children(func() {
 					ui.ButtonBase().Label(func() string {
-						if ts.SessionPTY {
-							return "agy PTY"
-						}
-						return "Shell"
-					}).Style(s.Of(s.Padding(4, 2, 4, 8), s.MinHeight(30), s.Gap(5), s.Align(s.Center),
+						return terminalTabName(ws, ts)
+					}).Style(s.Of(s.Padding(4, 2, 4, 8), s.MinHeight(32), s.Gap(5), s.Align(s.Center),
 						s.Hover(s.Background(hoverColor)))).
 						OnClick(func() { ws.Active.Set(ts.Key) }).Children(func() {
 						ui.Icon(iconDot).Style(s.Width(7), s.Height(7), s.Dynamic(func() s.Attr {
@@ -1264,21 +1298,12 @@ func (a *App) terminalBody() {
 							return s.TextColor(s.Palette.TextMuted)
 						}))
 						ui.Text(func() string {
-							if ts.SessionPTY {
-								return "agy PTY"
-							}
-							return shellName(ws, ts)
+							return terminalTabName(ws, ts)
 						}).Style(s.FontSize(12), s.SingleLine(true))
 					})
 					ui.ButtonBase().Label(func() string {
-						name := "Shell"
-						if ts.SessionPTY {
-							name = "agy PTY"
-						} else if n := shellName(ws, ts); n != "Shell" {
-							name = n
-						}
-						return "Close " + name
-					}).Style(s.Of(s.Width(30), s.Height(30),
+						return "Close " + terminalTabName(ws, ts)
+					}).Style(s.Of(s.Width(32), s.Height(32),
 						s.Align(s.Center), s.Justify(s.Center), s.Radius(4),
 						s.TextColor(s.Palette.TextMuted),
 						s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)))).
@@ -1287,7 +1312,7 @@ func (a *App) terminalBody() {
 					})
 				})
 			})
-			ui.ButtonBase().Label(T("+ Shell")).Style(s.Of(s.Padding(4, 8), s.MinHeight(30), s.Gap(4), s.Radius(6),
+			ui.ButtonBase().Label(T("+ Shell")).Style(s.Of(s.Padding(4, 8), s.MinHeight(32), s.Gap(4), s.Radius(6),
 				s.Align(s.Center), s.FontSize(12),
 				s.TextColor(s.Palette.TextMuted),
 				s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)))).
@@ -1309,6 +1334,8 @@ func (a *App) terminalBody() {
 				kind := T("Workspace Shell")
 				if ts != nil && ts.SessionPTY {
 					kind = T("agy session PTY")
+				} else if ts != nil && ts.Kind == string(protocol.TerminalKindPi) {
+					kind = T("Pi")
 				}
 				ui.Text(kind).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.SingleLine(true))
 				cwd := ""
@@ -1323,45 +1350,30 @@ func (a *App) terminalBody() {
 				ui.Text(cwd).Style(s.Font("monospace"), s.FontSize(10), muted,
 					s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
 				ui.Show(func() bool { return ts != nil }, func() {
-					ui.ButtonBase().Label(func() string {
-						if ts.Copied != nil && ts.Copied.Get() {
-							return T("Copied")
-						}
-						return T("Copy")
-					}).Style(s.Of(ghostPillStyle, s.MinHeight(30), s.Padding(4, 8))).Tooltip(T("Copy terminal screen")).
-						OnClick(func() { a.copyTerminal(ts) }).Children(func() {
-						ui.Text(func() string {
-							if ts.Copied != nil && ts.Copied.Get() {
-								return T("Copied")
-							}
-							return T("Copy")
-						}).Style(s.SingleLine(true))
-					})
-					ghostPillButton("Find").Style(s.Of(ghostPillStyle, s.MinHeight(30), s.Padding(4, 8))).Tooltip(T("Find in terminal")).
-						OnClick(func() {
-							if ts.FindOpen.Peek() {
-								a.closeTerminalFind(ts)
-								return
-							}
-							ts.FindOpen.Set(true)
-							ts.FindStatus.Set("")
-						})
-					ghostPillButton("Paste").Style(s.Of(ghostPillStyle, s.MinHeight(30), s.Padding(4, 8))).Tooltip(T("Paste from clipboard")).OnClick(func() { a.pasteTerminal(ts) })
-					ghostPillButton("Clear").Style(s.Of(ghostPillStyle, s.MinHeight(30), s.Padding(4, 8))).Tooltip(T("Clear the terminal screen")).OnClick(func() { a.clearTerminal(ts) })
-					ghostPillButton("Hand off to chat").Style(s.Of(ghostPillStyle, s.MinHeight(30), s.Padding(4, 8))).
-						OnClick(func() { a.HandOffToChat(id) })
-					ghostPillButton("Split").Style(s.Of(ghostPillStyle, s.MinHeight(30), s.Padding(4, 8))).
-						Tooltip(T("Toggle split terminal view")).
-						OnClick(func() { ws.Split.Set(!ws.Split.Peek()) })
-					ui.Show(func() bool { return !ts.SessionPTY }, func() {
-						ghostPillButton("Restart").Style(s.Of(ghostPillStyle, s.MinHeight(30), s.Padding(4, 8))).Tooltip(T("Start a fresh workspace shell in the same directory")).
-							OnClick(func() { a.restartTerminalTab(id, ts.Key) })
+					ui.ButtonBase().Label(T("Terminal actions")).Style(s.Of(ghostPillStyle,
+						s.MinHeight(32), s.Padding(4, 10))).Tooltip(T("Terminal actions")).
+						OnClick(func() { ws.MenuOpen.Set(!ws.MenuOpen.Peek()) }).Children(func() {
+						ui.Text(T("More")).Style(s.SingleLine(true))
 					})
 				})
 			})
 		})
+		ui.DynamicOn(ws.Active.Get, func(key string) {
+			ts := ws.find(key)
+			if ts == nil {
+				ts = ws.active()
+			}
+			ui.Show(func() bool { return ts != nil && ws.MenuOpen.Get() }, func() {
+				a.terminalActionMenu(id, ws, ts)
+			})
+		})
 		ui.Show(func() bool { return ws.Err.Get() != "" }, func() {
-			ui.Text(ws.Err).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Padding(5, 10),
+				s.Background(dangerSoftColor)).Children(func() {
+				ui.Icon(iconAlert).Style(s.Width(12), s.Height(12), s.TextColor(dangerColor))
+				ui.Text(ws.Err).Style(s.FontSize(11), s.TextColor(s.Palette.Danger),
+					s.Grow(1), s.MinWidth(0), s.Wrap(true))
+			})
 		})
 		ui.Show(func() bool { return ws.Creating.Get() }, func() {
 			ui.Text(T("Starting terminal…")).Style(muted)
@@ -1371,39 +1383,97 @@ func (a *App) terminalBody() {
 				a.terminalFindBar(ts)
 			}
 		})
-		ui.Dynamic(func() {
-			tabs := ws.Tabs.Get()
-			activeKey := ws.Active.Get()
-			if ws.Split.Get() && len(tabs) >= 2 {
-				ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(1)).Children(func() {
-					for _, t := range tabs[:2] {
-						ts := t
-						ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
-							a.renderTerminalPlatform(ts)
-						})
-					}
+		ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Overflow(s.Clip)).Children(func() {
+			ui.Dynamic(func() {
+				tabs := ws.Tabs.Get()
+				activeKey := ws.Active.Get()
+				if ws.Split.Get() && len(tabs) >= 2 {
+					ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(1)).Children(func() {
+						for _, t := range tabs[:2] {
+							ts := t
+							ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
+								a.renderTerminalPlatform(ts)
+							})
+						}
+					})
+					return
+				}
+				ts := ws.find(activeKey)
+				if ts == nil {
+					ts = ws.active()
+				}
+				if ts == nil {
+					ui.Text(T("No terminal yet.")).Style(muted)
+					return
+				}
+				a.renderTerminalPlatform(ts)
+			})
+		})
+	})
+}
+
+// terminalActionMenu is the on-demand overflow layer for terminal
+// actions that would otherwise crowd the context strip.
+func (a *App) terminalActionMenu(sid string, ws *TerminalWorkspace, ts *TerminalViewState) {
+	if ts == nil || ws == nil {
+		return
+	}
+	closeMenu := func() { ws.MenuOpen.Set(false) }
+	button := func(label string, tip string, run func()) ui.Element {
+		return ghostPillButton(label).Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(4, 10))).
+			Tooltip(T(tip)).OnClick(func() {
+			run()
+			closeMenu()
+		})
+	}
+	ui.Column().Style(s.Width(s.Fill), s.Padding(6, 8), s.Background(raisedColor),
+		s.BorderWidth(s.Pad(0, 0, 1, 0)), s.BorderColor(borderColor)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(6), s.Align(s.Center)).Children(func() {
+			copyLabel := T("Copy")
+			if ts.Copied != nil && ts.Copied.Get() {
+				copyLabel = T("Copied")
+			}
+			button(copyLabel, "Copy terminal screen", func() { a.copyTerminal(ts) })
+			button("Find", "Find in terminal", func() {
+				if ts.FindOpen.Peek() {
+					a.closeTerminalFind(ts)
+					return
+				}
+				ts.FindOpen.Set(true)
+				ts.FindStatus.Set("")
+			})
+			button("Paste", "Paste from clipboard", func() { a.pasteTerminal(ts) })
+			button("Clear", "Clear the terminal screen", func() { a.clearTerminal(ts) })
+			button("Hand off to chat", "Hand off to chat", func() { a.HandOffToChat(sid) })
+			button("Split", "Toggle split terminal view", func() { ws.Split.Set(!ws.Split.Peek()) })
+			ui.Show(func() bool { return !ts.SessionPTY }, func() {
+				button("Restart", "Start a fresh workspace shell in the same directory", func() {
+					a.restartTerminalTab(sid, ts.Key)
 				})
-				return
-			}
-			ts := ws.find(activeKey)
-			if ts == nil {
-				ts = ws.active()
-			}
-			if ts == nil {
-				ui.Text(T("No terminal yet — open + Shell.")).Style(muted)
-				return
-			}
-			a.renderTerminalPlatform(ts)
+			})
 		})
 	})
 }
 
 // shellName numbers a shell tab among the workspace's shell tabs,
 // "Shell #N" convention (the first is simply "Shell").
+func terminalTabName(ws *TerminalWorkspace, ts *TerminalViewState) string {
+	if ts == nil {
+		return "Shell"
+	}
+	if ts.SessionPTY {
+		return "agy PTY"
+	}
+	if ts.Kind == string(protocol.TerminalKindPi) {
+		return T("Pi")
+	}
+	return shellName(ws, ts)
+}
+
 func shellName(ws *TerminalWorkspace, ts *TerminalViewState) string {
 	n := 0
 	for _, t := range ws.Tabs.Get() {
-		if t.SessionPTY {
+		if t.SessionPTY || t.Kind == string(protocol.TerminalKindPi) {
 			continue
 		}
 		n++

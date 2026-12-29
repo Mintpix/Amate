@@ -68,17 +68,17 @@ func TestSettingsFiveSectionsAndAppearancePersistence(t *testing.T) {
 			textsHave(tt, "Agents") && textsHave(tt, "Sidebar") && textsHave(tt, "About")
 	})
 	click(t, tt, "Appearance")
-	waitUI(t, tt, func() bool { return textsHave(tt, "Theme: Tokyo Night") })
-	for _, name := range []string{"GitHub Dark", "Tokyo Night", "Catppuccin Mocha", "Gruvbox Dark", "GitHub Light"} {
+	waitUI(t, tt, func() bool { return textsHave(tt, "Theme: Midnight") })
+	for _, name := range []string{"Graphite", "Midnight", "Dusk", "Amber", "Paper"} {
 		if !textsHave(tt, name) {
 			t.Fatalf("theme %q missing: %v", name, tt.Texts())
 		}
 	}
-	click(t, tt, "Theme: Tokyo Night")
+	click(t, tt, "Theme: Midnight")
 	waitUI(t, tt, func() bool {
-		return a.themeName.Peek() == "tokyo-night" && config.OpenPath(path).ThemeName() == "tokyo-night"
+		return a.themeName.Peek() == "midnight" && config.OpenPath(path).ThemeName() == "midnight"
 	})
-	sc, _ := findThemeScheme("tokyo-night")
+	sc, _ := findThemeScheme("midnight")
 	if chromeColor != sc.Chrome || deepTerminalBg != sc.TerminalBg {
 		t.Fatalf("live scheme globals not applied: chrome=%v want %v", chromeColor, sc.Chrome)
 	}
@@ -87,19 +87,19 @@ func TestSettingsFiveSectionsAndAppearancePersistence(t *testing.T) {
 	click(t, tt, "17")
 	waitUI(t, tt, func() bool { return a.fontSizeSel.Peek() == 17 && config.OpenPath(path).FontSize() == 17 })
 
-	click(t, tt, "Theme: GitHub Light")
+	click(t, tt, "Theme: Paper")
 	waitUI(t, tt, func() bool {
-		return a.themeName.Peek() == "github-light" && !a.darkMode.Peek() &&
-			config.OpenPath(path).ThemeName() == "github-light"
+		return a.themeName.Peek() == "paper" && !a.darkMode.Peek() &&
+			config.OpenPath(path).ThemeName() == "paper"
 	})
 	// Restart reads the persisted scheme, density and font size back.
 	s2 := config.OpenPath(path)
-	if s2.ThemeName() != "github-light" || s2.Density() != "compact" || s2.FontSize() != 17 {
+	if s2.ThemeName() != "paper" || s2.Density() != "compact" || s2.FontSize() != 17 {
 		t.Fatalf("persisted settings = %s/%s/%v", s2.ThemeName(), s2.Density(), s2.FontSize())
 	}
 	a2 := NewApp()
 	a2.SetConfigStore(s2)
-	if a2.themeName.Peek() != "github-light" || a2.density != "compact" || a2.fontSizeSel.Peek() != 17 {
+	if a2.themeName.Peek() != "paper" || a2.density != "compact" || a2.fontSizeSel.Peek() != 17 {
 		t.Fatalf("restart app theme=%s density=%s font=%v", a2.themeName.Peek(), a2.density, a2.fontSizeSel.Peek())
 	}
 }
@@ -129,8 +129,7 @@ func TestSettingsAgentsDetectionOverridesAndDefaults(t *testing.T) {
 		return textsHave(tt, "/usr/local/bin/pi") && textsHave(tt, "/opt/agy/bin/agy") &&
 			textsHave(tt, "shim resolved") && textsHave(tt, "found") &&
 			textsHave(tt, "pi: configured shim detail") &&
-			textsHave(tt, "agy: trusted cmd.exe shim fallback") &&
-			textsHave(tt, "Overrides apply only to the desktop's built-in Local daemon. Remote hosts and mobile devices keep their own executable paths.")
+			textsHave(tt, "agy: trusted cmd.exe shim fallback")
 	})
 	typeInto(t, tt, "pi executable override", `C:\Tools\pi.exe`)
 	typeInto(t, tt, "agy executable override", `/opt/bin/agy`)
@@ -152,7 +151,7 @@ func TestSettingsAgentsDetectionOverridesAndDefaults(t *testing.T) {
 }
 
 // The About section shows version, host OS/arch, sanitized daemon
-// status and the project URL; Connections can test a saved host.
+// status and connection mode; Connections can test a saved host.
 func TestSettingsAboutAndSavedHostTest(t *testing.T) {
 	a, _, store, _, tt := seedSettingsApp(t, nil)
 	if appVersion == "" {
@@ -162,8 +161,7 @@ func TestSettingsAboutAndSavedHostTest(t *testing.T) {
 	click(t, tt, "About")
 	waitUI(t, tt, func() bool {
 		return textsHave(tt, "Amate "+appVersion) && textsHave(tt, "Host: linux/amd64") &&
-			textsHave(tt, "Daemon: 127.0.0.1:7777 — healthy") &&
-			textsHave(tt, "https://github.com/Mintpix/Amate")
+			textsHave(tt, "Daemon: 127.0.0.1:7777 — healthy")
 	})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -570,12 +568,12 @@ func TestCwdPolicyPathResetAboutRestoreAndShortcuts(t *testing.T) {
 	waitUI(t, tt, func() bool {
 		return a.settingsNotice.Peek() == "Defaults restored" && store.Density() == "comfortable" &&
 			store.CodeFontSize() == config.DefaultCodeFontSize && store.SendShortcut() == "enter" &&
-			!store.ReduceMotion() && store.ThemeName() == "github-dark" &&
+			!store.ReduceMotion() && store.ThemeName() == "graphite" &&
 			a.densitySel.Peek() == 1 && a.fontSizeSel.Peek() == config.DefaultFontSize &&
-			a.codeFontSel.Peek() == config.DefaultCodeFontSize && a.themeName.Peek() == "github-dark"
+			a.codeFontSel.Peek() == config.DefaultCodeFontSize && a.themeName.Peek() == "graphite"
 	})
 	click(t, tt, "Appearance")
-	waitUI(t, tt, func() bool { return textsHave(tt, "Theme: GitHub Dark") })
+	waitUI(t, tt, func() bool { return textsHave(tt, "Theme: Graphite") })
 	click(t, tt, "About")
 	waitUI(t, tt, func() bool { return textsHave(tt, "Reset preferences") })
 	if len(store.Hosts()) != 0 || len(store.Workspaces()) != 0 {
@@ -663,8 +661,8 @@ func TestMobileSettingsHideUnavailablePathOverrides(t *testing.T) {
 	if textsHave(tt, "Path overrides") || textsHave(tt, "pi executable override") {
 		t.Fatalf("mobile showed unavailable path override controls: %v", tt.Texts())
 	}
-	if !textsHave(tt, "Executable paths belong to the host. This device connects to remote daemons and uses their configured pi and agy paths.") {
-		t.Fatalf("mobile missing path explanation: %v", tt.Texts())
+	if _, ok := tt.Find("Executable paths"); !ok {
+		t.Fatalf("mobile executable paths section missing: %v", tt.Texts())
 	}
 	click(t, tt, "Refresh detection")
 	waitUI(t, tt, func() bool { return !a.hostInfoBusy.Peek() })
@@ -728,7 +726,7 @@ func TestPhoneSettingsNavTouchTargetsAtFont18Spacious(t *testing.T) {
 	click(t, tt, "Appearance")
 	waitUI(t, tt, func() bool {
 		tt.Frame()
-		return a.settingsTab.Peek() == 1 && textsHave(tt, "Theme: GitHub Dark")
+		return a.settingsTab.Peek() == 1 && textsHave(tt, "Theme: Graphite")
 	})
 	click(t, tt, "Spacious")
 	waitUI(t, tt, func() bool {

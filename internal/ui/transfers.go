@@ -407,6 +407,7 @@ func (a *App) retryTransfer(tv *ThreadView, info protocol.FileTransferInfo) {
 			}
 			if err != nil && !canceled {
 				tv.Files.TransferErr.Set(err.Error())
+				return
 			}
 			a.refreshTransfers(tv)
 		})
@@ -524,69 +525,183 @@ func (a *App) removePortForward(id string) {
 	a.forwards.Set(out)
 }
 
+func loopbackStateBadge(state string) s.Attr {
+	switch state {
+	case "active", "running":
+		return softBadge(successColor)
+	case "starting":
+		return softBadge(warningColor)
+	case "failed", "error":
+		return softBadge(dangerColor)
+	default:
+		return neutralBadge()
+	}
+}
+
+func loopbackStateLabel(state string) string {
+	switch state {
+	case "active", "running":
+		return T("Forwarding")
+	case "starting":
+		return T("Starting")
+	case "failed", "error":
+		return T("Failed")
+	default:
+		return T("Stopped")
+	}
+}
+
+func transferStateBadge(state protocol.TransferState) s.Attr {
+	switch state {
+	case protocol.TransferActive:
+		return softBadge(s.Palette.Accent)
+	case protocol.TransferConflict:
+		return softBadge(warningColor)
+	case protocol.TransferCompleted:
+		return softBadge(successColor)
+	case protocol.TransferFailed:
+		return softBadge(dangerColor)
+	default:
+		return neutralBadge()
+	}
+}
+
+func transferStateLabel(state protocol.TransferState) string {
+	switch state {
+	case protocol.TransferActive:
+		return T("In progress")
+	case protocol.TransferConflict:
+		return T("Needs confirmation")
+	case protocol.TransferCompleted:
+		return T("Completed")
+	case protocol.TransferFailed:
+		return T("Failed")
+	case protocol.TransferCancelled:
+		return T("Canceled")
+	default:
+		return string(state)
+	}
+}
+
+func transferFraction(item protocol.FileTransferInfo) float32 {
+	if item.Size <= 0 {
+		return 0
+	}
+	f := float32(item.Offset) / float32(item.Size)
+	return max(0, min(1, f))
+}
+
 func (a *App) portForwardPanel() {
-	ui.Column().Style(s.Width(s.Fill), s.Gap(5), s.Padding(8, 0)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.Padding(8, 0)).Children(func() {
 		ui.Text(T("Loopback port forwards")).Style(s.FontWeight(s.Semibold), s.FontSize(13))
-		ui.Row().Style(s.Width(s.Fill), s.Gap(5), s.Wrap(true)).Children(func() {
-			remote := ui.TextInput(a.forwardTargetIn).Placeholder(T("Remote port"))
-			remote.Label(T("Remote port"))
-			remote.Style(s.Width(92))
-			local := ui.TextInput(a.forwardLocalIn).Placeholder(T("Local port (0 = automatic)"))
-			local.Label(T("Local port (0 = automatic)"))
-			local.Style(s.Width(150))
-			primaryButton("Start forward").OnClick(a.startPortForward)
+		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Wrap(true), s.Align(s.End)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(96), s.Gap(2)).Children(func() {
+				fieldLabel("Remote port")
+				remote := ui.TextInput(a.forwardTargetIn).Placeholder("7777")
+				remote.Label(T("Remote port"))
+				remote.Style(s.Width(s.Fill))
+			})
+			ui.Column().Style(s.Grow(1), s.MinWidth(96), s.Gap(2)).Children(func() {
+				fieldLabel("Local port")
+				local := ui.TextInput(a.forwardLocalIn).Placeholder(T("0 = automatic"))
+				local.Label(T("Local port (0 = automatic)"))
+				local.Style(s.Width(s.Fill))
+			})
+			primaryButton("Start forward").Style(s.MinHeight(32), s.Padding(6, 12)).OnClick(a.startPortForward)
 		})
 		ui.Show(func() bool { return a.forwardErr.Get() != "" }, func() {
-			ui.Text(a.forwardErr).Style(s.FontSize(11), s.TextColor(s.Palette.Danger), s.Wrap(true))
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Padding(5, 8),
+				s.Radius(8), s.Background(dangerSoftColor)).Children(func() {
+				ui.Icon(iconAlert).Style(s.Width(11), s.Height(11), s.TextColor(dangerColor))
+				ui.Text(a.forwardErr).Style(s.FontSize(11), s.TextColor(s.Palette.Danger), s.Grow(1), s.MinWidth(0), s.Wrap(true))
+			})
 		})
 		ui.Dynamic(func() {
 			for _, st := range a.forwards.Get() {
 				item := st
-				ui.Row().Style(surfaceCard(6, 8), s.Width(s.Fill), s.Gap(5), s.Align(s.Center), s.Wrap(true)).Children(func() {
-					ui.Text(item.LocalAddr+" → 127.0.0.1:"+strconv.Itoa(item.TargetPort)).Style(s.Font("monospace"), s.FontSize(11), s.Grow(1), s.MinWidth(0), s.Wrap(true))
-					ui.Text(item.State).Style(smallMuted)
+				ui.Column().Style(s.Width(s.Fill), s.Gap(3), s.Padding(7, 9), s.Radius(9),
+					s.Background(raisedColor), s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+						ui.Text(item.LocalAddr+" → 127.0.0.1:"+strconv.Itoa(item.TargetPort)).Style(s.Font("monospace"), s.FontSize(11), s.Grow(1), s.MinWidth(0), s.Wrap(true))
+						ui.Text(loopbackStateLabel(item.State)).Style(loopbackStateBadge(item.State))
+					})
+					if item.LastError != "" {
+						ui.Text(item.LastError).Style(s.FontSize(11), s.TextColor(s.Palette.Danger), s.Wrap(true))
+					}
 					if item.State == "stopped" {
-						ghostPillButton("Remove forward").OnClick(func() { a.removePortForward(item.ID) })
+						ghostPillButton("Remove forward").Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(4, 10), s.AlignSelf(s.Start))).
+							OnClick(func() { a.removePortForward(item.ID) })
 					} else {
-						ghostPillButton("Stop forward").OnClick(func() { a.stopPortForward(item.ID) })
+						ghostPillButton("Stop forward").Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(4, 10), s.AlignSelf(s.Start))).
+							OnClick(func() { a.stopPortForward(item.ID) })
 					}
 				})
-				if item.LastError != "" {
-					ui.Text(item.LastError).Style(smallMuted)
-				}
 			}
 		})
 	})
 }
 
+// transferControls is the standalone transfers section used by tests
+// and panels that own the upload entry point themselves.
 func (a *App) transferControls(tv *ThreadView) {
+	a.transferSection(tv, true)
+}
+
+// transferList renders only existing transfer activity for the Files
+// inspector; the upload action lives in the tree toolbar so an empty
+// transfer section never takes vertical space above the file list.
+func (a *App) transferList(tv *ThreadView) {
+	a.transferSection(tv, false)
+}
+
+func (a *App) transferSection(tv *ThreadView, withUpload bool) {
 	b := a.transferBackend()
 	if b == nil {
 		return
 	}
-	ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Padding(6, 0)).Children(func() {
-		if a.onPickUploadFile != nil {
-			ui.Row().Style(s.Width(s.Fill), s.Gap(5), s.Wrap(true), s.Align(s.Center)).Children(func() {
-				ghostPillButton("Upload file").OnClick(func() { a.startUploadTransfer(tv) })
-			})
-		}
+	hasActivity := func() bool {
+		return len(tv.Files.Transfers.Get()) > 0 || tv.Files.TransferErr.Get() != ""
+	}
+	ui.Show(hasActivity, func() {
+		a.transferActivity(tv, b)
+	})
+	if withUpload && a.onPickUploadFile != nil {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(5), s.Wrap(true), s.Align(s.Center)).Children(func() {
+			ghostPillButton("Upload file").Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(4, 10))).
+				OnClick(func() { a.startUploadTransfer(tv) })
+		})
+	}
+}
+
+func (a *App) transferActivity(tv *ThreadView, b TransferBackend) {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Padding(4, 0)).Children(func() {
 		ui.Show(func() bool { return tv.Files.TransferErr.Get() != "" }, func() {
-			ui.Text(tv.Files.TransferErr).Style(s.FontSize(11), s.TextColor(s.Palette.Danger), s.Wrap(true))
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Padding(5, 8),
+				s.Radius(8), s.Background(dangerSoftColor)).Children(func() {
+				ui.Icon(iconAlert).Style(s.Width(11), s.Height(11), s.TextColor(dangerColor))
+				ui.Text(tv.Files.TransferErr).Style(s.FontSize(11), s.TextColor(s.Palette.Danger), s.Grow(1), s.MinWidth(0), s.Wrap(true))
+			})
 		})
 		ui.Dynamic(func() {
 			for _, tr := range tv.Files.Transfers.Get() {
 				item := tr
-				ui.Column().Style(surfaceCard(7, 8), s.Width(s.Fill), s.Gap(4)).Children(func() {
-					ui.Row().Style(s.Width(s.Fill), s.Gap(5), s.Align(s.Center)).Children(func() {
-						ui.Text(item.Path).Style(s.FontWeight(s.Semibold), s.FontSize(12), s.Grow(1), s.MinWidth(0), s.Ellipsis("…"))
-						ui.Text(string(item.State)).Style(smallMuted)
+				ui.Column().Style(s.Width(s.Fill), s.Gap(5), s.Padding(8, 10), s.Radius(10),
+					s.Background(raisedColor), s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+						ui.Text(item.Path).Style(s.FontWeight(s.Semibold), s.FontSize(12), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
+						ui.Text(transferStateLabel(item.State)).Style(transferStateBadge(item.State))
 					})
-					ui.Text(transferProgress(item)).Style(smallMuted)
+					if item.Size > 0 {
+						ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+							ui.ProgressBar(transferFraction(item)).Style(s.Grow(1), s.MinWidth(40), s.Height(5))
+							ui.Text(transferProgress(item)).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+						})
+					}
 					switch item.State {
 					case protocol.TransferConflict:
 						ui.Text(T("File changed; confirm replacement to finish upload.")).Style(smallMuted)
-						ui.Row().Style(s.Gap(5), s.Wrap(true)).Children(func() {
-							primaryButton("Replace").OnClick(func() {
+						ui.Row().Style(s.Gap(6), s.Wrap(true), s.Align(s.Center)).Children(func() {
+							primaryButton("Replace").Style(s.MinHeight(32), s.Padding(5, 12)).OnClick(func() {
 								gen := a.connGen
 								id := item.SessionID
 								ctx := a.workCtxOrBG()
@@ -604,14 +719,17 @@ func (a *App) transferControls(tv *ThreadView) {
 									})
 								})
 							})
-							ghostPillButton("Cancel transfer").OnClick(func() { a.cancelTransfer(tv, item) })
+							ghostPillButton("Cancel transfer").Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(4, 10))).
+								OnClick(func() { a.cancelTransfer(tv, item) })
 						})
 					case protocol.TransferActive, protocol.TransferFailed:
-						ui.Row().Style(s.Gap(5), s.Wrap(true)).Children(func() {
+						ui.Row().Style(s.Gap(6), s.Wrap(true), s.Align(s.Center)).Children(func() {
 							if item.Offset < item.Size {
-								ghostPillButton("Retry / resume").OnClick(func() { a.retryTransfer(tv, item) })
+								ghostPillButton("Retry / resume").Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(4, 10))).
+									OnClick(func() { a.retryTransfer(tv, item) })
 							}
-							ghostPillButton("Cancel transfer").OnClick(func() { a.cancelTransfer(tv, item) })
+							ghostPillButton("Cancel transfer").Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(4, 10))).
+								OnClick(func() { a.cancelTransfer(tv, item) })
 						})
 					}
 				})

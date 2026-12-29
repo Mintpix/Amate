@@ -1350,15 +1350,18 @@ func TestPiNativeContextValidation(t *testing.T) {
 
 func TestPiVerifyNativeContextUsesRPCIdentityAndMessages(t *testing.T) {
 	cases := []struct {
-		name   string
-		state  string
-		msgs   string
-		wantOK bool
+		name           string
+		requireMessage bool
+		state          string
+		msgs           string
+		wantOK         bool
 	}{
-		{"ok", `{"sessionId":"s-rpc","messageCount":2}`, `{"messages":[{"role":"user"},{"role":"assistant"}]}`, true},
-		{"wrong-session", `{"sessionId":"other","messageCount":2}`, `{"messages":[{"role":"user"}]}`, false},
-		{"empty", `{"sessionId":"s-rpc","messageCount":0}`, `{"messages":[]}`, false},
-		{"no-conversation-messages", `{"sessionId":"s-rpc","messageCount":1}`, `{"messages":[{"role":"system"}]}`, false},
+		{"ok", true, `{"sessionId":"s-rpc","messageCount":2}`, `{"messages":[{"role":"user"},{"role":"assistant"}]}`, true},
+		{"wrong-session", true, `{"sessionId":"other","messageCount":2}`, `{"messages":[{"role":"user"}]}`, false},
+		{"empty-required", true, `{"sessionId":"s-rpc","messageCount":0}`, `{"messages":[]}`, false},
+		{"no-conversation-messages", true, `{"sessionId":"s-rpc","messageCount":1}`, `{"messages":[{"role":"system"}]}`, false},
+		{"empty-allowed", false, `{"sessionId":"s-rpc","messageCount":0}`, `{"messages":[]}`, true},
+		{"wrong-session-empty-allowed", false, `{"sessionId":"other","messageCount":0}`, `{"messages":[]}`, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1384,7 +1387,7 @@ func TestPiVerifyNativeContextUsesRPCIdentityAndMessages(t *testing.T) {
 				}
 				_ = sc.Err()
 			}()
-			err := a.VerifyNativeContext(context.Background(), "s-rpc")
+			err := a.VerifyNativeContext(context.Background(), "s-rpc", tc.requireMessage)
 			_ = inW.Close()
 			_ = inR.Close()
 			if (err == nil) != tc.wantOK {

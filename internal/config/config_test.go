@@ -27,7 +27,7 @@ func TestStoreRoundTrip(t *testing.T) {
 	if !ok || act.URL != "http://192.168.1.10:7777" || act.Name != "nixos-box" || act.Token != "tok" {
 		t.Fatalf("ActiveHost = %+v ok=%v", act, ok)
 	}
-	if s2.Theme() != "light" {
+	if s2.Theme() != ThemePaper {
 		t.Fatalf("Theme = %q", s2.Theme())
 	}
 	if s2.FontSize() != 16 {
@@ -103,7 +103,7 @@ func TestWorkspacePathIdentityDedupe(t *testing.T) {
 func TestSettingsThemeAndAgentPrefsPersist(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	s := OpenPath(path)
-	if s.ThemeName() != ThemeGitHubDark || s.Density() != "comfortable" || s.FontSize() != 14 {
+	if s.ThemeName() != ThemeGraphite || s.Density() != "comfortable" || s.FontSize() != 14 {
 		t.Fatalf("defaults = %s/%s/%v", s.ThemeName(), s.Density(), s.FontSize())
 	}
 	if a, m := s.AgentDefaults(); a != "pi" || m != "auto" {
@@ -122,7 +122,7 @@ func TestSettingsThemeAndAgentPrefsPersist(t *testing.T) {
 			t.Fatal("invalid setting accepted")
 		}
 	}
-	if err := s.SetTheme(ThemeTokyoNight); err != nil {
+	if err := s.SetTheme(ThemeMidnight); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.SetDensity("compact"); err != nil {
@@ -141,7 +141,7 @@ func TestSettingsThemeAndAgentPrefsPersist(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := OpenPath(path)
-	if r.ThemeName() != ThemeTokyoNight || r.Density() != "compact" || r.FontSize() != 18 {
+	if r.ThemeName() != ThemeMidnight || r.Density() != "compact" || r.FontSize() != 18 {
 		t.Fatalf("reloaded = %s/%s/%v", r.ThemeName(), r.Density(), r.FontSize())
 	}
 	if a, m := r.AgentDefaults(); a != "agy" || m != "manual" {
@@ -171,7 +171,7 @@ func TestSidebarPrefsPersist(t *testing.T) {
 
 func TestStoreDefaults(t *testing.T) {
 	s := OpenPath(filepath.Join(t.TempDir(), "config.json"))
-	if s.Theme() != "dark" {
+	if s.Theme() != ThemeGraphite {
 		t.Fatalf("Theme default = %q", s.Theme())
 	}
 	if s.FontSize() != DefaultFontSize {
@@ -298,7 +298,7 @@ func TestPermissionsAndAtomic(t *testing.T) {
 		t.Fatalf("dir litter: %v", entries)
 	}
 	s2 := OpenPath(path)
-	if s2.Theme() != "light" || s2.FontSize() != 15 {
+	if s2.Theme() != ThemePaper || s2.FontSize() != 15 {
 		t.Fatalf("second save lost: theme=%q font=%v", s2.Theme(), s2.FontSize())
 	}
 }
@@ -320,7 +320,7 @@ func TestCorruptFileRecovers(t *testing.T) {
 	os.MkdirAll(dir, 0700)
 	os.WriteFile(path, []byte("{not json"), 0600)
 	s := OpenPath(path)
-	if len(s.Hosts()) != 0 || s.Theme() != "dark" {
+	if len(s.Hosts()) != 0 || s.Theme() != ThemeGraphite {
 		t.Fatal("corrupt file did not recover to defaults")
 	}
 	if s.LoadError() == nil {
@@ -333,7 +333,7 @@ func TestCorruptFileRecovers(t *testing.T) {
 	if s.WriteError() != nil {
 		t.Fatalf("save after corrupt failed: %v", s.WriteError())
 	}
-	if s2 := OpenPath(path); s2.Theme() != "light" || s2.LoadError() != nil {
+	if s2 := OpenPath(path); s2.Theme() != ThemePaper || s2.LoadError() != nil {
 		t.Fatal("file not repaired after save")
 	}
 }

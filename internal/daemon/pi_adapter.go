@@ -329,9 +329,11 @@ func (a *piAdapter) commandWith(ctx context.Context, rec map[string]any, pp *pen
 }
 
 // VerifyNativeContext asks Pi's own RPC layer to confirm the resumed
-// process loaded the requested session identity and real messages.
-// It is called by Manager.ResumeSession before activating the session.
-func (a *piAdapter) VerifyNativeContext(ctx context.Context, id string) error {
+// process loaded the requested session identity. When requireMessages is
+// true it also confirms real user/assistant messages are present so a
+// conversation with saved history never silently reopens empty. Empty
+// stopped sessions pass with only identity verification.
+func (a *piAdapter) VerifyNativeContext(ctx context.Context, id string, requireMessages bool) error {
 	stateRes, err := a.command(ctx, map[string]any{"type": "get_state"})
 	if err != nil {
 		return fmt.Errorf("pi get_state: %w", err)
@@ -345,6 +347,9 @@ func (a *piAdapter) VerifyNativeContext(ctx context.Context, id string) error {
 	}
 	if state.SessionID != id {
 		return fmt.Errorf("pi loaded session %q instead of %q", state.SessionID, id)
+	}
+	if !requireMessages {
+		return nil
 	}
 	if state.MessageCount <= 0 {
 		return fmt.Errorf("pi session %q has no messages", id)

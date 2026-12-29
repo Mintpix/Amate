@@ -507,21 +507,23 @@ func TestTerminalActionsCwdCopyPasteClearRestart(t *testing.T) {
 		t.Fatalf("active terminal = %+v", ts)
 	}
 	m.mu.Lock()
-	if len(m.createTerms) != 1 || m.createTerms[0].Cwd != "/work/repo" || m.createTerms[0].SessionID != "s-1" {
+	if len(m.createTerms) != 1 || m.createTerms[0].Cwd != "/work/repo" || m.createTerms[0].SessionID != "s-1" || m.createTerms[0].Kind != protocol.TerminalKindPi {
 		t.Fatalf("terminal create requests = %+v", m.createTerms)
 	}
 	m.mu.Unlock()
-	if !textsHave(tt, "Workspace Shell") {
-		t.Fatalf("workspace shell context missing, texts %q", tt.Texts())
+	if !textsHave(tt, "Pi") {
+		t.Fatalf("Pi terminal context missing, texts %q", tt.Texts())
 	}
 	_, _ = ts.Emu.Write([]byte("shell output\r\n"))
 	ts.Rev.Set(ts.Rev.Peek() + 1)
 	tt.Frame()
+	click(t, tt, "Terminal actions")
 	click(t, tt, "Copy")
 	if got := tt.Clipboard(); !strings.Contains(got, "shell output") {
 		t.Fatalf("clipboard = %q", got)
 	}
 	tt.SetClipboard("echo hi\nls")
+	click(t, tt, "Terminal actions")
 	click(t, tt, "Paste")
 	m.mu.Lock()
 	raw, _ := base64.StdEncoding.DecodeString(m.termInputs["t-1"][len(m.termInputs["t-1"])-1].Data)
@@ -529,11 +531,13 @@ func TestTerminalActionsCwdCopyPasteClearRestart(t *testing.T) {
 	if string(raw) != "echo hi\rls" {
 		t.Fatalf("paste input = %q", raw)
 	}
+	click(t, tt, "Terminal actions")
 	click(t, tt, "Clear")
 	tt.Frame()
 	if got := ts.Emu.ScreenText(); strings.Contains(got, "shell output") {
 		t.Fatalf("clear did not empty screen: %q", got)
 	}
+	click(t, tt, "Terminal actions")
 	click(t, tt, "Restart")
 	tt.Frame()
 	ws = a.terminalWorkspace("s-1")
@@ -544,14 +548,14 @@ func TestTerminalActionsCwdCopyPasteClearRestart(t *testing.T) {
 	lastCreate := m.createTerms[len(m.createTerms)-1]
 	deleted := append([]string(nil), m.deletedTerms...)
 	m.mu.Unlock()
-	if lastCreate.Cwd != "/work/repo" {
-		t.Fatalf("restart cwd = %q", lastCreate.Cwd)
+	if lastCreate.Cwd != "/work/repo" || lastCreate.Kind != protocol.TerminalKindPi {
+		t.Fatalf("restart request = %+v", lastCreate)
 	}
 	if len(deleted) != 1 || deleted[0] != "t-1" {
 		t.Fatalf("restart deletes = %v", deleted)
 	}
-	if !textsHave(tt, "Shell") || !textsHave(tt, "Workspace Shell") {
-		t.Fatalf("restarted tab labels missing, texts %q", tt.Texts())
+	if !textsHave(tt, "Pi") {
+		t.Fatalf("restarted Pi tab labels missing, texts %q", tt.Texts())
 	}
 }
 
@@ -565,6 +569,7 @@ func TestTerminalAgyContextDistinguishesSessionPTY(t *testing.T) {
 	if !textsHave(tt, "agy session PTY") {
 		t.Fatalf("agy context missing, texts %q", tt.Texts())
 	}
+	click(t, tt, "Terminal actions")
 	if _, ok := tt.Find("Restart"); ok {
 		t.Fatalf("agy session PTY must not expose shell restart")
 	}
@@ -577,8 +582,9 @@ func TestPhoneTerminalControlsHaveComfortableTargets(t *testing.T) {
 	openPhoneDrawer(t, tt)
 	clickPhoneSession(t, tt, "Session: pi @ amate — UI polish")
 	click(t, tt, "Terminal")
-	waitUI(t, tt, func() bool { return textsHave(tt, "Workspace Shell") })
-	for _, label := range []string{"Copy", "Paste", "Clear", "Restart", "Close Shell", "+ Shell", "Esc", "Tab", "Ctrl-C", "Enter", "Ctrl-L"} {
+	waitUI(t, tt, func() bool { return textsHave(tt, "Pi") })
+	click(t, tt, "Terminal actions")
+	for _, label := range []string{"Copy", "Paste", "Clear", "Restart", "Close Pi", "+ Shell", "Esc", "Tab", "Ctrl-C", "Enter", "Ctrl-L"} {
 		el, ok := tt.Find(label)
 		if !ok {
 			t.Fatalf("terminal control %q missing, texts %q", label, tt.Texts())

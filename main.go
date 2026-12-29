@@ -18,10 +18,10 @@ import (
 )
 
 // nativeThemeFor picks the native window appearance from the persisted
-// scheme: both legacy "light" and the canonical github-light scheme are
-// light; all other (dark) schemes keep the dark title bar.
+// scheme: paper and legacy light profiles are light; all other schemes
+// keep the dark title bar.
 func nativeThemeFor(store *config.Store) mygo.ThemeSource {
-	if store != nil && store.ThemeName() == config.ThemeGitHubLight {
+	if store != nil && store.ThemeName() == config.ThemePaper {
 		return mygo.ThemeLight
 	}
 	return mygo.ThemeDark

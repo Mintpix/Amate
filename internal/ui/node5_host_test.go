@@ -245,7 +245,7 @@ func TestNode5ProxySettingsUIValidationAndUpdater(t *testing.T) {
 		mode, u := config.OpenPath(path).Proxy()
 		return mode == "manual" && u == "socks5://127.0.0.1:1080" && up.proxyMode == "manual" && up.proxyURL == u
 	})
-	if !textsHave(tt, "Proxy settings saved. New connections use this proxy.") {
+	if !textsHave(tt, "Proxy saved") {
 		t.Fatalf("saved proxy notice missing: %q", tt.Texts())
 	}
 }
@@ -276,7 +276,7 @@ func TestNode5SSHDiscoveryExplicitFillAndIsolation(t *testing.T) {
 	if a.hostFormURL.Peek() != "" || a.editHostID.Peek() != "" || len(store.Hosts()) != 0 {
 		t.Fatalf("fill must not save/connect: url=%q id=%q hosts=%d", a.hostFormURL.Peek(), a.editHostID.Peek(), len(store.Hosts()))
 	}
-	if !textsHave(tt, "SSH metadata filled the host name. Enter the LAN amated URL and token; nothing was connected or saved.") {
+	if !textsHave(tt, "SSH metadata filled") {
 		t.Fatal("fill isolation hint missing")
 	}
 	rec := store.SSHHosts()[0]
@@ -363,8 +363,7 @@ func TestNode5SettingsNarrowLayoutAndDaemonVersionBoundary(t *testing.T) {
 	a.openSettingsControl(0, "server-admin")
 	tt.Frame()
 	waitUI(t, tt, func() bool {
-		return textsHave(tt, "Daemon version: 0.2.14") &&
-			textsHave(tt, "Local daemon upgrades are delivered with signed Amate app updates. For a standalone daemon, run amated --version or amated --check-update and install the matching signed release.")
+		return textsHave(tt, "Daemon version: 0.2.14")
 	})
 
 	tt.Resize(390, 600)

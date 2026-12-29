@@ -340,27 +340,6 @@ func (a *App) gitInspector() {
 		a.threadsVer.Get()
 		a.worktreeCard(tv)
 	})
-	// ahead/behind next to the segmented control; reload lives in the
-	// shared viewer header, so no duplicate refresh button here.
-	ui.Show(func() bool {
-		st := g.Status.Get()
-		return st != nil && st.IsRepo && (st.Ahead > 0 || st.Behind > 0)
-	}, func() {
-		ui.Text(func() string {
-			st := g.Status.Get()
-			if st == nil {
-				return ""
-			}
-			out := ""
-			if st.Ahead > 0 {
-				out += fmt.Sprintf("↑%d ", st.Ahead)
-			}
-			if st.Behind > 0 {
-				out += fmt.Sprintf("↓%d", st.Behind)
-			}
-			return strings.TrimSpace(out)
-		}).Style(smallMuted)
-	})
 	ui.Show(func() bool { return g.Err.Get() != "" }, func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Padding(4, 6),
 			s.Radius(6), s.Background(raisedColor)).Children(func() {
@@ -400,6 +379,20 @@ func (a *App) gitInspector() {
 			ui.Column().Style(s.Gap(8), s.Width(s.Fill)).Children(func() {
 				a.runConfigsPanel(tv)
 				segmentControl(g.Tab, []string{T("Changes"), T("History")}, nil, "Git view", true)
+				ui.Show(func() bool {
+					return st.Ahead > 0 || st.Behind > 0
+				}, func() {
+					ui.Text(func() string {
+						out := ""
+						if st.Ahead > 0 {
+							out += fmt.Sprintf("↑%d ", st.Ahead)
+						}
+						if st.Behind > 0 {
+							out += fmt.Sprintf("↓%d", st.Behind)
+						}
+						return strings.TrimSpace(out)
+					}).Style(smallMuted)
+				})
 				a.gitBranchBar(tv)
 				ui.Show(func() bool { return g.Tab.Get() == 1 }, func() {
 					a.gitHistory(tv)
@@ -974,44 +967,57 @@ func (a *App) gitHistory(tv *ThreadView) {
 			}
 			ui.Column().Style(s.Gap(6), s.Width(s.Fill), s.MinWidth(0)).Children(func() {
 				ui.TextInput(g.LogFilter).
-					Placeholder(T("Filter commits by subject, hash, ref, author, or date")).
+					Placeholder(T("Filter commits…")).
 					Label(T("Filter commits by subject, hash, ref, author, or date")).
 					Style(s.Width(s.Fill), s.MinWidth(0))
 				limit := g.LogLimit.Get()
 				if limit < gitLogPageSize {
 					limit = gitLogPageSize
 				}
-				if len(log.Commits) >= limit && limit < gitLogMaxRows {
-					primaryButton("Load more commits").Disabled(func() bool { return g.LogPageLoading.Get() }).
-						OnClick(func() { a.loadMoreGitHistory(tv) })
-				}
-				ui.Show(func() bool { return g.LogPageLoading.Get() }, func() {
-					ui.Text(T("Loading more history…")).Style(muted)
-				}, nil)
 				ui.Show(func() bool { return g.LogPageErr.Get() != "" }, func() {
 					ui.Column().Style(s.Gap(4)).Children(func() {
 						ui.Text(g.LogPageErr).Style(s.FontSize(12), s.TextColor(s.Palette.Danger), s.Wrap(true))
-						primaryButton("Retry").OnClick(func() { a.loadMoreGitHistory(tv) })
+						ghostPillButton("Retry").Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(4, 10))).
+							OnClick(func() { a.loadMoreGitHistory(tv) })
 					})
 				}, nil)
+				if len(log.Commits) >= limit && limit < gitLogMaxRows {
+					ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Padding(0, 2)).Children(func() {
+						ui.Text(func() string {
+							if g.LogPageLoading.Get() {
+								return T("Loading more history…")
+							}
+							return Tf("Showing %d commits", len(filtered))
+						}).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0))
+						ghostPillButton("Load more commits").Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(4, 10))).
+							Disabled(func() bool { return g.LogPageLoading.Get() }).
+							OnClick(func() { a.loadMoreGitHistory(tv) })
+					})
+				}
 				if len(filtered) == 0 {
 					ui.Text(T("No commits match this filter")).Style(muted)
 				} else {
-					ui.ScrollView().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(2), s.MinWidth(0)).Children(func() {
 						for _, commit := range filtered {
 							c := commit
 							row := rows[c.Hash]
-							ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Start), s.MinWidth(0)).Children(func() {
-								ui.Text(gitGraphGlyphs(row)).Style(s.Width(72), s.Font("monospace"), s.FontSize(11), s.TextColor(s.Palette.TextMuted))
-								ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
-									ghostPillButton(c.ShortHash + " " + c.Subject).
-										Label(Tf("Open commit %s", c.ShortHash)).
-										OnClick(func() { a.gitSelectCommit(tv, c.Hash) })
+							ui.Row().Style(s.Width(s.Fill), s.Gap(5), s.Align(s.Start), s.MinWidth(0),
+								s.Padding(2, 4), s.Radius(6), s.Hover(s.Background(hoverColor))).Children(func() {
+								ui.Text(gitGraphGlyphs(row)).Style(s.Width(40), s.NoShrink(true),
+									s.Font("monospace"), s.FontSize(10), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+								ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(0)).Children(func() {
+									ui.ButtonBase().Label(Tf("Open commit %s", c.ShortHash)).
+										Style(s.Of(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center), s.Justify(s.Start),
+											s.Padding(1, 2), s.Radius(4),
+											s.Hover(s.TextColor(s.Palette.Text)))).
+										OnClick(func() { a.gitSelectCommit(tv, c.Hash) }).Children(func() {
+										ui.Text(c.ShortHash+" "+c.Subject).Style(s.FontSize(12), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
+									})
 									meta := fmt.Sprintf("%s · %s", c.Author, c.Date.Format("2006-01-02 15:04"))
 									if len(c.Refs) > 0 {
 										meta = strings.Join(c.Refs, ", ") + " · " + meta
 									}
-									ui.Text(meta).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Wrap(true))
+									ui.Text(meta).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
 								})
 							})
 						}

@@ -156,7 +156,6 @@ func (a *App) workspaceDialog() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
 				ui.Column().Style(surfaceCard(12, 12), s.Width(s.Fill), s.Gap(8)).Children(func() {
 					ui.Text(T("Open an existing project")).Style(s.FontWeight(s.Semibold))
-					ui.Text(T("Choose a folder on the host and add it to the workspace list.")).Style(smallMuted)
 					ghostPillButton("Open folder…").Disabled(a.wsBusy.Get).OnClick(func() {
 						a.wsDialogOpen.Set(false)
 						a.dirReturnWS = false
@@ -166,7 +165,7 @@ func (a *App) workspaceDialog() {
 				})
 				ui.Column().Style(surfaceCard(12, 12), s.Width(s.Fill), s.Gap(8)).Children(func() {
 					ui.Text(T("Clone repository")).Style(s.FontWeight(s.Semibold))
-					ui.TextInput(a.wsCloneURL).Placeholder(T("https://github.com/org/repo.git")).
+					ui.TextInput(a.wsCloneURL).Placeholder(T("https://host/org/repo.git")).
 						Label(T("Repository URL")).Style(s.Width(s.Fill))
 					a.workspaceParentField("Clone into (optional)", a.wsCloneParent,
 						"Home directory", "Browse clone parent folder", dirModeWsCloneParent)
@@ -344,7 +343,7 @@ func (a *App) workspaceOpenInDialog() {
 				return
 			}
 			if len(a.wsOpenTargets) == 0 {
-				ui.Text(T("No external editors were detected on the host.")).Style(smallMuted)
+				ui.Text(T("No editors detected.")).Style(smallMuted)
 			}
 			ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 				for _, target := range a.wsOpenTargets {

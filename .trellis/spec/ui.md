@@ -48,12 +48,14 @@ Local 显式传入带平台引号的 agy hook 命令。
   区分画布、外框、卡片与浮层，配 1 DIP 细描边、仅浮层投影和
   低饱和语义 tint；行内卡片与按钮保持扁平，不给每个区域都铺
   同一种灰卡片或柔和阴影。
-- 五套 Amate 风格方案（GitHub Dark 默认、Tokyo Night、
-  Catppuccin Mocha、Gruvbox Dark、GitHub Light）由
-  `themeForScheme(sc, density)` 生成 `ui.Theme`；`ApplyTheme` 即时
-  更新全局 token、`Context.SetTheme` 并 bump `themeKey` 重建视图；
-  侧栏底栏日/月图标保留为暗/亮快捷切换（GitHub Dark/GitHub Light），
-  完整五套与字号/密度在 Settings → Appearance。
+- 五套 Amate 自有配色方案（`graphite` 默认、`midnight`、`dusk`、
+  `amber`、`paper`）由 `themeForScheme(sc, density)` 生成 `ui.Theme`；
+  `ApplyTheme` 即时更新全局 token、`Context.SetTheme` 并 bump
+  `themeKey` 重建视图；侧栏底栏日/月图标保留为暗/亮快捷切换
+  （`graphite`/`paper`），完整五套与字号/密度在 Settings →
+  Appearance。旧持久化键（`dark`/`light` 及早期品牌键）在
+  `internal/config` 与 `findThemeScheme` 中静默归一化为上述规范键，
+  已有配置无需迁移。
 - 表面阶梯：暗色画布 `#0d1117`、chrome `#090c10`、raised
   `#2c3035`、popover `#25292e`；亮色画布与 chrome 为白色、raised
   `#f6f6f6`、popover 白色。标题栏、侧栏、图标轨、检查器外壳用
@@ -145,7 +147,7 @@ Local 显式传入带平台引号的 agy hook 命令。
   原因并提供 `Retry`；会话列表刷新失败在侧栏显示实际错误详情并在
   后续成功刷新后清除。新建会话错误仍在弹窗内持久显示与重试。
 - 首启卡（`firstRunCard`）：主机名/URL/Token 表单 + Connect &
-  Save + “Use localhost (127.0.0.1:7777)”；错误摘要内联，
+  Save + “Use local daemon”；错误摘要内联，
   技术细节默认折叠（`safeDetail` 仅给安全原因，暴露
   userinfo/query 的 URL 与令牌绝不上屏）。卡片位于全高可滚动
   容器内并垂直/水平居中，窄屏仍可滚动到全部操作。
@@ -186,8 +188,8 @@ Local 显式传入带平台引号的 agy hook 命令。
 - **SSH 主机元数据**：仅在用户点击 `Discover SSH hosts` 时读取
   宿主 OpenSSH 配置（256 KiB 常规文件上限）的 `Host`/`HostName`/`User`/`Port`，跳过通配符、
   否定模式、`Match` 与 `Include`，不读取密钥文件、不访问网络；
-  发现的记录单独持久化（最多 64 条）并在列表中提供
-  `Fill connection form`，只预填主机名并保存 `pendingSSH` 元数据，
+  发现的记录单独持久化（最多 64 条）并以扁平悬停行（不嵌套卡片）
+  在列表中提供 `Fill connection form`，只预填主机名并保存 `pendingSSH` 元数据，
   **不会自动连接或保存主机**；真实保存连接后把
   `HostConfig.LastDiscovery` 作为只读展示信息关联到该主机。读取
   失败只显示通用提示，不回显路径。移动端该能力不可用。
@@ -218,7 +220,7 @@ Local 显式传入带平台引号的 agy hook 命令。
 区归属左侧栏**（状态点+主机名+Connect+Refresh 图标，桌面端
 Local 已连接时合并为单行、远程时置顶切换行），标题栏不重复；`+` 新建会话为顶栏唯一入口
 （宽屏 Sessions 分区头不重复，仅手机抽屉保留）；空工作区（在线
-且未选中会话）显示“Choose a session, or create a new one.”，
+且未选中会话）显示“No session selected.”，
 并在在线时直接列出最多 3 个 Recent conversations（点击选中会话）
 与 Workspaces 快捷入口（点击以该工作区目录打开 New session）；
 Offline/Setup 卡替换整个工作区容器。侧栏底部 36 DIP
@@ -468,19 +470,21 @@ slot 重新加载可见 pane。
   `internal/config`（`config.json`），重启后完整恢复。
 - **Connections**：置顶只读 `Local (This Machine)`，已保存 LAN
   主机支持添加/编辑/删除/连接（`Active` 仅由 `connectedURL` 判
-  定）与 `Test` 健康检查；测试结果按主机名回显 `Connected · N ms`
+  定）与 `Test` 健康检查；Connect/Test、复制/编辑/删除图标按钮均
+  为 ≥32 DIP，动作组空间不足时整体换行而不挤压主机名；测试结果按主机名回显 `Connected · N ms`
   （附真实延迟）或失败详情，不暴露令牌；删除主机会清理该端点的
   上次工作目录记忆。其下依次是出站代理、SSH 主机元数据与设备
-  保护卡片（见“连接状态机与 Local 模式”）；`Advanced` 折叠区
+  保护卡片（见“连接状态机与 Local 模式”）；代理/发现/保护/关于等
+  次级操作统一使用带边界的 ≥32 DIP 按钮；`Advanced` 折叠区
   默认收起，包含外部编辑器/
   文件管理器命令、`Open at login`、`Keep server running after quit`
   与 `Server administration`（主机信息含 daemon 版本、重启/测试本地
   daemon）。
-- **Appearance**：五套持久化主题 `github-dark`（默认）、
-  `tokyo-night`、`catppuccin-mocha`、`gruvbox-dark`、
-  `github-light`，每张主题卡带色块预览；点击即时调用
+- **Appearance**：五套持久化主题 `graphite`（默认）、
+  `midnight`、`dusk`、`amber`、`paper`，每张主题卡带色块预览与
+  中性名称（不展示外部品牌或说明段落）；点击即时调用
   `Context.SetTheme`、更新全局颜色/终端底色并重建 UI，同时原子
-  写盘（兼容旧 `dark`/`light`）。界面字号 12–18（默认 14）、
+  写盘（兼容旧 `dark`/`light` 及早期品牌键）。界面字号 12–18（默认 14）、
   密度 `compact`/`comfortable`/`spacious`（默认 comfortable，
   行高/控件内边距/卡片间距按密度切换）均用 `ui.SegmentedBase`
   单选组渲染为可换行分段（保留方向键/Home/End 与无障碍
@@ -587,13 +591,19 @@ slot 重新加载可见 pane。
   `ArchiveSession` 是可逆地从默认侧栏隐藏，仍可在 `Past conversations`
   搜索、打开并 `Restore to sidebar`；当前 API/UI 没有永久删除对话转录
   的操作，停止、关闭视图和归档都不得删除 `sessions/<id>` 数据。
-  只读历史页脚提供 `New conversation with summary`：打开
+  只读历史页脚以独立卡片呈现说明与操作行（按钮均 ≥32 DIP）：打开
   新建会话对话框并预填从已保存 User/Assistant 转录生成的可编辑摘要
   （最多最近 8 段，随当前界面语言生成），可修改摘要、名称、目录与
   agent；创建新会话时摘要只进入新会话的未发送 composer 草稿，绝不
-  自动调用 prompt，原会话继续保留为只读历史。Pi 与 Agy 都可原地恢复
-  时优先 `Continue conversation`，摘要交接保留为无法恢复时的回退路径，
-  两者不会混淆。历史对话框正在加载或加载失败时
+  自动调用 prompt，原会话继续保留为只读历史。若原会话存在未发送
+  草稿，摘要会附上 `Unsent draft from the original conversation:`
+  段以保留草稿内容。Pi 与 Agy 都可原地恢复时优先
+  `Continue conversation`，摘要交接保留为无法恢复时的回退路径，
+  两者不会混淆。pi 空会话可原地恢复；有历史但 native context 缺失的
+  409（`client.IsNativeContextMissing` 分类）不再显示原始 HTTP/POST
+  错误或重复 Retry 死循环，而是记录会话级上下文缺失状态、保留转录
+  与草稿、隐藏 `Continue conversation` 并显示本地化恢复说明，将
+  `New conversation with summary` 提升为主操作。历史对话框正在加载或加载失败时
   不显示“没有历史”空态，只呈现错误与 Retry。`Ctrl/Cmd+K` 与
   `Ctrl/Cmd+Shift+P` 打开命令面板，过滤并执行动作、设置分区/setting
   跳转（打开对应设置页签）和会话跳转；从 Settings 执行非设置命令时
@@ -660,10 +670,10 @@ slot 重新加载可见 pane。
   下次启动跳过自动检查；自动检查失败保持静默，手动检查失败
   显示错误并允许重试。
 - **About**：显示 `Amate 0.2.16`（与 CLI/MCP 共享
-  `internal/version.Number` 常量）、主机 OS/arch、home、daemon
-  workspace root、经 `connHost` 脱敏的 `Daemon: host:port — healthy`
-  状态、连接模式、当前偏好摘要与项目链接
-  `https://github.com/Mintpix/Amate`；不展示任何令牌或完整 URL。
+  `internal/version.Number` 常量）、主机 OS/arch、经 `connHost` 脱敏的
+  `Daemon: host:port — healthy` 状态、精简的连接模式（`Connection:
+  Local`/`Connection: LAN`）与当前偏好摘要；不展示 home 目录、daemon
+  workspace root、外部品牌链接、任何令牌或完整 URL。
   `Restore defaults` 为二次确认（先出现 `Confirm reset` / `Cancel`
   警告条），确认后调用 `Store.ResetPreferences` 重置主题、密度、
   字体、聊天/侧栏/代理偏好与路径覆写并显示 `Defaults restored`，
@@ -671,12 +681,13 @@ slot 重新加载可见 pane。
   与 `LastCwds`；未发送草稿与 `ReadSeqs` 阅读位置也在重置时保留。
 - **真实交互截图**：`AMATE_SCREENSHOT_DIR` 驱动
   `TestRenderScreenshots`、`TestRenderChatShotsV027`、
-	`TestRenderFullShots`、`TestRenderSettingsV0210Shots` 与
+	`TestRenderFullShots`、`TestRenderNode1To5Shots`、`TestRenderSettingsV0210Shots` 与
   `TestRenderFeatureGapShots`，全部经真实
   `NewApp`/`View→Start`/`SetBackend` 生命周期与真实点击生成
   （桌面 Local、目录浏览器、Settings 七分区桌面/平板/390 手机
   全量、主题 swatches、连接延迟、二次确认、运行状态/复制反馈、
-  Tokyo Night 工作台、Chatbox 与运行时诊断、终端、Files/Markdown、
+  Midnight 工作台、Chatbox 与运行时诊断、斜杠命令菜单（桌面/390 手机）、
+  Pi 默认终端与 Terminal actions 菜单、Files/Markdown、
 	Git/Patch、Brief 读写、Needs you 多项、只读历史、worktree 清理、
   new-session worktree 表单（桌面/平板/390 手机，含长路径与展开的
   worktree 选项）、命令面板与 Past conversations、平板
@@ -732,8 +743,11 @@ slot 重新加载可见 pane。
   `Replace`/`Cancel transfer`，只有用户点击 Replace 才覆盖。移动端没有宿主文件
   选择器时不显示失效的上传/下载入口。刷新、断开连接、切换连接代次和 App.Close
   会取消本地传输与回环转发控制；仍活跃的上传由拥有它的 Backend 发出取消请求。
-  Files 面板另有 Loopback port forwards 区，配置主机侧目标端口与本地回环端口，
-  显示 probing/active/retrying/stopped 状态和非敏感错误，可停止或移除转发。
+  传输行显示进度条与本地化状态徽标（不再输出原始 active/conflict），操作按钮 ≥32 DIP。
+  `Port forwards` 是文件树下方的折叠区（默认收起，标题旁带活动数量徽标），
+  展开后显示 Loopback port forwards 面板：配置主机侧目标端口与本地回环端口，
+  以卡片显示 probing/active/retrying/stopped 的本地化徽标、地址与非敏感错误，
+  并以 ≥32 DIP 按钮停止或移除转发。上传入口位于文件树工具栏，无活动传输时不占位。
 - **Patch/Diff**：`patchView` 共用——`editor.ParsePatch` 逐文件
   出 hunks 时挂 `editor.DiffView`（unified，多文件各自挂标题），
   否则回退深色等宽文本。
@@ -766,18 +780,25 @@ slot 重新加载可见 pane。
 ## 终端工作区（`term.go`、`term_desktop/mobile.go`）
 
 - 每会话 `TerminalWorkspace`（模式 0/1、标签、活动键）；切换
-  不重建另一侧。agy 挂 `StreamSessionPTY`，pi 经 `CreateTerminal`
-  并先查 `ListTerminals` 复用；创建/重启 Workspace Shell 显式传入
-  会话 `Cwd`。
-- **上下文工具栏**：活动标签下显示上下文条，区分 `agy session PTY`
-  与 `Workspace Shell`、等宽 cwd、`Copy`/`Copied`、`Paste`、
-  `Clear`、`Restart`（仅 Workspace Shell）；操作按钮触控目标
-  ≥30 DIP 且工具栏可横向滚动；纯 Go 渲染器下
-  Copy/Paste 通过 emulator 文本与剪贴板工作，桌面渲染器调用
-  Terminal 插件 `Text()`/`Paste()`。
+  不重建另一侧。agy 挂 `StreamSessionPTY`；pi 会话切换到终端时
+  默认进入受限 `Kind=pi` 交互式 Pi 终端：daemon 解析配置的 Pi
+  可执行文件并在会话 `cwd` 启动普通交互 TUI（不传 `--session-id`，
+  避免与同一会话的 `pi --mode rpc --session-id` 进程并发写 JSONL）；
+  UI 先查 `ListTerminals` 复用同会话的活动 Pi/Shell 终端，`+ Shell`
+  显式请求 `Kind=shell`，创建/重启均显式传入会话 `Cwd` 并保留标签
+  的 Kind。
+- **上下文工具栏**：活动标签下只显示紧凑上下文条：模式徽标
+  （`agy session PTY`、`Pi`、`Workspace Shell`）、单行省略的等宽
+  cwd 与一个 ≥32 DIP 的 `More`/`Terminal actions` 溢出入口；不再
+  平铺 `Copy`/`Find`/`Paste`/`Clear`/交接/`Split`/`Restart`。点击溢出
+  入口按需展开操作区，包含 `Copy`/`Copied`、`Find`、`Paste`、
+  `Clear`、`Hand off to chat`、`Split` 与适用于非会话 PTY 的
+  `Restart`。纯 Go 渲染器下 Copy/Paste 通过 emulator 文本与剪贴板
+  工作，桌面渲染器调用 Terminal 插件 `Text()`/`Paste()`。
 - 标签条复用 `pane_header_bar` 样式并增高到 36 DIP 以容纳手机触控：
-  活跃标签 raised 芯片+绿点，`Shell`/`Shell #N` 命名，标签按钮和
-  `×`（`Close <名>`）与 `+ Shell` 均为 ≥30 DIP 目标。
+  活跃标签 raised 芯片+绿点，`Pi`、`agy PTY`、`Shell`/`Shell #N` 命名，
+  标签按钮和 `×`（`Close <名>`，如 `Close Pi`）与 `+ Shell` 均为
+  ≥32 DIP 目标。
 - 纯 Go 渲染器（termemu）用于 Android/iOS/无头；桌面仅在
   `SetLiveWindow(true)` 且插件可用时挂 libghostty-vt，否则回退。
   桥接 Conn 带 `Resize`；输入 FIFO 单协程、尺寸最新值通道、
@@ -787,7 +808,7 @@ slot 重新加载可见 pane。
   终端失败通过带 Retry 的持久 `actionErr` 显示，不静默吞错。
   软键条（`Esc`/`Tab`/`Ctrl`/方向键/`Home`/`End`/`PgUp`/`PgDn`/`Ctrl-C`/
   `Ctrl-D`/`Ctrl-L`/`Ctrl-U`/`Ctrl-W`/`Ctrl-Z`/`Enter`/`Backspace`）保持
-  ≥30 DIP 触控高度并支持横向滚动；`Ctrl` 为粘滞修饰键，输入单个字母后
+  ≥32 DIP 触控高度并支持横向滚动；`Ctrl` 为粘滞修饰键，输入单个字母后
   发送对应控制字符并自动复位。纯 Go 终端支持有界 Kitty/OSC 1337 图形
   （最多 8 张、单张 ≤512 KiB）并以解码缩略图显示，提供 Clear images；
   支持 DEC 鼠标模式/上报编码与指针拖选单元格复制（`SelectionText`）；
@@ -804,8 +825,9 @@ slot 重新加载可见 pane。
   条以及失败后的 Handoff failed + Dismiss 条；取消或准备失败则原样
   回滚且不覆盖草稿/图片。
   terminal→chat 捕获终端尾 40 行与 cwd 追加到未发送草稿（保留原草稿），
-  不自动发送且不关闭终端；chat→terminal 复用已有终端、创建 workspace
-  shell 或为 agy 挂载会话 PTY 后切到终端模式，成功后保留草稿与图片。
+  不自动发送且不关闭终端；chat→terminal 复用已有终端、为 Pi 创建/
+  复用 Pi 终端、为其它会话创建 workspace shell 或为 agy 挂载会话 PTY
+  后切到终端模式，成功后保留草稿与图片。
   回归测试 `TestPhoneTerminalControlsHaveComfortableTargets` 与
   `TestCodeSurfacesWrapLongLines` 覆盖手机终端目标与代码换行。
 
@@ -819,9 +841,13 @@ slot 重新加载可见 pane。
   侧校验并拒绝选项式参数。History 还显示纯 Go 计算的提交图（最多
   500 行、12 条 lane 的合并/分支连接符），支持按 subject/hash/ref、
   author 或 `YYYY-MM-DD` 日期过滤，以及从 30 条起按 30→500 增量加载并
-  去重合并，选择提交仍打开详情与逐文件 patch。
-- **运行配置**：Git 面板顶部列出仓库声明与 Git 本地覆盖的运行配置，
-  显示 Repo/Local 与 Unapproved/Trusted 徽标及实际命令/cwd/超时；
+  去重合并，选择提交仍打开详情与逐文件 patch。History 过滤框占位文案精简，
+  列表上方以弱化的 `Showing N commits` 与紧凑 `Load more commits` 行提供分页
+  （不再使用整宽主按钮），提交行采用 40 DIP 图列 + 单行主题省略号 +
+  弱化作者/日期元数据的扁平行。
+- **运行配置**：Git 面板顶部以单一扁平卡片列出仓库声明与 Git 本地覆盖的运行配置
+  （标题旁动态数量徽标），行内显示 Repo/Local 与 Unapproved/Trusted 徽标、
+  实际命令/cwd/超时以及 `Run <name>` 按钮，不把每条配置再套成嵌套卡片；
   点击运行先显示确认面板（精确命令、cwd、来源与可选信任开关），绝不
   自动执行。执行结果面板显示退出码、超时/取消/截断标记与有界输出并
   可关闭；运行中可取消，`stopWork`/连接代次重置/`App.Close` 会取消活动
@@ -830,12 +856,19 @@ slot 重新加载可见 pane。
   teardown；新 worktree 复制匹配文件并运行 setup，移除前运行 teardown，
   失败时保留 checkout 并提供 Remove without teardown。移除预览显示未提
   交文件、未合并提交数与 teardown 状态。
-- **聊天补全与历史分页**：输入 `/` 补全内置斜杠命令，`@` 基于会话根目录
-  文件树补全并点击插入；Past conversations 搜索提交给 daemon
+- **聊天补全与历史分页**：输入 `/` 打开有界纵向斜杠命令菜单
+  （`/new` `/worktree` `/history` `/clear` `/terminal` `/files` `/git`
+  `/diff` `/brief` `/settings` `/stop` `/help`，行高 ≥32 DIP，最大高度
+  200 DIP 可滚动，390×600 仍可用）；命令在本地执行并清空 composer，
+  绝不把命令文本发给代理。菜单支持 `↑`/`↓` 选择、`Enter`/`Tab`
+  执行、`Esc` 关闭以及鼠标/触控点击；`@` 仍基于会话根目录文件树
+  补全（保持连接代次与活动会话守卫、最多 12 项）并按光标位置插入。
+  Past conversations 搜索提交给 daemon
   `/sessions?include_stopped=1&q=&limit=&offset=` 并支持 Load more 分页。
 - **终端查找/分屏与偏好**：终端模式下的工具栏 Find、桌面/手机顶栏 Find 与
-  `Cmd/Ctrl+F` 均打开活动终端标签的查找条，按行匹配 Previous/Next 并显示计数与
-  No matches，Esc 关闭并清空查找状态；切换到聊天或其它会话时清除隐藏的终端查找。
+  `Cmd/Ctrl+F` 均打开活动终端标签的查找条（亦可从 `Terminal actions` 菜单进入
+  `Find`），按行匹配 Previous/Next 并显示计数与 No matches，Esc 关闭并清空查找状态；
+  切换到聊天或其它会话时清除隐藏的终端查找。
   Split 并排显示前两个终端标签；Appearance 新增终端 shell、字体族、Option as Meta 与
   copy-on-select，持久化到 `internal/config` 并传给新终端/已打开桌面终端。
 - **可重绑定快捷键**：Shortcuts 页用 MyGo `ShortcutRecorder` 录制 8 个全局
@@ -877,20 +910,25 @@ slot 重新加载可见 pane。
 50 条分页截断侧栏；失败/不完整刷新不会驱逐现有会话行。
 `SearchSessions`（历史搜索）额外带 `include_archived=1`；另有
 `ResumeSession("id")` 与 `ArchiveSession(id, archived)`。
+`IsNativeContextMissing(err)` 仅匹配 409 且响应体含缺失上下文标识的
+`*HTTPError`，供 UI 将恢复失败转为摘要续接路径。
 - **对话生命周期与恢复**：侧栏默认列表来自
 `ListConversations`，重启后的已停止会话仍显示并可直接点击打开为
 只读历史（不依赖 Past conversations）；`interrupted` 的 pi 会话与
 已捕获 `native_conversation_id` 的 agy 会话在只读页脚展示重启/停止
 说明并提供 `Continue conversation` 调用 `ResumeSession` 原地恢复；
-pi 原生上下文缺失或 agy 没有 conversation ID 时恢复请求会得到明确的
-409 错误并提示改用摘要新建。所有只读历史（包括 pi 恢复失败回退）在
+pi 空会话可直接恢复，有历史但原生上下文缺失或 agy 没有 conversation ID
+时恢复请求得到 409；UI 对 `IsNativeContextMissing` 分类的 409 显示本地化
+恢复说明（不输出原始 HTTP/POST 或重复 Retry 死循环），保留转录与草稿、
+隐藏 Continue 并将 `New conversation with summary` 提升为主操作。所有只读历史（包括 pi 恢复失败回退）在
 历史事件回放完成后提供 `New conversation with summary`：从末尾向前
 只取最近 8 段有效 User/Assistant 转录（单段最多 1200 个 UTF-8 rune，
 不复制整段超长消息）生成当前界面语言的可编辑摘要，仅预填新会话草稿
 而不自动发送、不修改原会话。摘要弹窗由独立 handoff 模式控制（清空
 摘要文本不会隐藏编辑框），历史回放成功前不会显示摘要按钮，直接调用
 也会提示仍在加载；创建请求期间继续编辑的摘要文本在请求完成时捕获为
-新会话草稿。窄屏下历史页脚按钮自动换行，`Continue conversation` 与
+新会话草稿（若原会话有未发送草稿，摘要附上 `Unsent draft from the original
+conversation:` 段）。窄屏下历史页脚按钮自动换行，`Continue conversation` 与
 摘要交接都保持在视口内可点击；
 已归档会话只在 `Past conversations` 可见，打开后可
 `Restore to sidebar`。已停止行关闭按钮为 `Archive conversation`
@@ -934,9 +972,13 @@ stopped 行；草稿继续持久化，Continue 恢复会话时回填同一草稿
   fragment）/令牌控制字符后填入表单字段，不自动拨号、不在错误中回显
   剪贴板或令牌。桌面 Local 卡片（仅当前连接为内置 Local 时）展示
   `HostInfo.addresses` 推导的候选 `http://<addr>:7777`，并提供
-  `Copy amated command`：显式点击生成一次性随机令牌并只复制
+  `Copy amated command` 默认不显示在连接页：桌面 Local 卡片只保留
+  中性名称与连接操作，不自动渲染本机 LAN 地址、候选 URL 或监听
+  命令教程；`Advanced → Server administration` 中保留按需的
+  `Copy amated command`，显式点击才生成一次性随机令牌并只复制
   `amated --addr 0.0.0.0:7777 --token <随机值>` 到剪贴板（不持久化、
-  不写日志、不显示在界面）。切换主机时 `beginWith` 重置
+  不写日志、不显示在界面）。首启卡只提供中性 `Use local daemon`
+  操作，不展示示例局域网地址。切换主机时 `beginWith` 重置
   `eventsLive`/`eventsDisabled`/`eventsForGen`/`loopGen`、取消旧流
   context、清空旧会话与草稿视图，旧代回调因 `live(gen)` 失败被丢弃，
   新主机的上次会话和草稿按端点身份恢复；测试覆盖流隔离、草稿/会话
@@ -970,8 +1012,9 @@ stopped 行；草稿继续持久化，Continue 恢复会话时回填同一草稿
   `http://192.168.x.x:7777`/`http://10.x.x.x:7777` 等局域网明文连接
   已被放行。该策略允许全部明文 HTTP 目标（含局域网），因此 Bearer
   令牌也以明文传输，只应在可信局域网使用；以上是构建产物 manifest/
-  资源静态验证，不等同于真机运行验证。APK 携带 `arm64-v8a`、
-  `armeabi-v7a`、`x86_64` 三个 ABI，没有 libghostty-vt；Android 终端
+  资源静态验证，不等同于真机运行验证。APK 只携带 `arm64-v8a` 一个 ABI
+  的 `libmygoapp.so`（`mygo.json` 的 `android.abis` 为 `["arm64"]`，不含
+  `armeabi-v7a` 与 `x86_64`），没有 libghostty-vt；Android 终端
   使用纯 Go `internal/termemu`。
 - **macOS**：原生 CI（`.github/workflows/macos-tests.yml`）执行
   `go build ./...`、完整 `go test -count=1 ./...`、daemon race 测试，

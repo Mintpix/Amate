@@ -66,8 +66,6 @@ func (a *App) quitDialog() {
 			a.quitPrompt.Set(false)
 		})
 		ui.Text(a.quitReason).Style(s.FontSize(13), s.Wrap(true))
-		ui.Text(T("Quitting ends active client work on this device. The daemon keeps running as its own process.")).
-			Style(smallMuted)
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Justify(s.End), s.Wrap(true),
 			s.Padding(4, 0, 0, 0)).Children(func() {
 			ghostButton("Cancel").Style(s.Of(ghostStyle, s.MinHeight(32))).

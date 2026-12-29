@@ -90,6 +90,21 @@ func (e *HTTPError) IsUnauthorized() bool {
 	return e.Status == http.StatusUnauthorized || e.Status == http.StatusForbidden
 }
 
+// IsNativeContextMissing reports a 409 from resume when the agent's
+// native conversation context cannot be found or is empty despite saved
+// history. Callers should offer an explicit recovery path instead of a
+// dead-end retry.
+func IsNativeContextMissing(err error) bool {
+	var he *HTTPError
+	if !errors.As(err, &he) || he.Status != http.StatusConflict {
+		return false
+	}
+	body := strings.ToLower(strings.TrimSpace(he.Body))
+	return strings.Contains(body, "native agent context is missing") ||
+		strings.Contains(body, "context is missing") ||
+		strings.Contains(body, "has no messages")
+}
+
 func (c *Client) doJSON(ctx context.Context, method, path string, reqBody, out any) error {
 	return c.doJSONWithHTTP(ctx, c.httpClient(), method, path, reqBody, out)
 }

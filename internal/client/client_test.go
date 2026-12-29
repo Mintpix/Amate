@@ -14,6 +14,25 @@ import (
 	"amate/internal/protocol"
 )
 
+func TestIsNativeContextMissing(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"nil", nil, false},
+		{"other-409", &HTTPError{Status: http.StatusConflict, Body: "session is still live"}, false},
+		{"normal-409", &HTTPError{Status: http.StatusConflict, Body: "conversation cannot be resumed: native agent context is missing: pi native context for this conversation was not found"}, true},
+		{"empty-messages", &HTTPError{Status: http.StatusConflict, Body: "conversation cannot be resumed: native agent context is missing: pi session \"s-1\" has no messages"}, true},
+		{"not-http", errors.New("native agent context is missing"), false},
+	}
+	for _, tc := range cases {
+		if got := IsNativeContextMissing(tc.err); got != tc.want {
+			t.Fatalf("%s: IsNativeContextMissing=%v want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestClientRESTAndAuth(t *testing.T) {
 	const tok = "lan-secret"
 	var gotAuth string

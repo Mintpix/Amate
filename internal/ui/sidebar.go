@@ -72,10 +72,10 @@ func (a *App) sidebarFooter() {
 		ui.ButtonBase().Label(T("Toggle theme")).Style(ghostIconStyle).Tooltip(T("Toggle theme")).
 			OnClick(func() {
 				if a.darkMode.Peek() {
-					a.applyTheme("light", "github-light")
+					a.applyTheme(config.ThemePaper, config.ThemePaper)
 					return
 				}
-				a.applyTheme("dark", "github-dark")
+				a.applyTheme(config.ThemeGraphite, config.ThemeGraphite)
 			}).Children(func() {
 			ui.Dynamic(func() {
 				if a.darkMode.Get() {
@@ -301,7 +301,7 @@ func (a *App) workspacesSection() {
 			ui.DynamicOn(a.sessionsVer.Get, func(_ int) {
 				ws := a.workspaceList()
 				if len(ws) == 0 {
-					ui.Text(T("No workspace folders yet. Add one to group sessions.")).Style(smallMuted)
+					ui.Text(T("No workspace folders yet.")).Style(smallMuted)
 					return
 				}
 				owned := make([][]protocol.SessionInfo, len(ws))

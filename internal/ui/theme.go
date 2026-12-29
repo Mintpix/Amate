@@ -5,9 +5,9 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// Amate design tokens. The default GitHub Dark palette uses #0d1117
-// as its terminal surface; the light theme pairs with GitHub Light.
-// See .trellis/research/ui-design-tokens.md for derivations.
+// Amate design tokens. Graphite uses #0d1117 as its terminal surface;
+// Paper is the light counterpart. See .trellis/research/ui-design-tokens.md
+// for derivations.
 var (
 	darkBg       = s.Hex("#0d1117")
 	darkChrome   = s.Hex("#090c10")
@@ -36,13 +36,12 @@ var (
 	lightRing     = s.Hex("#5f5f62")
 )
 
-// Theme scheme definitions. The GitHub pair keeps the original Amate
-// derivations; the extra presets are complete surfaces/state sets so
-// switching live recolors every chrome, dialog and status token.
+// Theme scheme definitions. Each preset carries a complete surface and
+// state set so switching live recolors every chrome, dialog and status
+// token.
 type themeScheme struct {
 	Key           string
 	Label         string
-	Desc          string
 	Dark          bool
 	Bg            s.Color
 	Chrome        s.Color
@@ -71,7 +70,7 @@ type themeScheme struct {
 func themeSchemeList() []themeScheme {
 	return []themeScheme{
 		{
-			Key: "github-dark", Label: "GitHub Dark", Desc: "Amate default · neutral depth",
+			Key: "graphite", Label: "Graphite",
 			Dark: true,
 			Bg:   darkBg, Chrome: darkChrome, Popover: darkPopover,
 			Raised: darkRaised, Hover: darkHover, Selected: darkSelected,
@@ -83,7 +82,7 @@ func themeSchemeList() []themeScheme {
 			Scrollbar: s.Hex("#ffffff40"), TerminalBg: darkBg, TerminalFg: s.Hex("#c9d1d9"),
 		},
 		{
-			Key: "tokyo-night", Label: "Tokyo Night", Desc: "Storm blue · neon accents",
+			Key: "midnight", Label: "Midnight",
 			Dark: true,
 			Bg:   s.Hex("#1a1b26"), Chrome: s.Hex("#16161e"), Popover: s.Hex("#24283b"),
 			Raised: s.Hex("#1f2233"), Hover: s.Hex("#ffffff0c"), Selected: s.Hex("#ffffff15"),
@@ -95,7 +94,7 @@ func themeSchemeList() []themeScheme {
 			Scrollbar: s.Hex("#ffffff40"), TerminalBg: s.Hex("#16161e"), TerminalFg: s.Hex("#c0caf5"),
 		},
 		{
-			Key: "catppuccin-mocha", Label: "Catppuccin Mocha", Desc: "Soft pastel dark",
+			Key: "dusk", Label: "Dusk",
 			Dark: true,
 			Bg:   s.Hex("#1e1e2e"), Chrome: s.Hex("#181825"), Popover: s.Hex("#2b2d40"),
 			Raised: s.Hex("#252638"), Hover: s.Hex("#ffffff0c"), Selected: s.Hex("#ffffff15"),
@@ -107,7 +106,7 @@ func themeSchemeList() []themeScheme {
 			Scrollbar: s.Hex("#ffffff40"), TerminalBg: s.Hex("#181825"), TerminalFg: s.Hex("#cdd6f4"),
 		},
 		{
-			Key: "gruvbox-dark", Label: "Gruvbox Dark", Desc: "Warm retro contrast",
+			Key: "amber", Label: "Amber",
 			Dark: true,
 			Bg:   s.Hex("#282828"), Chrome: s.Hex("#1d2021"), Popover: s.Hex("#3c3836"),
 			Raised: s.Hex("#32302f"), Hover: s.Hex("#ffffff0c"), Selected: s.Hex("#ffffff15"),
@@ -119,7 +118,7 @@ func themeSchemeList() []themeScheme {
 			Scrollbar: s.Hex("#ffffff40"), TerminalBg: s.Hex("#1d2021"), TerminalFg: s.Hex("#ebdbb2"),
 		},
 		{
-			Key: "github-light", Label: "GitHub Light", Desc: "Primer light · soft canvas",
+			Key: "paper", Label: "Paper",
 			Dark: false,
 			Bg:   lightBg, Chrome: lightChrome, Popover: lightPopover,
 			Raised: lightRaised, Hover: lightHover, Selected: lightSelected,
@@ -188,7 +187,20 @@ func buildElevation(dark bool) {
 	}
 }
 
+var legacySchemeAliases = map[string]string{
+	"dark":             "graphite",
+	"github-dark":      "graphite",
+	"tokyo-night":      "midnight",
+	"catppuccin-mocha": "dusk",
+	"gruvbox-dark":     "amber",
+	"light":            "paper",
+	"github-light":     "paper",
+}
+
 func findThemeScheme(key string) (themeScheme, bool) {
+	if canonical, ok := legacySchemeAliases[key]; ok {
+		key = canonical
+	}
 	for _, sc := range themeSchemeList() {
 		if sc.Key == key {
 			return sc, true
@@ -204,7 +216,7 @@ func findThemeScheme(key string) (themeScheme, bool) {
 func applyThemeScheme(key string) (themeScheme, bool) {
 	sc, ok := findThemeScheme(key)
 	if !ok {
-		sc, _ = findThemeScheme("github-dark")
+		sc, _ = findThemeScheme("graphite")
 	}
 	chromeColor = sc.Chrome
 	popoverColor = sc.Popover
@@ -265,14 +277,14 @@ func themeForScheme(sc themeScheme, density string) *ui.Theme {
 	return &t
 }
 
-// amateDarkTheme is the default GitHub Dark scheme.
+// amateDarkTheme is the default Graphite scheme.
 func amateDarkTheme() *ui.Theme {
-	sc, _ := findThemeScheme("github-dark")
+	sc, _ := findThemeScheme("graphite")
 	return themeForScheme(sc, "comfortable")
 }
 
-// amateLightTheme returns the GitHub Light scheme.
+// amateLightTheme returns the Paper scheme.
 func amateLightTheme() *ui.Theme {
-	sc, _ := findThemeScheme("github-light")
+	sc, _ := findThemeScheme("paper")
 	return themeForScheme(sc, "comfortable")
 }

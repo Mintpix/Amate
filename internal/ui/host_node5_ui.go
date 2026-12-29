@@ -103,11 +103,22 @@ func (a *App) saveAutoLock() {
 	a.cfgSave(func(store *config.Store) error { return store.SetAutoLockMinutes(n) })
 }
 
+func settingsSecondaryButton(label string) ui.Element {
+	label = T(label)
+	return ui.ButtonBase().Label(label).Style(s.Of(ghostStyle,
+		s.MinHeight(32), s.Padding(5, 12), s.Radius(8),
+		s.AlignSelf(s.Start), s.TextColor(s.Palette.Text),
+		s.Background(chromeColor), s.BorderWidth(1), s.BorderColor(borderColor),
+		s.Hover(s.Background(hoverColor), s.BorderColor(s.Palette.Accent)),
+	)).Children(func() {
+		ui.Text(label).Style(s.SingleLine(true))
+	})
+}
+
 func (a *App) settingsProxy() {
 	a.anchorBlock("outbound-proxy", func() {
 		ui.Column().Style(surfaceCard(14, 14), s.Width(s.Fill), s.Gap(8)).Children(func() {
 			ui.Text(T("Outbound proxy")).Style(s.FontSize(14), s.FontWeight(s.Semibold))
-			ui.Text(T("Applies to outbound client requests including update checks. Loopback and saved LAN hosts remain independent.")).Style(smallMuted)
 			segmentControl(a.proxyModeSel,
 				[]string{T("System proxy"), T("No proxy"), T("Manual proxy")},
 				[]string{"Proxy mode: System", "Proxy mode: None", "Proxy mode: Manual"},
@@ -122,7 +133,7 @@ func (a *App) settingsProxy() {
 			ui.Show(func() bool { return a.proxyNotice.Get() != "" }, func() {
 				ui.Text(a.proxyNotice).Style(s.FontSize(12), s.TextColor(successColor), s.Wrap(true))
 			})
-			ghostPillButton("Save proxy").OnClick(a.SaveProxySettings)
+			settingsSecondaryButton("Save proxy").OnClick(a.SaveProxySettings)
 		})
 	})
 }
@@ -131,9 +142,8 @@ func (a *App) settingsSSHDiscovery() {
 	a.anchorBlock("ssh-hosts", func() {
 		ui.Column().Style(surfaceCard(14, 14), s.Width(s.Fill), s.Gap(8)).Children(func() {
 			ui.Text(T("SSH host metadata")).Style(s.FontSize(14), s.FontWeight(s.Semibold))
-			ui.Text(T("Reads only Host, HostName, User and Port from your OpenSSH config on explicit request. Never reads keys, authenticates, connects, or saves hosts automatically.")).Style(smallMuted)
 			ui.Show(func() bool { return a.sshDiscover != nil }, func() {
-				ghostPillButton("Discover SSH hosts").Disabled(a.sshBusy.Get).OnClick(a.discoverSSHHosts)
+				settingsSecondaryButton("Discover SSH hosts").Disabled(a.sshBusy.Get).OnClick(a.discoverSSHHosts)
 			}, func() {
 				ui.Text(T("SSH discovery is unavailable on this platform.")).Style(smallMuted)
 			})
@@ -156,15 +166,15 @@ func (a *App) settingsSSHDiscovery() {
 						break
 					}
 					shown++
-					ui.Row().Style(s.Of(surfaceCard(8, 10), s.Width(s.Fill), s.Gap(8),
-						s.Align(s.Center), s.Wrap(true))).Children(func() {
-						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(0)).Children(func() {
-							ui.Text(item.Alias).Style(s.FontWeight(s.Semibold))
+					ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Wrap(true),
+						s.Padding(6, 6), s.Radius(8), s.Hover(s.Background(hoverColor))).Children(func() {
+						ui.Column().Style(s.Grow(1), s.MinWidth(120), s.Gap(0)).Children(func() {
+							ui.Text(item.Alias).Style(s.FontWeight(s.Semibold), s.Wrap(true))
 							meta := sshMetaText(&item)
-							ui.Text(strings.TrimPrefix(meta, "SSH · ")).Style(smallMuted)
+							ui.Text(strings.TrimPrefix(meta, "SSH · ")).Style(smallMuted, s.Wrap(true))
 						})
 						ghostPillButtonNamed(Tf("Fill connection form for %s", item.Alias), T("Fill connection form")).
-							Style(s.Of(ghostPillStyle, s.MinHeight(28))).
+							Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(4, 10))).
 							OnClick(func() { a.fillHostFromSSH(item) })
 					})
 				}
@@ -188,11 +198,11 @@ func (a *App) settingsDeviceProtection() {
 			})
 			ui.Show(func() bool { return a.appLockEnabled.Get() }, func() {
 				ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
-					ui.Text(T("Auto-lock after (minutes, 0 disables)")).Style(smallMuted)
+					ui.Text(T("Auto-lock (minutes, 0 = off)")).Style(smallMuted, s.Grow(1), s.MinWidth(100), s.Wrap(true))
 					ui.TextInput(a.autoLockIn).Label(T("Auto-lock minutes")).Style(s.Width(86))
-					ghostPillButton("Save auto-lock").OnClick(a.saveAutoLock)
+					settingsSecondaryButton("Save auto-lock").OnClick(a.saveAutoLock)
 				})
-				ghostPillButton("Lock now").OnClick(a.LockNow)
+				settingsSecondaryButton("Lock now").OnClick(a.LockNow)
 			})
 			ui.Show(func() bool { return a.appLockErr.Get() != "" }, func() {
 				ui.Text(a.appLockErr).Style(s.FontSize(12), s.TextColor(s.Palette.Warning), s.Wrap(true))

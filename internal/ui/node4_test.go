@@ -64,7 +64,7 @@ func TestNode4LayoutNarrowResizeAndStartupRestore(t *testing.T) {
 	a.setPaneLayout(layout)
 	layout = layout.Normalize()
 	waitUI(t, tt, func() bool {
-		return store.PaneLayout() == layout && textsHave(tt, "Workspace split ratio") && textsHave(tt, "Workspace Shell")
+		return store.PaneLayout() == layout && textsHave(tt, "Workspace split ratio") && textsHave(tt, "Pi")
 	})
 
 	tt.Resize(390, 600)

@@ -147,9 +147,13 @@ Store 串行化 seq 分配 + 文件追加，因此 `events.jsonl` 顺序始终�
   user/assistant `message`；启动 runtime 后还通过 RPC `get_state`
   （`sessionId` 等于目标 ID 且 `messageCount>0`）与 `get_messages`
   （至少一条 user 或 assistant）复核，任何失败都按缺失上下文处理。
-  agy 必须存在已记录的 conversation ID；缺失或复核失败时返回 409
-  （错误同时包装 `ErrResumeUnsupported` 与 `ErrNativeContextMissing`），
-  提示用摘要新建会话，避免静默启动空上下文。测试专用选项
+  当保存历史为空（从未产生 user/assistant/文本/工具事件）时，pi 不要求
+  原生 JSONL 已含消息：仍以 `--session-id` 启动并可原地恢复，RPC 只校验
+  `get_state.sessionId` 等于目标 ID，允许从未发言的空会话直接继续。
+  agy 必须存在已记录的 conversation ID；缺失或有历史但原生上下文复核
+  失败时返回 409（错误同时包装 `ErrResumeUnsupported` 与
+  `ErrNativeContextMissing`），提示用摘要新建会话，避免静默启动空上下文。
+  测试专用选项
   `SkipNativeContextCheck` 可绕过该检查。恢复在 Start 必须成功且验证
   通过前保持私有 `starting` 状态，不进入 `GetSession`/`ListSessions`、
   不接受订阅或 prompt；期间 runtime 事件与 conversation ID 先缓冲且
@@ -407,9 +411,14 @@ Store 串行化 seq 分配 + 文件追加，因此 `events.jsonl` 顺序始终�
 ### 终端路由（M4）
 
 - `GET /api/v1/terminals`——列出独立交互终端。
-- `POST /api/v1/terminals`——生成 shell PTY
-  （`CreateTerminalRequest`；可选 `session_id` 关联会把 cwd 默认到
-  会话的 cwd）。
+- `POST /api/v1/terminals`——创建 PTY 终端（`CreateTerminalRequest`）。
+  可选 `session_id` 关联会把 cwd 默认到会话的 cwd；可选 `kind` 仅接受
+  空、`shell` 或 `pi`（其它值返回 400）。`kind=pi` 由 daemon 解析
+  配置的 Pi 可执行文件并在会话 cwd 启动交互式 Pi（不传
+  `--session-id`，不绑定同一会话的 RPC 会话文件，设置
+  `TERM=xterm-256color`/`COLORTERM=truecolor`，默认名 `pi`，绝不接受
+  客户端 argv）；空/`shell` 保持既有 shell PTY 行为。`TerminalInfo`
+  回传 `kind`。
 - `DELETE /api/v1/terminals/{id}`——终止并移除终端。
 - `GET /api/v1/terminals/{id}/stream?after_seq=N`——SSE 终端块
   （`event: chunk`、`data: <TerminalChunk JSON>`），先重放 `seq>N`
@@ -533,8 +542,11 @@ SHA-256 指纹覆盖来源、`id`、名称、命令、`cwd` 与超时。
 
 ### 交互终端
 
-`TerminalHub` 拥有通过 `Shell` 提供的独立 shell PTY（测试覆盖；
-默认 `$SHELL`，否则 `/bin/sh`），argv 绝不经过 shell。输出流经
+`TerminalHub` 支持两种受限终端类型 `shell`（默认）与 `pi`：`shell`
+通过 `Shell` 提供独立 shell PTY（测试覆盖；默认 `$SHELL`，否则
+`/bin/sh`），`pi` 由 daemon 从当前代理路径配置解析 Pi 可执行文件并
+启动交互式 TUI（不传 `--session-id`）；两者 argv 都绝不经过 shell，
+也不接受客户端传入任意参数。输出流经
 `ptyStream`：带序列的 base64 `TerminalChunk`、单调 `Seq`、256 KiB
 重放缓冲，按整块淘汰最旧块。关闭追加一个最终 `closed: true` 空
 数据块，且幂等。
@@ -601,9 +613,13 @@ Linux 截止时间或 macOS poll 读写与取消、零字节/`EIO` EOF 处理；
 只有 drain 循环追加最终 Closed 块并关闭 master；`Close` 终止/回收
 子进程，等待 drain 完成（若读取器停滞则使读截止时间过期），只有
 从未启动的进程才直接关闭流，因此缓冲输出绝不会因流关闭竞态而丢失。
-`pi` 会话没有 PTY：客户端通过 `POST /api/v1/terminals` 并设置
-`session_id` 生成独立 shell 终端，这会把终端 `cwd` 默认到会话的
-cwd。会话 PTY 端点对非 PTY 代理返回 `ErrUnsupported`（400）。
+`pi` 会话没有会话 PTY：客户端通过 `POST /api/v1/terminals` 并设置
+`session_id`（Pi 面板另设 `kind=pi`）创建与工作区 cwd 绑定的终端。
+`kind=pi` 专用于 Pi 会话的交互式 Pi 面板，daemon 在会话 cwd 启动
+普通交互式 Pi 而不传 `--session-id`，因此不会与仍持有原生会话文件的
+`pi --mode rpc --session-id` 进程并发写同一 JSONL；需要普通 shell
+时客户端显式请求 `kind=shell`。会话 PTY 端点对非 PTY 代理返回
+`ErrUnsupported`（400）。
 
 会话 PTY 端点和终端流共享 `servePTYStream`：SSE 帧是
 `id: <seq>`、`event: chunk`、`data: <TerminalChunk JSON>`，以空行

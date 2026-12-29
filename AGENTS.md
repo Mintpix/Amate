@@ -37,14 +37,16 @@ Amate 将无头宿主守护进程（`amated`）与单代码库 MyGo 客户端配
   视图：宽屏桌面/平板分栏（侧栏 + 聊天 + 检查器）与窄屏手机（顶栏 +
   `mobile.Drawer`/`mobile.Sheet`），按视口宽度切换
   （`internal/ui.Wide`，断点 720 DIP）。实时聊天/终端工作区会挂接
-  agy 的会话 PTY 或 pi shell 终端；Windows 上 agy 与独立 shell 终端
-  统一使用纯 Go ConPTY（`CGO_ENABLED=0`），带真实交互输入、Ctrl+C 与
+  agy 的会话 PTY 或 pi 会话默认的交互式 Pi 终端（daemon 受限
+  `Kind=pi`，不在终端中复用 RPC `--session-id`）；Windows 上 agy 与
+  独立终端统一使用纯 Go ConPTY（`CGO_ENABLED=0`），带真实交互输入、Ctrl+C 与
   resize；GUI 拉起的 `pi`/`git` 子进程使用 `CREATE_NO_WINDOW`。桌面在
   真实窗口激活时使用 MyGo 的 libghostty-vt 插件，而 Android/iOS 和
   无头测试使用纯 Go `internal/termemu` 渲染器。Git 与工作区文件检查器
   在桌面、平板和手机抽屉间共享；客户端还提供 `Past conversations`
-  只读历史、`Ctrl/Cmd+K` 命令面板、后台会话系统通知（点击直达或
-  只读重开）、Settings → Agents 中安装宿主捆绑 `amate` 技能，以及
+  只读历史、`Ctrl/Cmd+K` 命令面板、聊天 `/` 本地斜杠命令菜单与 `@`
+  文件补全、后台会话系统通知（点击直达或只读重开）、Settings → Agents
+  中安装宿主捆绑 `amate` 技能，以及
   Settings → About 的应用内更新检查/签名自更新（不可自安装平台回退
   发布页）。完整契约见 `.trellis/spec/ui.md`。
 
@@ -100,8 +102,10 @@ Amate 将无头宿主守护进程（`amated`）与单代码库 MyGo 客户端配
   使用；APK 静态检查不等同于真机运行验证。构建出的 APK
   声明 `minSdk 26`、`targetSdk 36`、`compileSdk 36`，携带 INTERNET、
   ACCESS_NETWORK_STATE、POST_NOTIFICATIONS 和 FOREGROUND_SERVICE
-  权限，携带 `arm64-v8a`、`armeabi-v7a` 和 `x86_64` 三个
-  `libmygoapp.so`，没有 libghostty-vt。`compileSdk` 由 MyGo 选择，
+  权限，只携带 `arm64-v8a` 一个 `libmygoapp.so`（`mygo.json` 的
+  `android.abis` 固定为 `["arm64"]`，不构建 `armeabi-v7a` 与 `x86_64`），
+  没有 libghostty-vt；`just build-android` 与 `.github/workflows/release.yml`
+  都通过 `go tool mygo build -platform android` 继承该配置。`compileSdk` 由 MyGo 选择，
   不由本文件决定；`android.gradle` 只是镜像/超时覆盖。
 
 ## 工作流

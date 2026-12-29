@@ -159,7 +159,7 @@ func (a *App) SaveProxySettings() {
 	}
 	a.proxyErr.Set("")
 	a.proxyURLIn.Set(normalized)
-	a.proxyNotice.Set(T("Proxy settings saved. New connections use this proxy."))
+	a.proxyNotice.Set(T("Proxy saved"))
 	a.applyProxyToUpdater(mode, normalized)
 }
 
@@ -229,7 +229,7 @@ func (a *App) fillHostFromSSH(rec config.SSHHostRecord) {
 	a.hostFormToken.Set("")
 	a.hostFormErr.Set("")
 	a.pendingSSH = &rec
-	a.hostTest.Set(T("SSH metadata filled the host name. Enter the LAN amated URL and token; nothing was connected or saved."))
+	a.hostTest.Set(T("SSH metadata filled"))
 }
 
 func sshMetaText(rec *config.SSHHostRecord) string {
@@ -457,7 +457,6 @@ func (a *App) privacyCurtain() {
 		ui.Text("Amate").Style(s.FontSize(20), s.FontWeight(s.Bold))
 		ui.Show(a.appLocked.Get, func() {
 			ui.Text(T("Amate is locked")).Style(s.FontSize(15), s.FontWeight(s.Medium))
-			ui.Text(T("Unlock to view your conversations and terminals.")).Style(smallMuted)
 			ui.Show(func() bool { return a.appLockErr.Get() != "" }, func() {
 				ui.Text(a.appLockErr).Style(s.FontSize(12), s.TextColor(s.Palette.Warning))
 			})

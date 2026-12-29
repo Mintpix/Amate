@@ -1094,6 +1094,58 @@ func TestResumeRejectsMissingPiNativeContext(t *testing.T) {
 	}
 }
 
+type verifyingStub struct {
+	*stubRuntime
+	called          bool
+	requireMessages bool
+	rejectRequire   bool
+}
+
+func (s *verifyingStub) VerifyNativeContext(ctx context.Context, id string, requireMessages bool) error {
+	s.called = true
+	s.requireMessages = requireMessages
+	if s.rejectRequire && requireMessages {
+		return errors.New("unexpected required-messages verification")
+	}
+	return nil
+}
+
+// A stopped Pi session that never had a conversation message can resume
+// with identity-only verification instead of failing with "no messages".
+func TestResumeEmptyPiSessionSkipsMessageRequirement(t *testing.T) {
+	dir := t.TempDir()
+	cwd := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", t.TempDir())
+	store, err := NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := protocol.SessionInfo{ID: "s-empty-context", Name: "Empty",
+		Agent: protocol.AgentPi, Cwd: cwd, ApprovalMode: protocol.ApprovalAuto,
+		Status: protocol.StatusStopped, Interrupted: true}
+	if err := store.SaveSession(info); err != nil {
+		t.Fatal(err)
+	}
+	var stub *verifyingStub
+	mgr := NewManager(store, ManagerOptions{
+		NewPiRuntime: func(sid string, cfg PiConfig, sink EventSink) SessionRuntime {
+			stub = &verifyingStub{stubRuntime: &stubRuntime{sink: sink}, rejectRequire: true}
+			return stub
+		},
+	})
+	defer mgr.Close(context.Background())
+	got, err := mgr.ResumeSession(context.Background(), info.ID)
+	if err != nil {
+		t.Fatalf("empty Pi resume failed: %v", err)
+	}
+	if got.Status != protocol.StatusIdle || got.Interrupted {
+		t.Fatalf("resumed empty session = %+v", got)
+	}
+	if stub == nil || !stub.called || stub.requireMessages {
+		t.Fatalf("verifier called=%v requireMessages=%v, want called with false", stub != nil && stub.called, stub != nil && stub.requireMessages)
+	}
+}
+
 // Existing Pi native session messages allow resume to proceed.
 func TestResumeAcceptsPresentPiNativeContext(t *testing.T) {
 	dir := t.TempDir()
@@ -1123,9 +1175,11 @@ func TestResumeAcceptsPresentPiNativeContext(t *testing.T) {
 	if err := os.WriteFile(native, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	var stub *verifyingStub
 	mgr := NewManager(store, ManagerOptions{
 		NewPiRuntime: func(sid string, cfg PiConfig, sink EventSink) SessionRuntime {
-			return &stubRuntime{sink: sink}
+			stub = &verifyingStub{stubRuntime: &stubRuntime{sink: sink}}
+			return stub
 		},
 	})
 	defer mgr.Close(context.Background())
@@ -1135,6 +1189,9 @@ func TestResumeAcceptsPresentPiNativeContext(t *testing.T) {
 	}
 	if got.Status != protocol.StatusIdle || got.Interrupted {
 		t.Fatalf("resumed session = %+v", got)
+	}
+	if stub == nil || !stub.called || !stub.requireMessages {
+		t.Fatalf("verifier called=%v requireMessages=%v, want called with true", stub != nil && stub.called, stub != nil && stub.requireMessages)
 	}
 }
 

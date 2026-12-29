@@ -161,7 +161,7 @@ func (a *App) historyDialog() {
 				if query != "" {
 					ui.Text(T("No conversations match this search.")).Style(muted)
 				} else {
-					ui.Text(T("No past conversations yet. Start a session and it will appear here.")).Style(muted)
+					ui.Text(T("No past conversations.")).Style(muted)
 				}
 				return
 			}

@@ -37,10 +37,14 @@ func (a *App) filesCancelTreeOp(tv *ThreadView) {
 func (a *App) filesTreeOps(tv *ThreadView) {
 	f := tv.Files
 	ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
-		ghostPillButton("New file").Disabled(f.OpBusy.Get).
+		ghostPillButton("New file").Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(4, 10))).Disabled(f.OpBusy.Get).
 			OnClick(func() { a.filesStartTreeOp(tv, "file", "", "") })
-		ghostPillButton("New folder").Disabled(f.OpBusy.Get).
+		ghostPillButton("New folder").Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(4, 10))).Disabled(f.OpBusy.Get).
 			OnClick(func() { a.filesStartTreeOp(tv, "folder", "", "") })
+		ui.Show(func() bool { return a.onPickUploadFile != nil }, func() {
+			ghostPillButton("Upload file").Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(4, 10))).
+				OnClick(func() { a.startUploadTransfer(tv) })
+		})
 	})
 	ui.Show(func() bool { return f.OpMode.Get() != "" }, func() {
 		ui.Column().Style(surfaceCard(8, 10), s.Width(s.Fill), s.Gap(6)).Children(func() {

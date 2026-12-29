@@ -65,14 +65,12 @@ func (a *App) firstRunCard() {
 					ui.Column().Style(s.Gap(3), s.Grow(1), s.MinWidth(0)).Children(func() {
 						ui.Text(T("Connect to amated")).Style(s.FontSize(20), s.FontWeight(s.Bold),
 							s.LetterSpacing(-0.2))
-						ui.Text(T("On the host run amated --addr 0.0.0.0:7777 --token <secret>, then enter that address and token here.")).
-							Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Wrap(true))
 					})
 				})
 				fieldLabel("Host name (optional)")
 				ui.TextInput(a.hostNameIn).Placeholder(T("nixos-box")).Label(T("Host name field"))
 				fieldLabel("Daemon URL")
-				ui.TextInput(a.daemonURLIn).Placeholder("http://192.168.1.10:7777").Label(T("Daemon URL field"))
+				ui.TextInput(a.daemonURLIn).Placeholder("http://host:7777").Label(T("Daemon URL field"))
 				fieldLabel("Bearer token (optional)")
 				ui.TextInput(a.tokenIn).Placeholder(T("Token")).Password(true).Label(T("Token field"))
 				ui.Show(func() bool { return a.onboardErr.Get() != "" }, func() {
@@ -91,7 +89,7 @@ func (a *App) firstRunCard() {
 						a.Connect()
 					})
 					ghostButton("Paste connection details").OnClick(a.pasteConnectionDetailsFields)
-					ghostButton("Use localhost (127.0.0.1:7777)").OnClick(func() {
+					ghostButton("Use local daemon").OnClick(func() {
 						a.daemonURLIn.Set("http://127.0.0.1:7777")
 						a.onboardErr.Set("")
 						a.Connect()
@@ -301,26 +299,11 @@ func (a *App) settingsConnections() {
 								ui.Text(T("Active")).Style(softBadge(successColor))
 							})
 						})
-						ui.Text(T("In-process amated · this machine")).Style(smallMuted)
+						ui.Text(T("This machine")).Style(smallMuted)
 					})
 					ui.Show(func() bool { return !a.isConnectedURL(a.localURL) }, func() {
-						ghostPillButton("Switch to Local").OnClick(a.connectLocal)
-					})
-				})
-				ui.Show(func() bool { return a.isConnectedURL(a.localURL) }, func() {
-					ui.DynamicOn(a.hostInfo.Get, func(infoPtr *protocol.HostInfo) {
-						if infoPtr == nil || len(infoPtr.Addresses) == 0 {
-							return
-						}
-						ui.Column().Style(surfaceCard(10, 12), s.Width(s.Fill), s.Gap(6)).Children(func() {
-							ui.Text(T("This machine's LAN addresses")).Style(s.FontWeight(s.Semibold))
-							for _, addr := range infoPtr.Addresses {
-								ui.Text(candidateHostURL(addr, "7777")).Selectable().Style(s.FontSize(12), s.Font("monospace"))
-							}
-							ui.Text(T("The built-in daemon only listens on 127.0.0.1. To connect a phone, run amated on this machine with --addr 0.0.0.0:7777 and a secret token.")).
-								Style(smallMuted)
-							ghostPillButton("Copy amated command").OnClick(a.copyAmatedLANCommand)
-						})
+						ghostPillButton("Switch to Local").
+							Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(4, 10))).OnClick(a.connectLocal)
 					})
 				})
 			})
@@ -333,55 +316,57 @@ func (a *App) settingsConnections() {
 					hosts = store.Hosts()
 				}
 				if len(hosts) == 0 {
-					ui.Text(T("No saved hosts yet. Add one below.")).Style(muted)
+					ui.Text(T("No saved hosts.")).Style(smallMuted)
 					return
 				}
 				for _, h := range hosts {
 					host := h
-					ui.Row().Style(s.Of(surfaceCard(8, 10), s.Align(s.Center), s.Gap(8),
-						s.Width(s.Fill), s.Wrap(true))).Children(func() {
+					ui.Row().Style(s.Of(surfaceCard(10, 12), s.Gap(8),
+						s.Width(s.Fill), s.Align(s.Center), s.Wrap(true))).Children(func() {
 						ui.Icon(iconDot).Style(s.Width(8), s.Height(8), s.Dynamic(func() s.Attr {
 							if a.isConnectedURL(host.URL) {
 								return s.TextColor(successColor)
 							}
 							return s.TextColor(s.Palette.TextMuted)
 						}))
-						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(0)).Children(func() {
-							ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-								ui.Text(firstNonEmpty(host.Name, connHost(host.URL))).Style(s.FontWeight(s.Semibold))
+						ui.Column().Style(s.Grow(1), s.MinWidth(120), s.Gap(1)).Children(func() {
+							ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
+								ui.Text(firstNonEmpty(host.Name, connHost(host.URL))).Style(s.FontWeight(s.Semibold), s.Wrap(true))
 								ui.Show(func() bool { return a.isConnectedURL(host.URL) }, func() {
 									ui.Text(T("Active")).Style(softBadge(successColor))
 								})
 							})
 							ui.Text(connHost(host.URL)).Style(smallMuted)
 							ui.Show(func() bool { return host.LastDiscovery != nil }, func() {
-								ui.Text(Tf("Last SSH metadata: %s", sshMetaText(host.LastDiscovery))).Style(smallMuted)
+								ui.Text(Tf("Last SSH metadata: %s", sshMetaText(host.LastDiscovery))).Style(smallMuted, s.Wrap(true))
 							})
 						})
-						ui.Show(func() bool { return !a.isConnectedURL(host.URL) }, func() {
-							ghostPillButtonNamed("Connect "+firstNonEmpty(host.Name, host.URL), "Connect").
-								Style(s.Of(ghostPillStyle, s.MinHeight(28))).
-								OnClick(func() { a.connectHost(host) })
-						})
-						ghostPillButtonNamed(Tf("Test %s", firstNonEmpty(host.Name, host.URL)), T("Test")).
-							Style(s.Of(ghostPillStyle, s.MinHeight(28))).
-							OnClick(func() { a.testSavedHost(host) })
-						iconButton(iconCopy, Tf("Copy connection details for %s", firstNonEmpty(host.Name, host.URL))).
-							Tooltip(T("Copy connection details")).
-							OnClick(func() { a.copyHostConnection(host) })
-						iconButton(iconEdit, Tf("Edit %s", firstNonEmpty(host.Name, host.URL))).Tooltip(T("Edit")).
-							OnClick(func() { a.editHost(host) })
-						iconButton(iconClose, Tf("Delete %s", firstNonEmpty(host.Name, host.URL))).Tooltip(T("Delete")).
-							OnClick(func() {
-								a.cfgSave(func(st *config.Store) error {
-									_, err := st.DeleteHost(host.ID)
-									return err
+						ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+							ui.Show(func() bool { return !a.isConnectedURL(host.URL) }, func() {
+								ghostPillButtonNamed("Connect "+firstNonEmpty(host.Name, host.URL), "Connect").
+									Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(4, 10))).
+									OnClick(func() { a.connectHost(host) })
+							})
+							ghostPillButtonNamed(Tf("Test %s", firstNonEmpty(host.Name, host.URL)), T("Test")).
+								Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(4, 10))).
+								OnClick(func() { a.testSavedHost(host) })
+							ghostIconButtonNarrow(iconCopy, Tf("Copy connection details for %s", firstNonEmpty(host.Name, host.URL))).
+								Tooltip(T("Copy connection details")).
+								OnClick(func() { a.copyHostConnection(host) })
+							ghostIconButtonNarrow(iconEdit, Tf("Edit %s", firstNonEmpty(host.Name, host.URL))).Tooltip(T("Edit")).
+								OnClick(func() { a.editHost(host) })
+							ghostIconButtonNarrow(iconClose, Tf("Delete %s", firstNonEmpty(host.Name, host.URL))).Tooltip(T("Delete")).
+								OnClick(func() {
+									a.cfgSave(func(st *config.Store) error {
+										_, err := st.DeleteHost(host.ID)
+										return err
+									})
+									if a.editHostID.Peek() == host.ID {
+										a.clearHostForm()
+									}
+									a.reloadHosts()
 								})
-								if a.editHostID.Peek() == host.ID {
-									a.clearHostForm()
-								}
-								a.reloadHosts()
-							})
+						})
 					})
 				}
 			})
@@ -391,7 +376,7 @@ func (a *App) settingsConnections() {
 			ui.Show(func() bool { return a.hostTest.Get() != "" }, func() {
 				ui.Text(a.hostTest).Style(smallMuted)
 			})
-			ui.Column().Style(surfaceCard(14, 14), s.Width(s.Fill)).Children(func() {
+			ui.Column().Style(surfaceCard(12, 14), s.Width(s.Fill), s.Gap(7)).Children(func() {
 				ui.Text(func() string {
 					if a.editHostID.Get() != "" {
 						return T("Edit host")
@@ -401,7 +386,7 @@ func (a *App) settingsConnections() {
 				fieldLabel("Name")
 				ui.TextInput(a.hostFormName).Placeholder(T("nixos-box")).Label(T("Host name field"))
 				fieldLabel("URL")
-				ui.TextInput(a.hostFormURL).Placeholder("http://192.168.1.10:7777").Label(T("Daemon URL field"))
+				ui.TextInput(a.hostFormURL).Placeholder("http://host:7777").Label(T("Daemon URL field"))
 				fieldLabel("Token (optional)")
 				ui.TextInput(a.hostFormToken).Placeholder(T("Token")).Password(true).Label(T("Token field"))
 				ui.Show(func() bool { return a.hostFormErr.Get() != "" }, func() {
@@ -412,16 +397,17 @@ func (a *App) settingsConnections() {
 							s.Grow(1), s.MinWidth(0), s.Wrap(true))
 					})
 				})
-				ui.Row().Style(s.Gap(8), s.Wrap(true), s.Align(s.Center)).Children(func() {
-					ghostButton("Paste connection details").OnClick(a.pasteConnectionDetailsHostForm)
+				ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Wrap(true), s.Align(s.Center), s.Justify(s.Start)).Children(func() {
+					ghostButton("Paste connection details").Style(s.MinHeight(32), s.Padding(5, 10)).
+						OnClick(a.pasteConnectionDetailsHostForm)
 					ui.PrimaryButton(func() string {
 						if a.editHostID.Get() != "" {
 							return T("Save")
 						}
 						return T("Add host")
-					}).OnClick(a.saveHostForm)
+					}).Style(s.MinHeight(32)).OnClick(a.saveHostForm)
 					ui.Show(func() bool { return a.editHostID.Get() != "" }, func() {
-						ghostButton("Cancel edit").OnClick(a.clearHostForm)
+						ghostButton("Cancel edit").Style(s.MinHeight(32), s.Padding(5, 10)).OnClick(a.clearHostForm)
 					})
 				})
 			})
@@ -524,12 +510,10 @@ func (a *App) settingsSidebar() {
 				ui.Switch(a.sidebarGrouped, T("Group sessions by Workspace (folder)"))
 				ui.Switch(a.showBranchStatus, T("Show branch and status badges"))
 				ui.Switch(a.showNeedsYou, T("Show Needs You section"))
-				ui.Text(T("Needs You reminders appear in the sidebar, the phone top bar, and the session list when an agent is blocked on you.")).Style(smallMuted)
 			})
 			ui.Box().Style(s.Height(1), s.Background(borderColor))
 			a.anchorBlock("notifications", func() {
 				ui.Switch(a.notificationsOn, T("Desktop notifications for background sessions"))
-				ui.Text(T("Notifies you when a session that is not open needs your input, finishes, or fails.")).Style(smallMuted)
 			})
 		})
 		ui.Box().Style(s.Height(1), s.Background(borderColor))
@@ -599,7 +583,7 @@ func (a *App) settingsAppearance() {
 			for i, sc := range themeSchemeList() {
 				scheme := sc
 				ui.ButtonBase().Label(Tf("Theme: %s", scheme.Label)).Style(s.Dynamic(func() s.Attr {
-					base := s.Of(s.Width(s.Fill), s.Padding(8, 10), s.Radius(12),
+					base := s.Of(s.Width(s.Fill), s.Padding(8, 10), s.Radius(10),
 						s.Background(raisedColor), s.BorderWidth(1), s.BorderColor(borderColor),
 						s.Hover(s.Background(hoverColor)), microMotion())
 					if a.themeName.Get() == scheme.Key {
@@ -615,11 +599,8 @@ func (a *App) settingsAppearance() {
 								ui.Box().Style(s.Width(13), s.Height(26), s.Background(c))
 							}
 						})
-						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(0)).Children(func() {
-							ui.Text(scheme.Label).Style(s.FontWeight(s.Semibold), s.SingleLine(true))
-							ui.Text(scheme.Desc).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted),
-								s.SingleLine(true), s.Ellipsis("…"))
-						})
+						ui.Text(scheme.Label).Style(s.FontWeight(s.Semibold), s.SingleLine(true),
+							s.Grow(1), s.MinWidth(0))
 						ui.Show(func() bool { return a.themeName.Get() == scheme.Key }, func() {
 							ui.Row().Style(softBadge(successColor), s.Gap(3), s.Align(s.Center)).Children(func() {
 								ui.Icon(iconCheck).Style(s.Width(9), s.Height(9), s.TextColor(successColor))
@@ -645,7 +626,6 @@ func (a *App) settingsAppearance() {
 					densityChoices[sel].ScrollIntoView(ui.ScrollIntoViewOptions{Align: s.Center})
 				}
 			}
-			ui.Text(T("Spacing, row heights and control padding follow density across the whole workbench.")).Style(smallMuted)
 		})
 		a.anchorBlock("language", func() {
 			ui.Text(T("Interface language")).Style(s.FontSize(14), s.FontWeight(s.Semibold))
@@ -668,11 +648,9 @@ func (a *App) settingsAppearance() {
 				codeStep("+", "Increase code font", 1)
 				ui.Text(T("10–22 px")).Style(smallMuted)
 			})
-			ui.Text(T("Applies to Markdown code blocks, the file viewer, and terminals.")).Style(smallMuted)
 		})
 		a.anchorBlock("reduce-motion", func() {
 			ui.Switch(a.reduceMotion, T("Reduce motion"))
-			ui.Text(T("Shortens or removes transitions, breathing dots, and smooth scrolling.")).Style(smallMuted)
 		})
 		a.anchorBlock("terminal-prefs", func() {
 			ui.Text(T("Terminal")).Style(s.FontSize(14), s.FontWeight(s.Semibold))
@@ -682,7 +660,6 @@ func (a *App) settingsAppearance() {
 				Label(T("Terminal font family")).Style(s.Width(s.Fill))
 			ui.Switch(a.optionAsMeta, T("Option key acts as Meta"))
 			ui.Switch(a.copyOnSelect, T("Copy selection to clipboard on select"))
-			ui.Text(T("Shell applies to new shell terminals; font and key options apply to terminals opened after changing them.")).Style(smallMuted)
 		})
 	})
 }
@@ -706,35 +683,32 @@ func (a *App) settingsAbout() {
 					ui.Text(T("Host: not available")).Style(smallMuted)
 					return
 				}
-				ui.Text(Tf("Host: %s/%s · home %s", infoPtr.OS, infoPtr.Arch, firstNonEmpty(infoPtr.HomeDir, "unknown"))).Style(smallMuted)
-				ui.Text(Tf("Daemon workspace root: %s", firstNonEmpty(infoPtr.DefaultRoot, "not reported"))).Style(smallMuted)
+				ui.Text(Tf("Host: %s/%s", infoPtr.OS, infoPtr.Arch)).Style(smallMuted)
 			})
 			ui.Text(func() string {
 				host := connHost(a.endpointIn.Get())
 				switch a.connectionStateKey() {
 				case "online":
-					return "Daemon: " + host + " — healthy"
+					return Tf("Daemon: %s — healthy", host)
 				case "reconnecting":
-					return "Daemon: " + host + " — session stream reconnecting"
+					return Tf("Daemon: %s — session stream reconnecting", host)
 				case "token-rejected":
-					return "Daemon: " + host + " — token rejected"
+					return Tf("Daemon: %s — token rejected", host)
 				case "offline":
-					return "Daemon: " + host + " — unreachable"
+					return Tf("Daemon: %s — unreachable", host)
 				case "connecting":
-					return "Daemon: " + host + " — connecting…"
+					return Tf("Daemon: %s — connecting…", host)
 				default:
-					return "Daemon: not configured"
+					return T("Daemon: not configured")
 				}
 			}).Style(smallMuted)
 			ui.Text(func() string {
 				if a.localAvailable() && a.isConnectedURL(a.localURL) {
-					return "Connection mode: built-in Local daemon on this machine"
+					return T("Connection: Local")
 				}
-				return "Connection mode: saved LAN host"
+				return T("Connection: LAN")
 			}).Style(smallMuted)
 			ui.Text(a.settingsPresetSummary()).Style(smallMuted)
-			ui.Text("https://github.com/Mintpix/Amate").Selectable().Style(s.FontSize(12),
-				s.TextColor(s.Palette.Accent))
 		})
 		a.anchorBlock("about-updates", func() {
 			a.updatesCard()

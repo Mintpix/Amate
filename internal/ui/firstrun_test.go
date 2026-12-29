@@ -802,7 +802,7 @@ func TestThemePersistsAcrossRestart(t *testing.T) {
 	click(t, tt, "Toggle theme")
 	tt.Frame()
 	s2 := config.OpenPath(path)
-	if s2.Theme() != "light" {
+	if s2.Theme() != config.ThemePaper {
 		t.Fatalf("theme not persisted, got %q", s2.Theme())
 	}
 	a2 := NewApp()

@@ -98,9 +98,9 @@ func (a *App) chatBody() {
 							s.LetterSpacing(-0.2))
 						ui.Text(func() string {
 							if a.online.Get() {
-								return T("Choose a session, or create a new one.")
+								return T("No session selected.")
 							}
-							return T("Connect to amated, then choose or create a session.")
+							return T("Not connected.")
 						}).Style(muted, s.Wrap(true))
 						ui.Row().Style(s.Gap(8), s.Wrap(true), s.Justify(s.Center)).Children(func() {
 							ui.Show(func() bool { return !a.online.Get() }, func() {
@@ -146,7 +146,7 @@ func (a *App) chatBody() {
 									if a.activeReadOnly() {
 										return T("No messages recorded in this conversation.")
 									}
-									return T("No messages yet. Send a prompt below.")
+									return T("No messages yet.")
 								}).Style(muted)
 							}, func() {
 								ui.For(tv.VisibleRows, func(r *ChatRow) string { return r.ID }, func(r *ChatRow) {
@@ -749,13 +749,11 @@ func (a *App) approvalInputBody(req *protocol.ApprovalRequest) {
 		a.resolveApproval(req, protocol.ResolveApprovalRequest{Allow: true, Value: value})
 	}
 	if req.Kind == protocol.ApprovalEditor {
-		ui.Text(T("Write your response, then press Cmd/Ctrl+Enter or Submit.")).Style(smallMuted)
 		area := ui.TextArea(sig).Placeholder(T("Write your answer…")).Lines(3, 8)
 		area.OnSubmit(submit)
 		area.Style(s.Width(s.Fill), s.MinWidth(0))
 		area.Label(T("Your answer"))
 	} else {
-		ui.Text(T("Type your answer, then press Enter or Submit.")).Style(smallMuted)
 		in := ui.TextInput(sig).Placeholder(T("Type your answer…"))
 		in.OnSubmit(submit)
 		in.Style(s.Width(s.Fill))
@@ -1069,6 +1067,13 @@ func (a *App) openSummaryNewSession() {
 	}
 	a.clearActionErrorScope("summary:" + th.Info.ID)
 	summary := conversationHandoffSummary(th)
+	draft := a.composer.Peek()
+	if strings.TrimSpace(draft) == "" {
+		draft = a.drafts[th.Info.ID]
+	}
+	if strings.TrimSpace(draft) != "" {
+		summary += "\n\n" + T("Unsent draft from the original conversation:") + "\n" + draft
+	}
 	title := sessionTitle(th.Info)
 	cwd := th.Info.Cwd
 	agent := 0
@@ -1087,59 +1092,76 @@ func (a *App) openSummaryNewSession() {
 func (a *App) historyComposerFooter() {
 	ui.Column().Style(s.Align(s.Center), s.Width(s.Fill),
 		s.Padding(8, 10, 10, 10)).Children(func() {
-		ui.Row().Style(s.MaxWidth(752), s.Width(s.Fill),
-			s.Padding(8, 10), s.Gap(8), s.Align(s.Center), s.Wrap(true), s.Radius(10),
+		ui.Column().Style(s.MaxWidth(752), s.Width(s.Fill),
+			s.Padding(10, 12), s.Gap(8), s.Radius(10),
 			s.Background(popoverColor), s.BorderWidth(1), s.BorderColor(borderColor)).Label(T("Read-only history")).Children(func() {
-			ui.Icon(iconHistory).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
-			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-				ui.Text(T("Read-only history")).Style(s.FontSize(12), s.FontWeight(s.Semibold))
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Start)).Children(func() {
+				ui.Icon(iconHistory).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
+				ui.Text(T("Read-only history")).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.Grow(1))
 				ui.Text(func() string {
 					th := a.activeThread()
+					if th != nil && a.resumeContextMissing[th.Info.ID] {
+						return T("Native context missing")
+					}
 					if th != nil && canResumeConversation(th.Info) {
 						if th.Info.Interrupted {
-							if th.Info.Agent == protocol.AgentAgy {
-								return T("The daemon restarted and this conversation was interrupted. Continue reopens the same agy conversation.")
-							}
-							return T("The daemon restarted and this conversation was interrupted. Continue picks it up again in the same context on pi.")
+							return T("Interrupted")
 						}
-						if th.Info.Agent == protocol.AgentAgy {
-							return T("This session is stopped. Continue reopens the same agy conversation.")
-						}
-						return T("This session is stopped. Continue reopens the pi agent in the same conversation.")
+						return T("Stopped")
 					}
 					if th != nil && th.Info.Agent == protocol.AgentAgy {
-						return T("This session is stopped. Its agy conversation ID was not recorded, so start a new session with a summary to continue.")
+						return T("Stopped · no agy conversation ID")
 					}
 					if th != nil && th.Info.Agent == protocol.AgentPi {
-						return T("This session is stopped. If its pi context is missing, start a new session with a summary to continue.")
+						return T("Stopped · pi context unavailable")
 					}
-					return T("This session is stopped. Start a new session to continue working in this folder.")
-				}).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Wrap(true))
+					return T("Stopped")
+				}).Style(softBadge(s.Palette.TextMuted))
 			})
-			ui.Show(func() bool {
-				th := a.activeThread()
-				return th != nil && canResumeConversation(th.Info) && a.connState.Get() == "online"
-			}, func() {
-				primaryButton("Continue conversation").OnClick(a.resumeActive)
-			})
-			ui.Show(func() bool {
-				th := a.activeThread()
-				return th != nil && th.Info.Archived
-			}, func() {
-				ghostPillButton("Restore to sidebar").OnClick(a.restoreActive)
-			})
-			ui.Show(func() bool {
-				th := a.activeThread()
-				return th != nil && a.historySummaryReady(th.Info.ID)
-			}, func() {
-				ghostPillButton("New conversation with summary").OnClick(a.openSummaryNewSession)
-			})
-			ghostPillButton("New session here").OnClick(func() {
-				cwd := ""
-				if th := a.activeThread(); th != nil {
-					cwd = th.Info.Cwd
-				}
-				a.openNewSessionDialogAt(cwd)
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
+				ui.Show(func() bool {
+					th := a.activeThread()
+					return th != nil && !a.resumeContextMissing[th.Info.ID] &&
+						canResumeConversation(th.Info) && a.connState.Get() == "online"
+				}, func() {
+					primaryButton("Continue conversation").Style(s.MinHeight(32)).OnClick(a.resumeActive)
+				})
+				ui.Show(func() bool {
+					th := a.activeThread()
+					return th != nil && th.Info.Archived
+				}, func() {
+					ghostPillButton("Restore to sidebar").Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(5, 12))).
+						OnClick(a.restoreActive)
+				})
+				ui.Show(func() bool {
+					th := a.activeThread()
+					if th == nil || !a.historySummaryReady(th.Info.ID) {
+						return false
+					}
+					return true
+				}, func() {
+					ui.Dynamic(func() {
+						th := a.activeThread()
+						if th == nil {
+							return
+						}
+						if a.resumeContextMissing[th.Info.ID] {
+							primaryButton("New conversation with summary").Style(s.MinHeight(32)).OnClick(a.openSummaryNewSession)
+							return
+						}
+						ghostPillButton("New conversation with summary").
+							Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(5, 12))).
+							OnClick(a.openSummaryNewSession)
+					})
+				})
+				ghostPillButton("New session here").Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(5, 12))).
+					OnClick(func() {
+						cwd := ""
+						if th := a.activeThread(); th != nil {
+							cwd = th.Info.Cwd
+						}
+						a.openNewSessionDialogAt(cwd)
+					})
 			})
 		})
 	})
@@ -1175,7 +1197,7 @@ func (a *App) agyStartupHint(id string) {
 				s.Padding(6, 10), s.Radius(8), s.Background(popoverColor),
 				s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
 				ui.Icon(iconAlert).Style(s.Width(12), s.Height(12), s.TextColor(warningColor))
-				ui.Text(T("Waiting for the agent. If a workspace trust prompt is shown, open Terminal to accept it.")).
+				ui.Text(T("Workspace trust may be required")).
 					Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0), s.Wrap(true))
 				ghostPillButton("Open Terminal").OnClick(func() { a.SetTerminalMode(id, 1) })
 			})
@@ -1226,9 +1248,6 @@ func (a *App) composerActive() {
 		ui.Show(func() bool { return a.activeRunning() }, func() {
 			ui.Row().Style(s.MaxWidth(752), s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 				ui.Text(T("Steer")).Style(softBadge(s.Palette.Accent))
-				ui.Text(T("Session running — sending now steers the agent")).Style(
-					s.FontSize(11), s.TextColor(s.Palette.TextMuted),
-					s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
 			})
 		})
 		ui.Row().Style(s.MaxWidth(752), s.Width(s.Fill),
@@ -1253,6 +1272,26 @@ func (a *App) composerActive() {
 			// Enter-send mode sends on plain Enter; Ctrl/Cmd+Enter always
 			// sends; Shift+Enter always inserts a newline.
 			in.OnTextKey(func(k ui.TextKey) bool {
+				if a.completionMenuOpen() && k.Mods == 0 {
+					switch k.Key {
+					case ui.KeyUp:
+						a.moveCompletion(-1)
+						return true
+					case ui.KeyDown:
+						a.moveCompletion(1)
+						return true
+					case ui.KeyTab:
+						a.completeCurrent()
+						return true
+					case ui.KeyEscape:
+						a.completionItems.Set(nil)
+						a.completionIndex.Set(0)
+						return true
+					case ui.KeyEnter:
+						a.completeCurrent()
+						return true
+					}
+				}
 				if k.Key != ui.KeyEnter {
 					return false
 				}
@@ -1277,12 +1316,6 @@ func (a *App) composerActive() {
 			// fully borderless so there is no double border, and
 			// MinHeight(0) keeps the empty composer one line high.
 			in.Style(s.Of(borderlessInputStyle(), s.Grow(1), s.MinWidth(0), s.MinHeight(0)))
-			in.Tooltip(func() string {
-				if a.sendShortcutSel != nil && a.sendShortcutSel.Get() == 1 {
-					return T("Ctrl+Enter sends · Enter for a new line")
-				}
-				return T("Enter sends · Shift+Enter for a new line")
-			})
 			ui.Show(func() bool { return a.activeRunning() }, func() {
 				ui.ButtonBase().Label(T("Queue")).Style(s.Of(
 					s.Height(32), s.Padding(6, 10), s.Radius(16), s.Align(s.Center), s.Justify(s.Center),

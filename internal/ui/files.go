@@ -246,8 +246,7 @@ func (a *App) filesInspector() {
 			in.Label(T("Filter files"))
 			in.Style(s.Width(s.Fill))
 			a.filesTreeOps(tv)
-			a.transferControls(tv)
-			a.portForwardPanel()
+			a.transferList(tv)
 			ui.Dynamic(func() {
 				tree := f.Tree.Get()
 				if tree == nil {
@@ -304,6 +303,39 @@ func (a *App) filesInspector() {
 					}
 				})
 			})
+			a.portForwardsDisclosure()
+		})
+	})
+}
+
+// portForwardsDisclosure keeps loopback forwarding collapsed below the
+// file tree until requested; the badge surfaces active forwards without
+// pushing the tree off screen.
+func (a *App) portForwardsDisclosure() {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(4), s.Padding(4, 0, 0, 0),
+		s.BorderWidth(s.Pad(1, 0, 0, 0)), s.BorderColor(borderColor)).Children(func() {
+		ui.ButtonBase().Label(T("Port forwards")).Style(s.Of(
+			s.Width(s.Fill), s.MinHeight(32), s.Padding(4, 6), s.Radius(8),
+			s.Align(s.Center), s.Justify(s.Start),
+			s.Hover(s.Background(hoverColor)), microMotion())).
+			OnClick(func() { a.portForwardsOpen.Set(!a.portForwardsOpen.Peek()) }).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.Icon(iconPlug).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.TextMuted))
+				ui.Text(T("Port forwards")).Style(s.FontSize(12), s.FontWeight(s.Medium))
+				ui.Show(func() bool { return len(a.forwards.Get()) > 0 }, func() {
+					ui.Textf("%d", len(a.forwards.Get())).Style(softBadge(s.Palette.Accent))
+				})
+				ui.Spacer()
+				ui.Text(func() string {
+					if a.portForwardsOpen.Get() {
+						return T("Hide")
+					}
+					return T("Show")
+				}).Style(smallMuted)
+			})
+		})
+		ui.Show(a.portForwardsOpen.Get, func() {
+			a.portForwardPanel()
 		})
 	})
 }
@@ -402,7 +434,7 @@ func (a *App) fileBinaryNotice(f *protocol.FileReadResponse) {
 	ui.Column().Style(s.Align(s.Center), s.Gap(6), s.Padding(16, 12)).Children(func() {
 		ui.Icon(iconFile).Style(s.Width(22), s.Height(22), s.TextColor(s.Palette.TextMuted))
 		ui.Text(T("Binary file — preview unavailable")).Style(s.FontSize(12), s.FontWeight(s.Semibold))
-		ui.Text(Tf("%s — copy the path to open it with a local application.", humanBytes(f.Size))).Style(smallMuted)
+		ui.Text(humanBytes(f.Size)).Style(smallMuted)
 	})
 }
 

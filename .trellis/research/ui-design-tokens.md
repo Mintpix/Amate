@@ -6,7 +6,7 @@
 
 ## 1. 默认终端与状态色
 
-默认暗色方案采用 GitHub Dark 终端配色：
+默认暗色方案 `graphite` 采用中性终端配色：
 
 | 角色 | 值 |
 | --- | --- |
@@ -201,9 +201,9 @@ popover 与 chrome 不在 20 色槽位中：chrome 由 `internal/ui/theme.go`
 - 左栏折叠使用 `Split.Collapsed` 完全隐藏（右栏保留 40 DIP 轨道）。
 - 窗口分栏使用 MyGo `ui.Split` 自带拖拽与 `LimitsFunc`（夹取
   min/max、双击 `Reset` 复位）。
-- 五套方案：GitHub Dark（默认）、Tokyo Night、Catppuccin Mocha、
-  Gruvbox Dark、GitHub Light；所有文字/弱化文字在四个主表面上对比度
-  ≥4.5:1，由 `theme_test.go` 断言。
+- 五套方案：`graphite`（默认）、`midnight`、`dusk`、`amber`、
+  `paper`；所有文字/弱化文字在四个主表面上对比度 ≥4.5:1，由
+  `theme_test.go` 断言。
 - `editor.DiffView` 在无 hunks、二进制或解析失败时回退红/绿/蓝分色
   等宽文本；已接入 Git Patch 与 Diff 检查器。
 - Shell 标签命名 `Shell` / `Shell #N`（首个不带编号）。

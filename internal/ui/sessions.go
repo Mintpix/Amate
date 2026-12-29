@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"amate/internal/client"
 	"amate/internal/protocol"
 
 	"github.com/egoist/mygo/ui"
@@ -438,6 +439,7 @@ func (a *App) streamLoop(gen int, b Backend, th *SessionThread, sid string, ctx 
 
 func (a *App) forgetSession(id string) {
 	delete(a.retainedHistory, id)
+	delete(a.resumeContextMissing, id)
 	delete(a.threads, id)
 	delete(a.views, id)
 	delete(a.drafts, id)
@@ -738,6 +740,7 @@ func (a *App) resumeActive() {
 	}
 	onSuccess := func() {
 		delete(a.retainedHistory, id)
+		delete(a.resumeContextMissing, id)
 		if th := a.threads[id]; th != nil {
 			th.Info = resumed
 		}
@@ -767,14 +770,22 @@ func (a *App) resumeActive() {
 			a.startStream(a.connGen, b, th)
 		}
 	}
-	a.callError(gen, "Could not continue conversation", scope, valid, func(ctx context.Context) error {
+	a.callErrorHandled(gen, "Could not continue conversation", scope, valid, func(ctx context.Context) error {
 		info, err := b.ResumeSession(ctx, id)
 		if err != nil {
 			return err
 		}
 		resumed = info
 		return nil
-	}, retry, onSuccess, nil)
+	}, retry, onSuccess, func(err error) bool {
+		if !client.IsNativeContextMissing(err) {
+			return false
+		}
+		a.resumeContextMissing[id] = true
+		a.threadsVer.Set(a.threadsVer.Peek() + 1)
+		a.showActionError(T("Native context missing. Transcript and draft preserved."), scope, nil)
+		return true
+	})
 }
 
 func (a *App) activeDismissVerb() string {

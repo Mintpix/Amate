@@ -61,7 +61,7 @@ func (a *App) inspectorPane() {
 			iconButton(iconClose, "Close pane").Tooltip(T("Close")).
 				OnClick(func() { a.inspector.Set(paneNone) })
 		})
-		ui.ScrollView().Style(s.Grow(1), s.Padding(10)).Children(func() {
+		ui.ScrollView().Label(T("Inspector content")).Style(s.Grow(1), s.Padding(10)).Children(func() {
 			// Rebind on session AND pane so a session switch remounts
 			// the pane against the new threadView.
 			ui.DynamicOn(a.activeID.Get, func(id string) {

@@ -3,6 +3,8 @@ package ui
 import (
 	"strings"
 
+	"amate/internal/config"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -138,10 +140,10 @@ func (a *App) paletteActions() []paletteItem {
 			"Switch the current color scheme", "Appearance", "dark light color",
 			func() {
 				if a.darkMode.Peek() {
-					a.applyTheme("light", "github-light")
+					a.applyTheme(config.ThemePaper, config.ThemePaper)
 					return
 				}
-				a.applyTheme("dark", "github-dark")
+				a.applyTheme(config.ThemeGraphite, config.ThemeGraphite)
 			}),
 		paletteAction("toggle-sidebar", "Toggle sidebar", "Show or hide the workspace sidebar",
 			"Action", "left panel collapse", func() {

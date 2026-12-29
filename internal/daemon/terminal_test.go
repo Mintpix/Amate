@@ -734,6 +734,36 @@ func TestManagerSessionPTYAndTerminalClose(t *testing.T) {
 // Rapid output followed by natural exit: every chunk is ordered before
 // the single final Closed chunk, the PTY descriptor is released, and
 // input/resize are rejected after exit.
+func TestTerminalKindPiUsesConfiguredExecutable(t *testing.T) {
+	hub := NewTerminalHub()
+	hub.ExtraEnv = []string{"GO_AMATE_FAKE_SHELL=1"}
+	hub.piResolve = func() resolvedExec {
+		return resolvedExec{
+			Path:        os.Args[0],
+			CommandPath: os.Args[0],
+			Found:       true,
+			PrefixArgs:  []string{"-test.run", "TestHelperTerminalShell"},
+		}
+	}
+	t.Cleanup(func() { hub.CloseAll(context.Background()) })
+	info, err := hub.Create(context.Background(), protocol.CreateTerminalRequest{
+		Kind: protocol.TerminalKindPi, Shell: "should-not-be-used", Cwd: t.TempDir(), Cols: 80, Rows: 24,
+	}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Kind != protocol.TerminalKindPi || info.Name != "Pi" {
+		t.Fatalf("pi terminal info = %+v", info)
+	}
+	s, _ := hub.Stream(info.ID)
+	waitStreamText(t, s, 0, "shell ready")
+	if _, err := hub.Create(context.Background(), protocol.CreateTerminalRequest{
+		Kind: "bogus", Cwd: t.TempDir(),
+	}, ""); err == nil {
+		t.Fatal("invalid terminal kind accepted")
+	}
+}
+
 func TestTerminalBurstExitFinalChunk(t *testing.T) {
 	h := testHubMode(t, "burst")
 	info, err := h.Create(context.Background(), protocol.CreateTerminalRequest{}, t.TempDir())

@@ -116,9 +116,14 @@ func TestThemeNamesAndLegacyAliases(t *testing.T) {
 	if amateLightTheme().Dark || !amateDarkTheme().Dark {
 		t.Fatal("legacy theme defeated")
 	}
-	for _, key := range []string{"github-dark", "tokyo-night", "catppuccin-mocha", "gruvbox-dark", "github-light"} {
+	for _, key := range []string{"graphite", "midnight", "dusk", "amber", "paper"} {
 		if _, ok := findThemeScheme(key); !ok {
 			t.Fatalf("missing scheme %s", key)
+		}
+	}
+	for _, legacy := range []string{"dark", "light", "github-dark", "github-light"} {
+		if _, ok := findThemeScheme(legacy); !ok {
+			t.Fatalf("missing legacy alias %s", legacy)
 		}
 	}
 }

@@ -174,12 +174,18 @@ func TestLocalCardShowsLANAddressesAndCopiesCommand(t *testing.T) {
 	tt := newTester(t, a.View, 900, 700)
 	tt.Frame()
 
-	if !textsHave(tt, "This machine's LAN addresses") {
-		t.Fatalf("LAN address block missing: %q", tt.Texts())
+	all := strings.Join(tt.Texts(), "\n")
+	if strings.Contains(all, "This machine's LAN addresses") ||
+		strings.Contains(all, "http://10.0.0.5:7777") || strings.Contains(all, "http://192.168.1.20:7777") {
+		t.Fatalf("LAN addresses must stay hidden by default: %q", tt.Texts())
 	}
-	if !textsHave(tt, "http://10.0.0.5:7777") || !textsHave(tt, "http://192.168.1.20:7777") {
-		t.Fatalf("candidate URLs missing: %q", tt.Texts())
+	if _, ok := tt.Find("Copy amated command"); ok {
+		t.Fatal("Copy amated command must live behind Advanced")
 	}
+	scrollSettingsToLabel(t, tt, "Advanced")
+	click(t, tt, "Advanced")
+	waitUI(t, tt, func() bool { return textsHave(tt, "Server administration") })
+	scrollSettingsToLabel(t, tt, "Copy amated command")
 	click(t, tt, "Copy amated command")
 	first := tt.Clipboard()
 	const prefix = "amated --addr 0.0.0.0:7777 --token "

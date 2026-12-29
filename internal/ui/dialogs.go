@@ -180,8 +180,6 @@ func (a *App) newSessionFields() {
 			fieldLabel("Conversation summary (editable, not sent automatically)")
 			ui.TextArea(a.newSessSummary).Lines(4, 10).Style(s.Width(s.Fill)).
 				Label(T("Conversation summary"))
-			ui.Text(T("Creates a new conversation with this summary in the composer. Nothing is sent until you press Send; the original conversation stays saved.")).
-				Style(smallMuted)
 		})
 		ui.Switch(a.newSessWT, T("Create in new git worktree"))
 		ui.Show(a.newSessWT.Get, func() {
@@ -191,8 +189,6 @@ func (a *App) newSessionFields() {
 			fieldLabel("Base ref (optional)")
 			ui.TextInput(a.newSessBaseRef).Placeholder("HEAD").Label(T("Worktree base ref")).
 				Style(s.Width(s.Fill))
-			ui.Text(T("Creates an isolated checkout under .amate-worktrees/ so parallel sessions never share a working tree.")).
-				Style(smallMuted)
 		})
 		fieldLabel("Agent")
 		segmentControl(a.newAgentSel, []string{"pi", "agy"},
@@ -311,7 +307,7 @@ func mobileSheet(a *App) {
 				iconButton(iconClose, "Close").Style(s.Width(32), s.Height(32)).
 					Tooltip(T("Close")).OnClick(func() { a.sheetOpen.Set(false) })
 			})
-			ui.ScrollView().Style(s.Grow(1), s.Padding(10)).Children(func() {
+			ui.ScrollView().Label(T("Inspector content")).Style(s.Grow(1), s.Padding(10)).Children(func() {
 				ui.DynamicOn(a.activeID.Get, func(id string) {
 					if id == "" {
 						return

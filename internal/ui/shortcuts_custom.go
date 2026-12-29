@@ -116,7 +116,6 @@ func (a *App) shortcutBindingRow(action shortcutAction) {
 		s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
 		ui.Column().Style(s.Grow(1), s.MinWidth(140), s.Gap(2)).Children(func() {
 			ui.Text(T(action.label)).Style(s.FontSize(12), s.FontWeight(s.Medium), s.Wrap(true))
-			ui.Text(T("Shortcut changes apply immediately.")).Style(smallMuted)
 		})
 		rec := ui.ShortcutRecorder(sig)
 		rec.Label(T(action.label))

@@ -153,6 +153,10 @@ func NewManager(store *Store, opts ManagerOptions) *Manager {
 		changes:   newSessionChangeBroker(),
 	}
 	m.opsCond = sync.NewCond(&m.opsMu)
+	m.hub.piResolve = func() resolvedExec {
+		pi, _ := m.agentPathsSnapshot()
+		return resolveAgentExecutable("pi", pi)
+	}
 	m.closeCtx, m.closeCancel = context.WithCancel(context.Background())
 	if opts.ReconcileInterrupted {
 		owned, release, err := acquireStoreLease(store.Dir())
@@ -793,7 +797,7 @@ func (m *Manager) recordNativeConversation(ms *managedSession, id, convID string
 // the spawned process to confirm the loaded session identity and real
 // conversation messages before Resuming activates it.
 type nativeContextVerifier interface {
-	VerifyNativeContext(ctx context.Context, id string) error
+	VerifyNativeContext(ctx context.Context, id string, requireMessages bool) error
 }
 
 // ResumeSession reopens a stored conversation in place: it starts a
@@ -955,7 +959,7 @@ func (m *Manager) ResumeSession(ctx context.Context, id string) (protocol.Sessio
 	}
 	if !m.opts.SkipNativeContextCheck {
 		if verifier, ok := rt.(nativeContextVerifier); ok {
-			if verr := verifier.VerifyNativeContext(ctx, id); verr != nil {
+			if verr := verifier.VerifyNativeContext(ctx, id, hasHistory); verr != nil {
 				cleanupStart()
 				return protocol.SessionInfo{}, fmt.Errorf("%w: %w: pi native context verification failed: %v", ErrResumeUnsupported, ErrNativeContextMissing, verr)
 			}

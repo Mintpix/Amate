@@ -225,15 +225,36 @@ type Config struct {
 	PrivacyDefaultsApplied bool              `json:"privacy_defaults_applied,omitempty"`
 }
 
-// Canonical theme scheme keys. Legacy "dark"/"light" remain accepted
-// and map to the GitHub schemes.
+// Canonical theme scheme keys. Older persisted keys are normalized
+// through legacyThemeKeys so existing profiles keep their palette.
 const (
-	ThemeGitHubDark      = "github-dark"
-	ThemeTokyoNight      = "tokyo-night"
-	ThemeCatppuccinMocha = "catppuccin-mocha"
-	ThemeGruvboxDark     = "gruvbox-dark"
-	ThemeGitHubLight     = "github-light"
+	ThemeGraphite = "graphite"
+	ThemeMidnight = "midnight"
+	ThemeDusk     = "dusk"
+	ThemeAmber    = "amber"
+	ThemePaper    = "paper"
 )
+
+var legacyThemeKeys = map[string]string{
+	"dark":             ThemeGraphite,
+	"github-dark":      ThemeGraphite,
+	"tokyo-night":      ThemeMidnight,
+	"catppuccin-mocha": ThemeDusk,
+	"gruvbox-dark":     ThemeAmber,
+	"light":            ThemePaper,
+	"github-light":     ThemePaper,
+}
+
+func canonicalTheme(theme string) string {
+	if mapped, ok := legacyThemeKeys[theme]; ok {
+		return mapped
+	}
+	switch theme {
+	case ThemeGraphite, ThemeMidnight, ThemeDusk, ThemeAmber, ThemePaper:
+		return theme
+	}
+	return ThemeGraphite
+}
 
 // Defaults and clamps shared with the UI.
 const (
@@ -516,45 +537,29 @@ func (s *Store) SetActiveHost(id string) error {
 	return s.update(func(c *Config) { c.ActiveHostID = id })
 }
 
-// Theme returns the persisted raw value with legacy compatibility:
-// "dark"/"light" for legacy records and defaults, or a scheme key.
+// Theme returns the normalized scheme key for the current theme.
 func (s *Store) Theme() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	switch s.cfg.Theme {
-	case "light", "github-light":
-		return s.cfg.Theme
-	case "github-dark", ThemeTokyoNight, ThemeCatppuccinMocha, ThemeGruvboxDark:
-		return s.cfg.Theme
-	}
-	return "dark"
+	return canonicalTheme(s.cfg.Theme)
 }
 
 // ThemeName returns the canonical scheme key for the current theme.
-func (s *Store) ThemeName() string {
-	switch s.Theme() {
-	case "light", ThemeGitHubLight:
-		return ThemeGitHubLight
-	case ThemeTokyoNight:
-		return ThemeTokyoNight
-	case ThemeCatppuccinMocha:
-		return ThemeCatppuccinMocha
-	case ThemeGruvboxDark:
-		return ThemeGruvboxDark
-	}
-	return ThemeGitHubDark
-}
+func (s *Store) ThemeName() string { return s.Theme() }
 
-// SetTheme persists a theme scheme key (legacy "dark"/"light" also
-// accepted). Unknown names fail without touching the file.
+// SetTheme persists a theme scheme key. Older keys remain accepted so
+// existing profiles can be saved without losing their appearance.
 func (s *Store) SetTheme(theme string) error {
-	switch theme {
-	case "dark", "light", ThemeGitHubDark, ThemeTokyoNight,
-		ThemeCatppuccinMocha, ThemeGruvboxDark, ThemeGitHubLight:
-	default:
-		return fmt.Errorf("unknown theme %q", theme)
+	canonical, ok := legacyThemeKeys[theme]
+	if !ok {
+		switch theme {
+		case ThemeGraphite, ThemeMidnight, ThemeDusk, ThemeAmber, ThemePaper:
+			canonical = theme
+		default:
+			return fmt.Errorf("unknown theme %q", theme)
+		}
 	}
-	return s.update(func(c *Config) { c.Theme = theme })
+	return s.update(func(c *Config) { c.Theme = canonical })
 }
 
 // Density returns "compact", "comfortable" (the default) or "spacious".

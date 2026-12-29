@@ -127,7 +127,6 @@ func (a *App) settingsExternalApps() {
 	a.anchorBlock("external-apps", func() {
 		ui.Column().Style(surfaceCard(14, 14), s.Width(s.Fill), s.Gap(8)).Children(func() {
 			ui.Text(T("External editors and file manager")).Style(s.FontSize(14), s.FontWeight(s.Semibold))
-			ui.Text(T("Commands support {path}. Custom editors appear in workspace Open in menus.")).Style(smallMuted)
 			ui.DynamicOn(a.editorsVer.Get, func(_ int) {
 				var editors []config.EditorConfig
 				if a.cfg() != nil {
@@ -187,7 +186,6 @@ func (a *App) settingsServerAdmin() {
 			ui.Show(func() bool { return a.localAvailable() }, func() {
 				ui.Switch(a.openAtLogin, T("Open at login"))
 				ui.Switch(a.keepServerRun, T("Keep server running after quit"))
-				ui.Text(T("Keep server running starts an independent background daemon that survives quitting Amate; restart the local server when switching this option.")).Style(smallMuted)
 				ui.Row().Style(s.Wrap(true), s.Gap(8)).Children(func() {
 					ghostPillButton("Restart local server").Label(T("Restart local server and reconnect")).
 						OnClick(func() {
@@ -201,12 +199,12 @@ func (a *App) settingsServerAdmin() {
 							a.testSavedHost(config.HostConfig{Name: localHostName, URL: a.localURL, Token: a.localToken})
 						}
 					})
+					ghostPillButton("Copy amated command").OnClick(a.copyAmatedLANCommand)
 				})
 			})
 			ui.Show(func() bool { return a.adminNotice.Get() != "" }, func() {
 				ui.Text(a.adminNotice).Style(smallMuted)
 			})
-			ui.Text(T("Local daemon upgrades are delivered with signed Amate app updates. For a standalone daemon, run amated --version or amated --check-update and install the matching signed release.")).Style(smallMuted, s.Wrap(true))
 		})
 	})
 }

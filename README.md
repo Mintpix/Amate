@@ -33,9 +33,12 @@ macOS、Windows、Android 手机和平板上，既能开箱即用地在本机使
 - **应用内技能与更新**：Settings → Agents 可查看并一键安装/更新宿主的捆绑
   `amate` 代理技能；Settings → About 支持检查更新、自动检查偏好与签名自更新
   （不可自安装的平台回退到发布页）。
-- **多套主题与响应式布局**：内置多套明暗主题，使用扁平中性表面层级与仅浮层
-  投影；桌面拥有 36 DIP 标题栏、默认 240 DIP 侧栏与 28 DIP 文件行；桌面、平板
-  和手机共享功能，窄屏自动切换为抽屉与底部弹层。
+- **多套主题与响应式布局**：内置五套中性命名明暗主题，使用扁平中性表面层级与
+  仅浮层投影；桌面拥有 36 DIP 标题栏、默认 240 DIP 侧栏与 28 DIP 文件行；桌面、
+  平板和手机共享功能，窄屏自动切换为抽屉与底部弹层。
+- **聊天命令与终端**：输入 `/` 打开支持键盘与触控的本地斜杠命令菜单，`@`
+  按会话文件树补全；Pi 会话切到终端默认进入交互式 Pi 面板，终端操作收纳在
+  单个按需溢出入口，界面默认不展示本机局域网地址。
 - **跨平台**：macOS、Windows、Android（手机和平板）使用同一套原生 UI 代码库；
   Android/iOS 为纯局域网客户端，不内置守护进程。
 
@@ -157,7 +160,7 @@ just build-daemon                   # bin/amated
 just build-cli                      # bin/amate
 just build-macos                    # build/darwin-universal/Amate.app
 just build-windows                  # build/windows-amd64/Amate.exe
-nix develop .#android -c just build-android
+nix develop .#android -c just build-android   # 仅 arm64-v8a APK/AAB
 
 bun scripts/acceptance/pi-restart-smoke.ts   # Pi 重启/恢复跨进程烟测（本地假模型）
 bun scripts/acceptance/agy-resume-smoke.ts   # Agy 会话恢复跨进程烟测（真实 agy）

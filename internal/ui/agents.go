@@ -125,7 +125,7 @@ func hostExecTone(path string, found, isShim, resolved bool) s.Color {
 func (a *App) hostExecRow(name, path string, found, isShim, resolved bool) {
 	badge := hostExecBadge(path, found, isShim, resolved)
 	tone := hostExecTone(path, found, isShim, resolved)
-	ui.Column().Style(surfaceCard(10, 12), s.Width(s.Fill), s.Gap(4)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(4), s.Padding(4, 2)).Children(func() {
 		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Width(s.Fill)).Children(func() {
 			ui.Text(name).Style(s.FontSize(13), s.FontWeight(s.Semibold))
 			ui.Text(badge).Style(softBadge(tone))
@@ -195,16 +195,6 @@ func (a *App) settingsAgents() {
 							"Custom working directory", "Browse custom working directory", a.customCwdIn,
 							nil, func() { a.openDirBrowser(dirModeCustomCwd, false) })
 					})
-					ui.Text(func() string {
-						switch a.cwdStrategySel.Get() {
-						case 1:
-							return T("New sessions start in the last folder you used successfully on this host.")
-						case 2:
-							return T("New sessions start in the custom folder above.")
-						default:
-							return T("New sessions start in the host user's home directory.")
-						}
-					}).Style(smallMuted)
 				})
 			})
 		})
@@ -216,7 +206,6 @@ func (a *App) settingsAgents() {
 func (a *App) settingsAgentPaths() {
 	if !a.localAvailable() {
 		ui.Text(T("Executable paths")).Style(s.FontSize(14), s.FontWeight(s.Semibold))
-		ui.Text(T("Executable paths belong to the host. This device connects to remote daemons and uses their configured pi and agy paths.")).Style(smallMuted)
 		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
 			ghostButton("Refresh detection").Disabled(a.hostInfoBusy.Get).OnClick(func() {
 				if a.backend != nil && a.connState.Peek() == "online" {
@@ -227,11 +216,10 @@ func (a *App) settingsAgentPaths() {
 		return
 	}
 	ui.Text(T("Path overrides")).Style(s.FontSize(14), s.FontWeight(s.Semibold))
-	ui.Text(T("Overrides apply only to the desktop's built-in Local daemon. Remote hosts and mobile devices keep their own executable paths.")).Style(smallMuted)
 	fieldLabel("pi executable override")
 	ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
 		ui.TextInput(a.piPathIn).Placeholder("/usr/local/bin/pi").Label(T("pi executable override")).Style(s.Grow(1), s.MinWidth(180))
-		ghostPillButton("Reset pi to default").Style(s.Of(ghostPillStyle, s.MinHeight(28))).OnClick(func() {
+		ghostPillButton("Reset pi to default").Style(s.Of(ghostPillStyle, s.MinHeight(32))).OnClick(func() {
 			a.piPathIn.Set("")
 			a.saveAgentPaths()
 		})
@@ -239,7 +227,7 @@ func (a *App) settingsAgentPaths() {
 	fieldLabel("agy executable override")
 	ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
 		ui.TextInput(a.agyPathIn).Placeholder("/usr/local/bin/agy").Label(T("agy executable override")).Style(s.Grow(1), s.MinWidth(180))
-		ghostPillButton("Reset agy to default").Style(s.Of(ghostPillStyle, s.MinHeight(28))).OnClick(func() {
+		ghostPillButton("Reset agy to default").Style(s.Of(ghostPillStyle, s.MinHeight(32))).OnClick(func() {
 			a.agyPathIn.Set("")
 			a.saveAgentPaths()
 		})

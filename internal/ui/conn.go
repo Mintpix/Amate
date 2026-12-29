@@ -296,6 +296,7 @@ func (a *App) beginWith(b Backend, req connectReq) {
 	a.sheetOpen.Set(false)
 	a.drawerOpen.Set(false)
 	a.retainedHistory = map[string]bool{}
+	a.resumeContextMissing = map[string]bool{}
 	a.historyOpen.Set(false)
 	a.historyList.Set(nil)
 	a.historyErr.Set("")

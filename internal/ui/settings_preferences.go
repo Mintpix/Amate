@@ -18,28 +18,19 @@ func (a *App) settingsChatComposer() {
 				[]string{T("Enter sends"), T("Ctrl+Enter sends")},
 				[]string{"Send with Enter", "Send with Ctrl+Enter"},
 				"Send shortcut", false)
-			ui.Text(func() string {
-				if a.sendShortcutSel.Get() == 1 {
-					return T("Enter adds a new line; Ctrl+Enter (Cmd+Enter on macOS) sends.")
-				}
-				return T("Enter sends; Shift+Enter adds a new line.")
-			}).Style(smallMuted)
 		})
 		ui.Column().Style(surfaceCard(14, 14), s.Width(s.Fill), s.Gap(10)).Children(func() {
 			a.anchorBlock("auto-scroll", func() {
 				ui.Switch(a.autoScroll, T("Auto-scroll to newest message"))
-				ui.Text(T("When off, the chat keeps your scroll position; use Scroll to bottom to jump down.")).Style(smallMuted)
 			})
 			ui.Box().Style(s.Height(1), s.Background(borderColor))
 			a.anchorBlock("expand-cards", func() {
 				ui.Switch(a.expandThinking, T("Expand thinking cards by default"))
 				ui.Switch(a.expandTools, T("Expand tool cards by default"))
-				ui.Text(T("These defaults apply to newly received thinking and tool cards in every session.")).Style(smallMuted)
 			})
 			ui.Box().Style(s.Height(1), s.Background(borderColor))
 			a.anchorBlock("progress-strip", func() {
 				ui.Switch(a.showProgress, T("Show live progress strip while running"))
-				ui.Text(T("Shows live agent activity and notifications above the composer.")).Style(smallMuted)
 			})
 		})
 	})
@@ -162,8 +153,7 @@ func (a *App) toggleSidebarShortcut(width float32) {
 // safely on narrow phones instead of clipping long labels.
 func shortcutRow(entry shortcutEntry) {
 	ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Start),
-		s.Padding(7, 10), s.Radius(10), s.Background(raisedColor),
-		s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
+		s.Padding(6, 2)).Children(func() {
 		ui.Text(entry.keys).Style(s.Font("monospace"), s.FontSize(12),
 			s.FontWeight(s.Semibold), s.MinWidth(126), s.TextColor(s.Palette.Text))
 		ui.Text(T(entry.desc)).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted),
@@ -174,9 +164,8 @@ func shortcutRow(entry shortcutEntry) {
 func (a *App) settingsShortcuts() {
 	ui.Column().Style(s.Gap(8), s.MaxWidth(620), s.Width(s.Fill)).Children(func() {
 		ui.Text(T("Keyboard shortcuts")).Style(s.FontSize(14), s.FontWeight(s.Semibold))
-		ui.Text(T("All shortcuts work on desktop and tablet keyboards; on touch devices use the visible controls.")).Style(smallMuted)
 		a.anchorBlock("shortcuts", func() {
-			ui.Column().Style(surfaceCard(14, 14), s.Width(s.Fill), s.Gap(6)).Children(func() {
+			ui.Column().Style(surfaceCard(10, 12), s.Width(s.Fill), s.Gap(0)).Children(func() {
 				for _, entry := range shortcutCheatSheet {
 					shortcutRow(entry)
 				}
@@ -196,7 +185,6 @@ func (a *App) settingsShortcuts() {
 func (a *App) settingsResetCard() {
 	ui.Box().Style(s.Height(1), s.Background(borderColor))
 	ui.Text(T("Reset preferences")).Style(s.FontSize(14), s.FontWeight(s.Semibold))
-	ui.Text(T("Resets theme, density, fonts, chat/sidebar/agent preferences and path overrides. Saved hosts, workspaces and last-used directories stay.")).Style(smallMuted)
 	ui.Show(func() bool { return a.settingsNotice.Get() != "" }, func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Padding(8, 10),
 			s.Radius(10), s.Background(successSoftColor),

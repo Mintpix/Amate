@@ -349,7 +349,7 @@ func (a *App) queueBar() {
 							return T("Resume")
 						}
 						return T("Pause")
-					}).Style(ghostPillStyle).OnClick(func() { a.toggleQueuePause() }).Children(func() {
+					}).Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(4, 10))).OnClick(func() { a.toggleQueuePause() }).Children(func() {
 						ui.Text(func() string {
 							id := a.activeID.Get()
 							if tv := a.views[id]; tv != nil && tv.QueuePaused.Get() {
@@ -388,17 +388,18 @@ func (a *App) queueBar() {
 					if len(items) == 0 {
 						return
 					}
-					ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 						for _, it := range items {
 							item := it
-							ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+							ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Align(s.Center), s.Wrap(true)).Children(func() {
 								ui.Text(truncateUTF8Runes(item.Message, 180)).Style(
-									s.FontSize(12), s.Grow(1), s.MinWidth(0),
-									s.SingleLine(true), s.Ellipsis("…"))
-								ghostPillButtonNamed(Tf("Edit queued message %s", item.ID), T("Edit")).OnClick(func() {
+									s.FontSize(12), s.Grow(1), s.MinWidth(120), s.Wrap(true), s.MaxLines(2), s.Ellipsis("…"))
+								ghostPillButtonNamed(Tf("Edit queued message %s", item.ID), T("Edit")).
+									Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(4, 10))).OnClick(func() {
 									a.startQueueEdit(id, item)
 								})
-								ghostPillButtonNamed(Tf("Remove queued message %s", item.ID), T("Remove")).OnClick(func() {
+								ghostPillButtonNamed(Tf("Remove queued message %s", item.ID), T("Remove")).
+									Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(4, 10))).OnClick(func() {
 									a.removeQueueItem(id, item.ID)
 								})
 							})
@@ -547,8 +548,6 @@ func (a *App) forkEditBar() {
 				s.Radius(10), s.Background(popoverColor),
 				s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
 				ui.Text(T("Edit message & fork")).Style(s.FontSize(12), s.FontWeight(s.Semibold))
-				ui.Text(T("Starts a new session from this message. The original conversation is unchanged.")).
-					Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Wrap(true))
 				area := ui.TextArea(a.forkText).Lines(2, 6).Placeholder(T("Edit the message before forking…"))
 				area.OnSubmit(func() { a.submitFork() })
 				area.Style(s.Width(s.Fill))

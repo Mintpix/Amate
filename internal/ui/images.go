@@ -347,7 +347,7 @@ func (a *App) imageThumb(sessionID string, im protocol.ImageAttachment, maxW, ma
 				s.Background(selectedColor), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 				ui.Text(label).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 				if a.imageErr[key] {
-					ghostPillButton("Retry image").Style(s.MinHeight(28)).
+					ghostPillButton("Retry image").Style(s.MinHeight(32)).
 						OnClick(func() { a.retryImage(sessionID, im) })
 				}
 			})

@@ -57,6 +57,7 @@ type terminal struct {
 	id             string
 	sessionID      string
 	name           string
+	kind           protocol.TerminalKind
 	cwd            string
 	cols           int
 	rows           int
@@ -80,6 +81,7 @@ func (t *terminal) info() protocol.TerminalInfo {
 		ID:        t.id,
 		SessionID: t.sessionID,
 		Name:      t.name,
+		Kind:      t.kind,
 		Cwd:       t.cwd,
 		Cols:      t.cols,
 		Rows:      t.rows,
@@ -324,6 +326,10 @@ type TerminalHub struct {
 	ShellArgs []string
 	ExtraEnv  []string
 
+	// piResolve returns the daemon-configured Pi executable for Kind=pi
+	// terminals. Tests may inject a helper binary here.
+	piResolve func() resolvedExec
+
 	mu       sync.Mutex
 	cond     *sync.Cond
 	terms    map[string]*terminal
@@ -372,6 +378,14 @@ func (h *TerminalHub) Create(ctx context.Context, req protocol.CreateTerminalReq
 		return protocol.TerminalInfo{}, fmt.Errorf("cwd %q is not a directory", cwd)
 	}
 
+	kind := req.Kind
+	if kind == "" {
+		kind = protocol.TerminalKindShell
+	}
+	if kind != protocol.TerminalKindShell && kind != protocol.TerminalKindPi {
+		return protocol.TerminalInfo{}, errors.New("invalid terminal kind")
+	}
+
 	shell := h.Shell
 	if shell == "" {
 		shell = strings.TrimSpace(req.Shell)
@@ -400,12 +414,33 @@ func (h *TerminalHub) Create(ctx context.Context, req protocol.CreateTerminalReq
 		}
 	}()
 
-	// The configured shell is spawned interactively on the host; argv
-	// never passes through a shell.
-	cmd := exec.Command(shell, h.ShellArgs...)
+	var cmd *exec.Cmd
+	if kind == protocol.TerminalKindPi {
+		resolve := h.piResolve
+		if resolve == nil {
+			resolve = func() resolvedExec { return resolveAgentExecutable("pi", "") }
+		}
+		resolved := resolve()
+		if !resolved.Found {
+			return protocol.TerminalInfo{}, fmt.Errorf("pi executable unavailable: %s", resolved.Warning)
+		}
+		var err error
+		cmd, err = buildAgentCommand(resolved, nil)
+		if err != nil {
+			return protocol.TerminalInfo{}, fmt.Errorf("start pi terminal: %w", err)
+		}
+		withAgentEnv(cmd, resolved)
+		cmd.Env = append(cmd.Env, "TERM=xterm-256color", "COLORTERM=truecolor")
+		cmd.Env = append(cmd.Env, h.ExtraEnv...)
+		shell = resolved.Path
+	} else {
+		// The configured shell is spawned interactively on the host;
+		// argv never passes through a shell.
+		cmd = exec.Command(shell, h.ShellArgs...)
+		cmd.Env = append(os.Environ(), "TERM=xterm-256color", "COLORTERM=truecolor")
+		cmd.Env = append(cmd.Env, h.ExtraEnv...)
+	}
 	cmd.Dir = cwd
-	cmd.Env = append(os.Environ(), "TERM=xterm-256color", "COLORTERM=truecolor")
-	cmd.Env = append(cmd.Env, h.ExtraEnv...)
 
 	pipe, err := newTermPipe(cmd, cols, rows)
 	if err != nil {
@@ -422,10 +457,14 @@ func (h *TerminalHub) Create(ctx context.Context, req protocol.CreateTerminalReq
 	id := fmt.Sprintf("t-%d-%d", time.Now().Unix(), h.seq)
 	name := req.Name
 	if name == "" {
-		name = filepath.Base(shell)
+		if kind == protocol.TerminalKindPi {
+			name = "Pi"
+		} else {
+			name = filepath.Base(shell)
+		}
 	}
 	t := &terminal{
-		id: id, sessionID: req.SessionID, name: name, cwd: cwd,
+		id: id, sessionID: req.SessionID, name: name, kind: kind, cwd: cwd,
 		cols: cols, rows: rows, alive: true, createdAt: time.Now(),
 		cmd: cmd, pipe: pipe, stream: newPTYStream(ptyReplayBytes),
 		drainDone: make(chan struct{}),

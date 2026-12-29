@@ -16,7 +16,7 @@ var (
 	fillStyle  = s.Of(s.Width(s.Fill), s.Height(s.Fill))
 	muted      = s.TextColor(s.Palette.TextMuted)
 	smallMuted = s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-	cardStyle  = s.Of(s.Padding(10), s.Radius(12), s.Background(raisedColor),
+	cardStyle  = s.Of(s.Padding(10), s.Radius(10), s.Background(raisedColor),
 		s.BorderWidth(1), s.BorderColor(borderColor), s.Gap(6))
 	// toolOutStyle: dark mono output inside a tool card.
 	toolOutStyle = s.Of(s.Font("monospace"), s.FontSize(11), s.Padding(8), s.Radius(8),
@@ -52,7 +52,7 @@ var (
 // refreshChromeStyles rebuilds static chrome styles from the current
 // theme's surface/state colors after a live scheme switch.
 func refreshChromeStyles() {
-	cardStyle = s.Of(s.Padding(10), s.Radius(12), s.Background(raisedColor),
+	cardStyle = s.Of(s.Padding(10), s.Radius(10), s.Background(raisedColor),
 		s.BorderWidth(1), s.BorderColor(borderColor), s.Gap(6))
 	toolOutStyle = s.Of(s.Font("monospace"), s.FontSize(11), s.Padding(8), s.Radius(8),
 		s.Background(deepTerminalBg), s.TextColor(terminalFg))
@@ -333,7 +333,7 @@ func (a *App) View() {
 	// Apply the current scheme before the first build; live switches go
 	// through applyTheme, which updates the context and bumps themeKey.
 	if a.currentScheme == "" {
-		a.currentScheme = "github-dark"
+		a.currentScheme = config.ThemeGraphite
 	}
 	sc, _ := applyThemeScheme(a.currentScheme)
 	c.SetTheme(themeForScheme(sc, a.density))

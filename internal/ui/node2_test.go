@@ -658,6 +658,7 @@ func TestTerminalModeHandoffStatusCancelAndFailureUI(t *testing.T) {
 		t.Fatal("fixture session unexpectedly read-only")
 	}
 	tt.Frame()
+	click(t, tt, "Terminal actions")
 	find(t, tt, "Hand off to chat")
 
 	// Failure from an empty terminal shows the failure strip in Terminal mode.
@@ -684,6 +685,7 @@ func TestTerminalModeHandoffStatusCancelAndFailureUI(t *testing.T) {
 	if phase, _ := a.HandoffPhase(); phase != "" {
 		t.Fatalf("phase after dismiss = %q", phase)
 	}
+	click(t, tt, "Terminal actions")
 	find(t, tt, "Hand off to chat")
 
 	// Negotiating state exposes Cancel handoff in Terminal mode and restores

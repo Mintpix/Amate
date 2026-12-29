@@ -38,8 +38,8 @@ func TestCommandPaletteFiltersAndRunsActions(t *testing.T) {
 	})
 	click(t, tt, "Run: Toggle light and dark theme")
 	waitUI(t, tt, func() bool {
-		return !a.paletteOpen.Peek() && a.themeName.Peek() == config.ThemeGitHubLight &&
-			store.ThemeName() == config.ThemeGitHubLight
+		return !a.paletteOpen.Peek() && a.themeName.Peek() == config.ThemePaper &&
+			store.ThemeName() == config.ThemePaper
 	})
 	// Cmd+Shift+P filters a setting and opens its settings section.
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyP)
@@ -90,7 +90,7 @@ func TestCommandPaletteKeyboardNavigation(t *testing.T) {
 	})
 	tt.Key(0, ui.KeyEnter)
 	waitUI(t, tt, func() bool {
-		return !a.paletteOpen.Peek() && a.themeName.Peek() == config.ThemeGitHubLight &&
+		return !a.paletteOpen.Peek() && a.themeName.Peek() == config.ThemePaper &&
 			!a.settingsOpen.Peek()
 	})
 	tt.Key(ui.Cmd, ui.KeyK)

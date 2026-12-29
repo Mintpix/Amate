@@ -158,8 +158,8 @@ func TestApprovalInputAndEditorHaveClearPrompts(t *testing.T) {
 	})
 	a.syncThreadByID("s-2")
 	tt.Frame()
-	if !textsHave(tt, "Type your answer, then press Enter or Submit.") {
-		t.Fatalf("input hint missing, texts %q", tt.Texts())
+	if _, ok := tt.Find("Your answer"); !ok {
+		t.Fatalf("answer field missing, texts %q", tt.Texts())
 	}
 	focus(t, tt, "Your answer")
 	tt.Type("v0.2.7")
@@ -184,9 +184,6 @@ func TestApprovalInputAndEditorHaveClearPrompts(t *testing.T) {
 	})
 	a.syncThreadByID("s-2")
 	tt.Frame()
-	if !textsHave(tt, "Write your response, then press Cmd/Ctrl+Enter or Submit.") {
-		t.Fatalf("editor hint missing, texts %q", tt.Texts())
-	}
 	if r, ok := tt.Find("Your answer"); !ok || r.H < 70 {
 		t.Fatalf("editor text area too small: %+v ok=%v", r, ok)
 	}

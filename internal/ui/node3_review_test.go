@@ -36,6 +36,111 @@ func TestChatCompletionInsertion(t *testing.T) {
 	}
 }
 
+func TestSlashCommandMenuKeyboardTouchAndExecution(t *testing.T) {
+	a, m, _, tt := seedWorkspaceApp(t)
+	click(t, tt, "Session: Repo one")
+	waitUI(t, tt, func() bool { return a.activeID.Peek() == "s-1" })
+	focus(t, tt, "Message")
+	tt.Type("/")
+	tt.Frame()
+	waitUI(t, tt, func() bool { return len(a.completionItems.Peek()) == len(chatSlashCommands) })
+	if a.completionIndex.Peek() != 0 {
+		t.Fatalf("initial completion index = %d", a.completionIndex.Peek())
+	}
+	tt.Key(0, ui.KeyDown)
+	tt.Frame()
+	if a.completionIndex.Peek() != 1 {
+		t.Fatalf("down completion index = %d", a.completionIndex.Peek())
+	}
+	tt.Key(0, ui.KeyUp)
+	tt.Frame()
+	if a.completionIndex.Peek() != 0 {
+		t.Fatalf("up completion index = %d", a.completionIndex.Peek())
+	}
+	// Filtering while the menu stays open rebuilds the rendered rows.
+	tt.Type("h")
+	tt.Frame()
+	waitUI(t, tt, func() bool { return len(a.completionItems.Peek()) == 2 })
+	if _, ok := tt.Find("Insert /new"); ok {
+		t.Fatalf("stale completion row remained after filtering: %v", tt.Texts())
+	}
+	if _, ok := tt.Find("Insert /history"); !ok {
+		t.Fatalf("filtered /history row missing: %v", tt.Texts())
+	}
+	if _, ok := tt.Find("Insert /help"); !ok {
+		t.Fatalf("filtered /help row missing: %v", tt.Texts())
+	}
+	tt.Key(0, ui.KeyDown)
+	tt.Frame()
+	if a.completionIndex.Peek() != 1 {
+		t.Fatalf("filtered completion index = %d", a.completionIndex.Peek())
+	}
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	waitUI(t, tt, func() bool { return a.paletteOpen.Peek() })
+	if a.composer.Peek() != "" {
+		t.Fatalf("slash command left composer text: %q", a.composer.Peek())
+	}
+	m.mu.Lock()
+	prompts := append([]string(nil), m.prompts...)
+	m.mu.Unlock()
+	if len(prompts) != 0 {
+		t.Fatalf("slash command was sent to agent: %v", prompts)
+	}
+	click(t, tt, "Close command palette")
+	waitUI(t, tt, func() bool { return !a.paletteOpen.Peek() })
+	focus(t, tt, "Message")
+	tt.Type("/")
+	tt.Frame()
+	waitUI(t, tt, func() bool { return len(a.completionItems.Peek()) == len(chatSlashCommands) })
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if len(a.completionItems.Peek()) != 0 || a.composer.Peek() != "/" {
+		t.Fatalf("escape did not dismiss menu: items=%v composer=%q", a.completionItems.Peek(), a.composer.Peek())
+	}
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("/he")
+	tt.Frame()
+	waitUI(t, tt, func() bool { return len(a.completionItems.Peek()) == 1 })
+	tt.Key(0, ui.KeyTab)
+	tt.Frame()
+	waitUI(t, tt, func() bool { return a.paletteOpen.Peek() })
+	click(t, tt, "Close command palette")
+	waitUI(t, tt, func() bool { return !a.paletteOpen.Peek() })
+
+	focus(t, tt, "Message")
+	tt.Type("/n")
+	tt.Frame()
+	waitUI(t, tt, func() bool { return len(a.completionItems.Peek()) == 1 })
+	click(t, tt, "Insert /new")
+	waitUI(t, tt, func() bool { return a.newSessDlg.Peek() && a.composer.Peek() == "" })
+	click(t, tt, "Cancel")
+	waitUI(t, tt, func() bool { return !a.newSessDlg.Peek() })
+	focus(t, tt, "Message")
+	tt.Type("/set")
+	tt.Frame()
+	waitUI(t, tt, func() bool { return len(a.completionItems.Peek()) == 1 })
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	waitUI(t, tt, func() bool { return a.settingsOpen.Peek() && a.composer.Peek() == "" })
+}
+
+func TestSlashCommandMenuFitsNarrowScreen(t *testing.T) {
+	a, _, _, tt := seedWorkspaceAppAt(t, 390, 600)
+	click(t, tt, "Open recent conversation: Repo one")
+	waitUI(t, tt, func() bool { return a.activeID.Peek() == "s-1" })
+	focus(t, tt, "Message")
+	tt.Type("/he")
+	tt.Frame()
+	waitUI(t, tt, func() bool { return len(a.completionItems.Peek()) == 1 })
+	r := findRect(t, tt, "Insert /help")
+	if !insideWindow(r, 390, 600) || r.H < 32 {
+		t.Fatalf("slash row outside narrow viewport: %+v", r)
+	}
+	click(t, tt, "Insert /help")
+	waitUI(t, tt, func() bool { return a.paletteOpen.Peek() })
+}
+
 func TestTerminalFindTracksMatchesAndSelection(t *testing.T) {
 	emu := termemu.New(40, 10)
 	_, _ = emu.Write([]byte("alpha one\r\nerror: bad\r\nerror: worse\r\n"))

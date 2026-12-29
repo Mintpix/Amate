@@ -1,6 +1,6 @@
 // Explicit host connection transfer: a single copyable text line and
-// local LAN candidate addresses. No clipboard read happens except from
-// an explicit click handler; tokens never enter logs or URLs.
+// an on-demand local daemon command. No clipboard read happens except
+// from an explicit click handler; tokens never enter logs or URLs.
 package ui
 
 import (
@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
-	"net"
 	"strings"
 
 	"amate/internal/config"
@@ -102,10 +101,6 @@ func generateAmatedLANCommand() (string, error) {
 	return "amated --addr 0.0.0.0:7777 --token " + hex.EncodeToString(b), nil
 }
 
-func candidateHostURL(host, port string) string {
-	return "http://" + net.JoinHostPort(host, port)
-}
-
 func (a *App) clipboardText() string {
 	if a.ctx == nil {
 		return ""
@@ -169,5 +164,5 @@ func (a *App) copyAmatedLANCommand() {
 		a.hostTest.Set(T("Could not generate the LAN command"))
 		return
 	}
-	a.hostTest.Set(T("LAN command copied — run it on this machine, then add that host and share its details"))
+	a.hostTest.Set(T("LAN command copied"))
 }
