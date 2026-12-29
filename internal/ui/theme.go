@@ -11,25 +11,25 @@ import (
 var (
 	darkBg       = s.Hex("#0d1117")
 	darkChrome   = s.Hex("#090c10")
-	darkPopover  = s.Hex("#1d2430")
-	darkRaised   = s.Hex("#161c24")
-	darkHover    = s.Hex("#ffffff0d")
-	darkSelected = s.Hex("#ffffff16")
-	darkBorder   = s.Hex("#ffffff14")
-	darkInput    = s.Hex("#ffffff26")
+	darkPopover  = s.Hex("#25292e")
+	darkRaised   = s.Hex("#2c3035")
+	darkHover    = s.Hex("#ffffff0e")
+	darkSelected = s.Hex("#ffffff17")
+	darkBorder   = s.Hex("#ffffff18")
+	darkInput    = s.Hex("#ffffff24")
 	darkText     = s.Hex("#eeeeef")
 	darkMuted    = s.Hex("#9a9c9f") // ≥4.5:1 on bg/chrome/popover/raised
 	darkAccent   = s.Hex("#58a6ff")
 	darkRing     = s.Hex("#abacae")
 
-	lightBg       = s.Hex("#f7f8fa")
-	lightChrome   = s.Hex("#eef0f3")
+	lightBg       = s.Hex("#ffffff")
+	lightChrome   = s.Hex("#ffffff")
 	lightPopover  = s.Hex("#ffffff")
-	lightRaised   = s.Hex("#ffffff")
-	lightHover    = s.Hex("#0000000a")
-	lightSelected = s.Hex("#0000000f")
-	lightBorder   = s.Hex("#00000016")
-	lightInput    = s.Hex("#0000002b")
+	lightRaised   = s.Hex("#f6f6f6")
+	lightHover    = s.Hex("#0000000c")
+	lightSelected = s.Hex("#00000012")
+	lightBorder   = s.Hex("#00000017")
+	lightInput    = s.Hex("#00000026")
 	lightText     = s.Hex("#1b1b1e")
 	lightMuted    = s.Hex("#69696b") // ≈5.4:1 on white
 	lightAccent   = s.Hex("#0969da")
@@ -175,26 +175,16 @@ var (
 )
 
 func buildElevation(dark bool) {
+	// Inline rows, cards and pills stay flat; only floating panels
+	// lift above the page.
+	shadowSoft = nil
+	shadowCard = nil
 	if dark {
-		shadowSoft = []s.BoxShadow{
-			{Y: 1, Blur: 2, Color: s.RGBA(0, 0, 0, 0.30)},
-		}
-		shadowCard = []s.BoxShadow{
-			{Y: 1, Blur: 2, Color: s.RGBA(0, 0, 0, 0.26)},
-			{Y: 4, Blur: 14, Color: s.RGBA(0, 0, 0, 0.16)},
-		}
 		shadowFloating = []s.BoxShadow{
 			{Y: 2, Blur: 4, Color: s.RGBA(0, 0, 0, 0.32)},
 			{Y: 12, Blur: 32, Color: s.RGBA(0, 0, 0, 0.30)},
 		}
 		return
-	}
-	shadowSoft = []s.BoxShadow{
-		{Y: 1, Blur: 2, Color: s.RGBA(0, 0, 0, 0.08)},
-	}
-	shadowCard = []s.BoxShadow{
-		{Y: 1, Blur: 2, Color: s.RGBA(0, 0, 0, 0.06)},
-		{Y: 4, Blur: 14, Color: s.RGBA(0, 0, 0, 0.06)},
 	}
 	shadowFloating = []s.BoxShadow{
 		{Y: 2, Blur: 4, Color: s.RGBA(0, 0, 0, 0.10)},
@@ -272,7 +262,7 @@ func themeForScheme(sc themeScheme, density string) *ui.Theme {
 		ScrollbarWidth: 5,
 		Inverse:        sc.Text,
 		InverseText:    sc.Bg,
-		Radius:         8,
+		Radius:         6,
 		FontSize:       14,
 		Spacing:        spacing,
 	}

@@ -259,6 +259,30 @@ func neutralBadge() s.Attr {
 	)
 }
 
+// workspaceAvatar is the compact 20 DIP initial tile that identifies
+// a workspace in the sidebar and collapsed rail.
+func workspaceAvatar(name, seed string, box float32) ui.Element {
+	label := "•"
+	for _, r := range strings.ToUpper(strings.TrimSpace(name)) {
+		label = string(r)
+		break
+	}
+	colors := []s.Color{
+		s.Hex("#8b949e"), s.Hex("#7aa2f7"), s.Hex("#9ece6a"),
+		s.Hex("#e0af68"), s.Hex("#bb9af7"), s.Hex("#7dcfff"),
+	}
+	sum := 0
+	for _, r := range seed {
+		sum = (sum*31 + int(r)) % 9973
+	}
+	c := colors[sum%len(colors)]
+	return ui.Box().Style(s.Width(box), s.Height(box), s.Radius(5),
+		s.Background(c.Alpha(0.18)), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		ui.Text(label).Style(s.FontSize(box*0.5), s.FontWeight(s.Semibold),
+			s.TextColor(c), s.SingleLine(true))
+	})
+}
+
 // iconTile wraps a feature icon in the soft tinted rounded square
 // used by empty states, onboarding cards and inspector headers.
 func iconTile(ic *ui.SVG, color s.Color, box, glyph float32) ui.Element {
@@ -289,13 +313,13 @@ func segmentControl(selected *ui.Signal[int], visible, accessible []string, grou
 				name = accessible[i]
 			}
 			itemStyle := s.Of(
-				s.MinHeight(32), s.Padding(4, 12), s.Radius(7), s.FontSize(12),
+				s.MinHeight(32), s.Padding(4, 12), s.Radius(6), s.FontSize(12),
 				s.Align(s.Center), s.Justify(s.Center),
 				s.TextColor(s.Palette.TextMuted),
 				s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)),
 				s.Pressed(s.Background(selectedColor), s.TextColor(s.Palette.Text)),
-				s.Checked(s.Background(popoverColor), s.TextColor(s.Palette.Text),
-					s.FontWeight(s.Medium), s.Shadow(shadowSoft)),
+				s.Checked(s.Background(selectedColor), s.TextColor(s.Palette.Text),
+					s.FontWeight(s.Medium)),
 				microMotion(),
 			)
 			if fill {
