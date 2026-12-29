@@ -22,6 +22,26 @@ func (a *App) dismissTransientOverlays() {
 	}
 }
 
+// modalSignals lists every ui.Dialog state so modal guards and overlay
+// dismissal share one source of truth.
+func (a *App) modalSignals() []*ui.Signal[bool] {
+	return []*ui.Signal[bool]{
+		a.connectDlg, a.newSessDlg, a.dirOpen, a.historyOpen, a.paletteOpen,
+		a.wsDialogOpen, a.wsRenameOpen, a.wsOpenInOpen, a.imagePreviewOpen,
+		a.quitPrompt, a.stopConfirm,
+	}
+}
+
+// modalOpen reports whether any modal dialog currently owns the window.
+func (a *App) modalOpen() bool {
+	for _, sig := range a.modalSignals() {
+		if sig != nil && sig.Peek() {
+			return true
+		}
+	}
+	return false
+}
+
 // openNewSessionDialog shows the New session modal over the workspace;
 // on phones it first dismisses the Drawer/Sheet so they cannot cover it.
 func (a *App) openNewSessionDialog() {

@@ -137,12 +137,12 @@ func (a *App) invalidateNotificationLookup() {
 // New session dialog.
 func (a *App) dismissOverlaysForNotification() {
 	a.closeSettings()
-	a.connectDlg.Set(false)
-	a.newSessDlg.Set(false)
-	a.paletteOpen.Set(false)
-	a.historyOpen.Set(false)
 	a.dirReturnNew = false
-	a.dirOpen.Set(false)
+	for _, sig := range a.modalSignals() {
+		if sig != nil {
+			sig.Set(false)
+		}
+	}
 	a.sheetOpen.Set(false)
 	a.drawerOpen.Set(false)
 }

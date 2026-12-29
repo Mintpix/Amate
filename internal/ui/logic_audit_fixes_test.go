@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"amate/internal/protocol"
+
 	"github.com/egoist/mygo/ui"
 )
 
@@ -144,4 +146,64 @@ func TestLogicAuditPhoneModalsDismissDrawer(t *testing.T) {
 	waitUI(t, tt, func() bool { return a.stopConfirm.Peek() && !a.drawerOpen.Peek() })
 	closeModal()
 	waitUI(t, tt, func() bool { return !a.stopConfirm.Peek() })
+}
+
+func TestLogicAuditNotificationGuardedByAllModals(t *testing.T) {
+	a, _, _, tt := seedWorkspaceApp(t)
+	a.selectSession("s-1")
+	tt.Frame()
+	waitUI(t, tt, func() bool { return a.activeID.Peek() == "s-1" })
+	modals := []struct {
+		name string
+		sig  *ui.Signal[bool]
+	}{
+		{"connect", a.connectDlg},
+		{"new-session", a.newSessDlg},
+		{"directory", a.dirOpen},
+		{"history", a.historyOpen},
+		{"palette", a.paletteOpen},
+		{"new-workspace", a.wsDialogOpen},
+		{"rename-workspace", a.wsRenameOpen},
+		{"open-in", a.wsOpenInOpen},
+		{"image-preview", a.imagePreviewOpen},
+		{"quit", a.quitPrompt},
+		{"stop-confirm", a.stopConfirm},
+	}
+	info := protocol.SessionInfo{ID: "s-3", Name: "Repo two", Agent: protocol.AgentPi,
+		Cwd: "/repo", Status: protocol.StatusIdle}
+	for _, tc := range modals {
+		t.Run(tc.name, func(t *testing.T) {
+			a.selectSession("s-1")
+			tt.Frame()
+			tc.sig.Set(true)
+			tt.Frame()
+			a.applyNotificationLookup([]protocol.SessionInfo{info}, "s-3", "notify:test", nil, func() {})
+			tt.Frame()
+			if a.activeID.Peek() != "s-1" || !tc.sig.Peek() {
+				t.Fatalf("notification opened behind %s: active=%q modal=%v",
+					tc.name, a.activeID.Peek(), tc.sig.Peek())
+			}
+			tc.sig.Set(false)
+			tt.Frame()
+			a.applyNotificationLookup([]protocol.SessionInfo{info}, "s-3", "notify:test", nil, func() {})
+			tt.Frame()
+			waitUI(t, tt, func() bool { return a.activeID.Peek() == "s-3" })
+		})
+	}
+
+	a.settingsOpen.Set(true)
+	a.drawerOpen.Set(true)
+	a.sheetOpen.Set(true)
+	for _, tc := range modals {
+		tc.sig.Set(true)
+	}
+	a.dismissOverlaysForNotification()
+	if a.settingsOpen.Peek() || a.drawerOpen.Peek() || a.sheetOpen.Peek() {
+		t.Fatal("notification overlay dismissal left settings/drawer/sheet open")
+	}
+	for _, tc := range modals {
+		if tc.sig.Peek() {
+			t.Fatalf("notification overlay dismissal left %s open", tc.name)
+		}
+	}
 }

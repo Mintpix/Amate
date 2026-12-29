@@ -64,13 +64,6 @@ var shortcutCheatSheet = []shortcutEntry{
 	{"Ctrl/Cmd + Shift + O", "Open past conversations"},
 }
 
-// modalOpen reports whether a modal already owns the window so global
-// shortcuts never stack dialogs on top of each other.
-func (a *App) modalOpen() bool {
-	return a.connectDlg.Peek() || a.newSessDlg.Peek() || a.dirOpen.Peek() ||
-		a.historyOpen.Peek() || a.paletteOpen.Peek()
-}
-
 // registerShortcuts wires the global keyboard shortcuts advertised in
 // Settings -> Shortcuts. They live for the lifetime of the root view.
 func (a *App) registerShortcuts(c *ui.Context) {
