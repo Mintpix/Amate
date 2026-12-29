@@ -813,13 +813,22 @@ Wait/Terminate/Kill/ProcessExited 接入，不再使用普通 stdin/stdout
 注册由**一个**覆盖整个注册表操作的全局锁协调——查找、引用计数、
 文件 IO 和释放——因此同一工作区的并发会话绝不能拆分注册或交错
 写入/恢复。凭据（`hookReg`）快照原始文件字节+模式，拒绝符号链接/
-非常规 `.agents` 或文件、不可解析 JSON、JSON `null` 文档、它未写入
-的既有 `"amate"` 键，以及另一个会话存活时不同的转发器命令。最后
+非常规 `.agents` 或文件、不可解析 JSON、JSON `null` 文档、不是
+Amate 生成结构的既有 `"amate"` 键（错误提示用户移除或改名该键），
+以及另一个会话存活时不同的转发器命令。既有 `"amate"` 键若精确匹配
+Amate 自管结构（六个事件、固定 timeout、扁平/分组 handler，且命令
+以 `amate`/`Amate`/`amate.exe`/`Amate.exe` 的 `hook` 转发器形式
+结尾），视为异常退出残留并安全覆盖；快照中先剥离该残留条目，最后
+一个 `Close` 绝不写回死转发器：若只剩该键则删除 `hooks.json`（保留
+`.agents` 目录），若还有其它用户条目则恢复剥离后的内容与模式。最后
 一个 `Close` 精确恢复原始字节/模式——但**仅当**文件仍持有 amate
 写入的内容：如果期间被编辑（另一个工具、用户），释放只剥离我们的
 条目并保留外来编辑，或如果无法再解析则保持文件不动。当 amate
 同时创建了 `.agents` 和 `hooks.json` 时，它删除文件和目录——同样
-仅当它们只持有 amate 写入的内容。`SessionStart`/`PreInvocation`/
+仅当它们只持有 amate 写入的内容。已知限制：两个独立守护进程（例如
+Local 桌面与 `amated`）共享同一工作区时没有跨进程租约，一方可能
+接管另一方正在使用的自管条目，任一方退出都可能移除另一方的 hook
+（agy 因而 fail open）；当前不引入租约或 sidecar 文件。`SessionStart`/`PreInvocation`/
 `PostInvocation`/`Stop` 是扁平处理器列表；
 `PreToolUse`/`PostToolUse` 是 `matcher: "*"` 分组处理器。
 `PreToolUse` 设置 `timeout: 600`，因为手动审批会阻塞在人类上，远超

@@ -524,6 +524,37 @@ func TestHookRegistrationUnparsableExisting(t *testing.T) {
 	}
 }
 
+func TestIsAmateHookCommand(t *testing.T) {
+	cases := []struct {
+		name    string
+		command string
+		want    bool
+	}{
+		{"bare cli", "amate hook", true},
+		{"bare path", "/opt/bin/amate hook", true},
+		{"unix quoted", `'/opt/am ate/amate' hook`, true},
+		{"unix quote escape", `'/tmp/a'\''b/Amate' hook`, true},
+		{"windows quoted", `"C:\Program Files\Amate\Amate.exe" hook`, true},
+		{"windows lower", `"C:\Tools\amate.exe" hook`, true},
+		{"windows bare", `C:\Tools\Amate.exe hook`, true},
+		{"unclosed quote", `'/opt/amate hook`, false},
+		{"missing hook arg", "amate", false},
+		{"extra arg", "amate hook --safe", false},
+		{"other executable", "evil hook", false},
+		{"wrapper executable", "/usr/bin/amate-wrapper hook", false},
+		{"bare whitespace", "/opt/a b/amate hook", false},
+		{"empty quoted", "'' hook", false},
+		{"empty executable", " hook", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isAmateHookCommand(tc.command); got != tc.want {
+				t.Fatalf("isAmateHookCommand(%q) = %v, want %v", tc.command, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestHookCommand(t *testing.T) {
 	if got, err := hookCommand(AgyConfig{HookCommand: "/x/y hook"}); err != nil || got != "/x/y hook" {
 		t.Fatalf("override: %q err %v", got, err)
@@ -564,7 +595,23 @@ func TestHookRegistrationRestoresOriginal(t *testing.T) {
 	}
 }
 
-// A pre-existing "amate" key is a conflict — refuse, don't overwrite.
+func writeHooksDocForTest(t *testing.T, file string, doc any, mode os.FileMode) []byte {
+	t.Helper()
+	data, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = append(data, '\n')
+	if err := os.WriteFile(file, data, mode); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(file, mode); err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// A pre-existing foreign "amate" key is a conflict — refuse, don't overwrite.
 func TestHookRegistrationRefusesExistingAmate(t *testing.T) {
 	dir := t.TempDir()
 	agents := filepath.Join(dir, ".agents")
@@ -574,12 +621,178 @@ func TestHookRegistrationRefusesExistingAmate(t *testing.T) {
 	if err := os.WriteFile(file, []byte(orig), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := registerHooks(dir, "amate hook"); err == nil {
+	err := registerHooks(dir, "amate hook")
+	if err == nil {
 		t.Fatal("expected conflict on existing amate key")
+	}
+	if !strings.Contains(err.Error(), "did not generate") {
+		t.Fatalf("error = %v, want clear non-Amate refusal", err)
 	}
 	data, _ := os.ReadFile(file)
 	if string(data) != orig {
 		t.Fatal("conflicting file was overwritten")
+	}
+}
+
+// A stale Amate-managed "amate" entry is reclaimed: the new command is
+// registered, sibling entries survive, and cleanup never restores the
+// dead stale forwarder.
+func TestHookRegistrationReclaimsStaleAmateEntry(t *testing.T) {
+	dir := t.TempDir()
+	agents := filepath.Join(dir, ".agents")
+	os.MkdirAll(agents, 0o755)
+	file := filepath.Join(agents, "hooks.json")
+	stale := map[string]any{
+		"other": map[string]any{"Stop": []any{map[string]any{
+			"type": "command", "command": "./other.sh", "timeout": 10}}},
+		"amate": amateHookEntry(HookCommandForExecutable("/opt/x/amate")),
+	}
+	writeHooksDocForTest(t, file, stale, 0o600)
+	if err := registerHooks(dir, "amate hook"); err != nil {
+		t.Fatalf("register stale owned hook: %v", err)
+	}
+	data, _ := os.ReadFile(file)
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := doc["other"]; !ok {
+		t.Fatal("sibling hook entry lost during reclaim")
+	}
+	cmd, owned := isAmateOwnedHookEntry(doc["amate"])
+	if !owned || cmd != "amate hook" {
+		t.Fatalf("reclaimed entry command=%q owned=%v", cmd, owned)
+	}
+	deregisterHooks(dir)
+	after, _ := os.ReadFile(file)
+	var afterDoc map[string]json.RawMessage
+	if err := json.Unmarshal(after, &afterDoc); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := afterDoc["other"]; !ok {
+		t.Fatal("sibling hook entry lost on deregister")
+	}
+	if _, ok := afterDoc["amate"]; ok {
+		t.Fatal("deregister restored stale amate hook")
+	}
+	fi, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o600 {
+		t.Fatalf("mode = %o, want 0600", fi.Mode().Perm())
+	}
+}
+
+func TestHookRegistrationReclaimsStaleOnlyFile(t *testing.T) {
+	dir := t.TempDir()
+	agents := filepath.Join(dir, ".agents")
+	os.MkdirAll(agents, 0o755)
+	file := filepath.Join(agents, "hooks.json")
+	stale := map[string]any{
+		"amate": amateHookEntry(HookCommandForExecutable("/opt/x/amate")),
+	}
+	writeHooksDocForTest(t, file, stale, 0o640)
+	if err := registerHooks(dir, "amate hook"); err != nil {
+		t.Fatalf("register stale only hook: %v", err)
+	}
+	deregisterHooks(dir)
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Fatalf("hooks.json not removed: %v", err)
+	}
+	if fi, err := os.Stat(agents); err != nil || !fi.IsDir() {
+		t.Fatalf(".agents dir should remain: %v", err)
+	}
+}
+
+func TestHookRegistrationReclaimRefcount(t *testing.T) {
+	dir := t.TempDir()
+	agents := filepath.Join(dir, ".agents")
+	os.MkdirAll(agents, 0o755)
+	file := filepath.Join(agents, "hooks.json")
+	stale := map[string]any{
+		"amate": amateHookEntry(HookCommandForExecutable("/opt/x/amate")),
+	}
+	writeHooksDocForTest(t, file, stale, 0o644)
+	if err := registerHooks(dir, "amate hook"); err != nil {
+		t.Fatalf("first register: %v", err)
+	}
+	if err := registerHooks(dir, "amate hook"); err != nil {
+		t.Fatalf("second register: %v", err)
+	}
+	deregisterHooks(dir)
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatalf("entry removed while session 2 alive: %v", err)
+	}
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := doc[amateHookName]; !ok {
+		t.Fatal("amate entry missing after first deregister")
+	}
+	deregisterHooks(dir)
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Fatalf("hooks.json not removed on last deregister: %v", err)
+	}
+	if fi, err := os.Stat(agents); err != nil || !fi.IsDir() {
+		t.Fatalf(".agents dir should remain: %v", err)
+	}
+}
+
+func TestHookRegistrationRefusesForeignAmateEntries(t *testing.T) {
+	mutate := func(fn func(map[string]any)) any {
+		entry := amateHookEntry("amate hook")
+		if fn != nil {
+			fn(entry)
+		}
+		return entry
+	}
+	cases := []struct {
+		name  string
+		entry any
+	}{
+		{"non-amate command", amateHookEntry("evil hook")},
+		{"wrapper executable", amateHookEntry("/usr/bin/amate-wrapper hook")},
+		{"changed timeout", mutate(func(e map[string]any) {
+			e["PreToolUse"].([]any)[0].(map[string]any)["hooks"].([]any)[0].(map[string]any)["timeout"] = 599
+		})},
+		{"extra event", mutate(func(e map[string]any) {
+			e["Notification"] = []any{}
+		})},
+		{"second handler", mutate(func(e map[string]any) {
+			e["Stop"] = append(e["Stop"].([]any), map[string]any{
+				"type": "command", "command": "amate hook", "timeout": 60})
+		})},
+		{"wrong matcher", mutate(func(e map[string]any) {
+			e["PreToolUse"].([]any)[0].(map[string]any)["matcher"] = "x"
+		})},
+		{"not an object", "amate"},
+		{"differing commands", mutate(func(e map[string]any) {
+			e["Stop"] = []any{map[string]any{
+				"type": "command", "command": "/other/amate hook", "timeout": 60}}
+		})},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			agents := filepath.Join(dir, ".agents")
+			os.MkdirAll(agents, 0o755)
+			file := filepath.Join(agents, "hooks.json")
+			orig := writeHooksDocForTest(t, file, map[string]any{"amate": tc.entry}, 0o644)
+			err := registerHooks(dir, "amate hook")
+			if err == nil {
+				t.Fatal("expected foreign amate entry refusal")
+			}
+			if !strings.Contains(err.Error(), "did not generate") {
+				t.Fatalf("error = %v, want clear non-Amate refusal", err)
+			}
+			data, _ := os.ReadFile(file)
+			if string(data) != string(orig) {
+				t.Fatal("foreign amate entry was modified")
+			}
+		})
 	}
 }
 
@@ -669,6 +882,56 @@ func TestAgyStartFailsWithoutForwarder(t *testing.T) {
 	}
 	if err := a.Close(context.Background()); err != nil {
 		t.Fatalf("double close: %v", err)
+	}
+}
+
+// Start succeeds on a stale Amate-managed hook, and Close restores the
+// stripped state instead of resurrecting the dead forwarder.
+func TestAgyStartReclaimsStaleAmateHook(t *testing.T) {
+	dir := t.TempDir()
+	agents := filepath.Join(dir, ".agents")
+	os.MkdirAll(agents, 0o755)
+	file := filepath.Join(agents, "hooks.json")
+	stale := map[string]any{
+		"other": map[string]any{"Stop": []any{map[string]any{
+			"type": "command", "command": "./other.sh", "timeout": 10}}},
+		"amate": amateHookEntry(HookCommandForExecutable("/opt/x/amate")),
+	}
+	writeHooksDocForTest(t, file, stale, 0o644)
+	cfg := fakeAgyConfig(t, protocol.ApprovalAuto)
+	cfg.Cwd = dir
+	cfg.RegisterHooks = true
+	cfg.HookCommand = "amate hook"
+	a := NewAgyAdapter("sid-stale", cfg, func(protocol.Event) {})
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := a.Start(ctx); err != nil {
+		t.Fatalf("Start on stale amate hook: %v", err)
+	}
+	data, _ := os.ReadFile(file)
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := doc["other"]; !ok {
+		t.Fatal("sibling hook entry lost on Start")
+	}
+	if cmd, owned := isAmateOwnedHookEntry(doc["amate"]); !owned || cmd != "amate hook" {
+		t.Fatalf("running entry command=%q owned=%v", cmd, owned)
+	}
+	if err := a.Close(ctx); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	after, _ := os.ReadFile(file)
+	var afterDoc map[string]json.RawMessage
+	if err := json.Unmarshal(after, &afterDoc); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := afterDoc["other"]; !ok {
+		t.Fatal("sibling hook entry lost on Close")
+	}
+	if _, ok := afterDoc["amate"]; ok {
+		t.Fatal("Close restored stale amate hook")
 	}
 }
 
