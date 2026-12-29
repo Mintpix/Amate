@@ -269,7 +269,7 @@ func TestGitBranchesCheckoutAndCommitDetailUI(t *testing.T) {
 	click(t, tt, "Session: Repo one")
 	waitUI(t, tt, func() bool { return a.activeID.Peek() == "s-1" })
 	click(t, tt, "Git")
-	waitUI(t, tt, func() bool { return textsHave(tt, "Branch: main") })
+	waitUI(t, tt, func() bool { _, ok := tt.Find("Toggle branches"); return ok && !textsHave(tt, "Branch: main") })
 	click(t, tt, "Toggle branches")
 	waitUI(t, tt, func() bool { return textsHave(tt, "feature") })
 	click(t, tt, "Switch to feature")

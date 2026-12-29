@@ -273,7 +273,7 @@ func mobileSheet(a *App) {
 						ui.Icon(iconPty).Style(s.Width(16), s.Height(16))
 					})
 				})
-				ui.Spacer()
+				a.inspectorHeaderMeta(a.sheetPane.Get, true)
 				// Shared reload entry, as the wide viewer header's.
 				iconButton(iconRefresh, "Reload pane").Style(s.Width(32), s.Height(32)).
 					Tooltip(T("Reload")).OnClick(func() { a.loadPane(a.sheetPane.Peek()) })

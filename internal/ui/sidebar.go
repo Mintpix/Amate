@@ -245,11 +245,16 @@ func (a *App) sidebarContent() {
 							}
 							visible++
 						}
-						if !grouped || visible > 0 {
-							a.sectionHeader(func() string {
-								return fmt.Sprintf("Sessions (%d)", visible)
-							}, a.phoneNewSessionButton)
+						if grouped && visible == 0 {
+							return
 						}
+						var trailing func()
+						if !grouped {
+							trailing = a.phoneNewSessionButton
+						}
+						a.sectionHeader(func() string {
+							return fmt.Sprintf("Sessions (%d)", visible)
+						}, trailing)
 						for _, si := range a.sessions.Peek() {
 							if grouped && a.workspaceForCwd(si.Cwd) != nil {
 								continue
@@ -416,25 +421,40 @@ func (a *App) workspaceGroup(w config.WorkspaceConfig, sessions []protocol.Sessi
 	name := workspaceDisplayName(w)
 	_, meta := a.workspaceMeta(sessions)
 	hovered := ui.NewSignal(false)
-	manageActions := func() {
+	manageActions := func(narrow bool) {
+		btn := func(ic *ui.SVG, label, tip string) ui.Element {
+			if narrow {
+				return ghostIconButtonNarrow(ic, label).Tooltip(tip)
+			}
+			return iconButton(ic, label).Tooltip(tip)
+		}
 		pinLabel := Tf("Pin workspace %s", name)
 		if w.Pinned {
 			pinLabel = Tf("Unpin workspace %s", name)
 		}
-		iconButton(iconCheck, pinLabel).Tooltip(T("Pin")).
+		btn(iconCheck, pinLabel, pinLabel).
 			OnClick(func() { a.toggleWorkspacePinned(w) })
-		iconButton(iconFolder, Tf("Open workspace %s in external app", name)).Tooltip(T("Open in")).
+		btn(iconFolder, Tf("Open workspace %s in external app", name), T("Open in")).
 			OnClick(func() { a.openWorkspaceIn(w) })
-		iconButton(iconEdit, Tf("Rename workspace %s", name)).Tooltip(T("Rename workspace")).
+		btn(iconEdit, Tf("Rename workspace %s", name), T("Rename workspace")).
 			OnClick(func() { a.openRenameWorkspace(w) })
 	}
 	primaryActions := func() {
-		iconButton(iconPlus, Tf("New session in %s", name)).Tooltip(T("New session here")).
-			OnClick(func() {
-				a.openNewSessionDialogAt(w.Path)
-			})
-		iconButton(iconClose, Tf("Close workspace %s", name)).Tooltip(T("Remove workspace group")).
-			OnClick(func() { a.removeWorkspace(w) })
+		ui.Dynamic(func() {
+			narrow := a.narrowViewport()
+			btn := func(ic *ui.SVG, label, tip string) ui.Element {
+				if narrow {
+					return ghostIconButtonNarrow(ic, label).Tooltip(tip)
+				}
+				return iconButton(ic, label).Tooltip(tip)
+			}
+			btn(iconPlus, Tf("New session in %s", name), T("New session here")).
+				OnClick(func() {
+					a.openNewSessionDialogAt(w.Path)
+				})
+			btn(iconClose, Tf("Close workspace %s", name), T("Remove workspace group")).
+				OnClick(func() { a.removeWorkspace(w) })
+		})
 	}
 	ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 		ui.Row().OnHover(hovered.Set).Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Height(44),
@@ -472,12 +492,16 @@ func (a *App) workspaceGroup(w config.WorkspaceConfig, sessions []protocol.Sessi
 						}
 						return s.Opacity(0)
 					}), s.Position(s.Absolute), s.Right(64), s.Top(8),
-						s.Radius(6), s.Background(chromeColor))).Group().Children(manageActions)
+						s.Radius(6), s.Background(chromeColor))).Group().Children(func() {
+					manageActions(false)
+				})
 			})
 		})
 		ui.Show(a.narrowViewport, func() {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(2), s.Align(s.Center),
-				s.Justify(s.End), s.Padding(0, 4, 2, 4)).Children(manageActions)
+				s.Justify(s.End), s.Padding(0, 4, 2, 4)).Children(func() {
+				manageActions(true)
+			})
 		})
 		if w.Collapsed {
 			return
@@ -549,7 +573,7 @@ func (a *App) sessionRow(si protocol.SessionInfo) {
 	case protocol.StatusRunning:
 		markColor = s.TextColor(warningColor)
 	case protocol.StatusNeedsYou:
-		mark, markColor = iconBell, s.TextColor(dangerColor)
+		mark, markColor = iconBell, s.TextColor(warningColor)
 	case protocol.StatusDone:
 		markColor = s.TextColor(successColor)
 	case protocol.StatusError:

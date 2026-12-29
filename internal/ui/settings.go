@@ -208,12 +208,18 @@ func (a *App) settingsNav(horizontal bool) {
 // top nav.
 func (a *App) settingsView() {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8), s.Padding(10)).Children(func() {
+		headerBtn := func(ic *ui.SVG, label, tip string) ui.Element {
+			if a.narrowViewport() {
+				return ghostIconButtonNarrow(ic, label).Tooltip(tip)
+			}
+			return iconButton(ic, label).Tooltip(tip)
+		}
 		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Width(s.Fill), s.Padding(0, 2)).Children(func() {
-			iconButton(iconChevronLeft, "Back to workspace").Tooltip(T("Back")).
+			headerBtn(iconChevronLeft, "Back to workspace", T("Back")).
 				OnClick(a.closeSettings)
 			ui.Text(T("Settings")).Style(s.FontSize(19), s.FontWeight(s.Bold),
 				s.LetterSpacing(-0.2), s.Grow(1))
-			iconButton(iconClose, "Close settings").Tooltip(T("Close")).OnClick(a.closeSettings)
+			headerBtn(iconClose, "Close settings", T("Close")).OnClick(a.closeSettings)
 		})
 		search := ui.TextInput(a.settingsSearch).Placeholder(T("Search settings…"))
 		search.Search().Label(T("Search settings")).Style(s.Width(s.Fill))

@@ -277,7 +277,7 @@ func renderGitBranchesAndCommitShots(t *testing.T, dir string) {
 	click(t, tt, "Session: pi @ amate — UI polish")
 	waitUI(t, tt, func() bool { return a.activeID.Peek() == "s-1" })
 	click(t, tt, "Git")
-	waitUI(t, tt, func() bool { return textsHave(tt, "Branch: main") })
+	waitUI(t, tt, func() bool { _, ok := tt.Find("Toggle branches"); return ok })
 	click(t, tt, "Toggle branches")
 	waitUI(t, tt, func() bool { return textsHave(tt, "feature") })
 	saveShot(t, tt, dir, "69-desktop-git-branches.png", 1280, 800)

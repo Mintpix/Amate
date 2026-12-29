@@ -55,9 +55,7 @@ func (a *App) inspectorPane() {
 			})
 			ui.Text(func() string { return paneLabel(a.inspector.Get()) }).
 				Style(s.FontWeight(s.Medium), s.SingleLine(true))
-			ui.Text(func() string { return a.paneMeta(a.inspector.Get()) }).
-				Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted),
-					s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
+			a.inspectorHeaderMeta(a.inspector.Get, false)
 			iconButton(iconRefresh, "Reload pane").Tooltip(T("Reload")).
 				OnClick(func() { a.loadPane(a.inspector.Peek()) })
 			iconButton(iconClose, "Close pane").Tooltip(T("Close")).
@@ -74,6 +72,47 @@ func (a *App) inspectorPane() {
 			})
 		})
 	})
+}
+
+// inspectorHeaderMeta renders the pane's secondary header control:
+// a branch switcher for Git, otherwise the pane metadata text.
+func (a *App) inspectorHeaderMeta(pane func() inspectorPane, narrow bool) ui.Element {
+	row := ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center))
+	row.Children(func() {
+		ui.Dynamic(func() {
+			p := pane()
+			if p == paneGit {
+				if tv := a.views[a.activeID.Get()]; tv != nil {
+					if st := tv.Git.Status.Get(); st != nil && st.IsRepo {
+						branch := st.Branch
+						if branch == "" {
+							branch = T("Branches")
+						}
+						style := s.Of(ghostPillStyle, s.Grow(1), s.MinWidth(0),
+							s.Justify(s.Start), s.Padding(2, 4))
+						if narrow {
+							style = s.Of(style, s.MinHeight(32))
+						}
+						ui.ButtonBase().Label(T("Toggle branches")).
+							Style(style).Tooltip(T("Toggle branches")).
+							OnClick(func() {
+								tv.Git.BranchOpen.Set(!tv.Git.BranchOpen.Peek())
+							}).Children(func() {
+							ui.Icon(iconGitCommit).Style(s.Width(11), s.Height(11),
+								s.TextColor(s.Palette.TextMuted))
+							ui.Text(branch).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted),
+								s.SingleLine(true), s.Ellipsis("…"))
+						})
+						return
+					}
+				}
+			}
+			ui.Text(func() string { return a.paneMeta(p) }).
+				Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted),
+					s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
+		})
+	})
+	return row
 }
 
 // paneMeta is the viewer header's secondary text per pane: the

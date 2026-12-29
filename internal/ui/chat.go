@@ -1148,7 +1148,7 @@ func (a *App) agyStartupHint(id string) {
 
 // narrowViewport reports a phone-width window.
 func (a *App) narrowViewport() bool {
-	w := a.winSize.Peek().Width
+	w := a.winSize.Get().Width
 	return w > 0 && w < narrowBelow
 }
 

@@ -425,7 +425,7 @@ func (a *App) narrowTopBar() {
 				ui.Row().Style(s.Gap(2), s.Align(s.Center)).Children(func() {
 					ui.Icon(iconBell).Style(s.Width(12), s.Height(12), s.TextColor(warningColor))
 					ui.Textf("%d", ui.NewMemo(func() int { return len(a.needsYou.Get()) })).
-						Style(s.TextColor(dangerColor), s.FontSize(12))
+						Style(s.TextColor(warningColor), s.FontSize(12))
 				})
 			})
 		})

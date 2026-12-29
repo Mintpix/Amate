@@ -388,7 +388,7 @@ func (a *App) gitInspector() {
 			// list keep an 8px gap between them.
 			ui.Column().Style(s.Gap(8), s.Width(s.Fill)).Children(func() {
 				segmentControl(g.Tab, []string{T("Changes"), T("History")}, nil, "Git view", true)
-				a.gitBranchBar(tv, st)
+				a.gitBranchBar(tv)
 				ui.Show(func() bool { return g.Tab.Get() == 1 }, func() {
 					a.gitHistory(tv)
 				}, func() {
@@ -612,7 +612,9 @@ func (a *App) gitChanges(tv *ThreadView, st *protocol.GitStatus) {
 			ui.TextInput(g.CommitMsg).Placeholder(T("Commit message")).Label(T("Commit message")).Style(s.Grow(1))
 			primaryButton("Commit").Disabled(func() bool {
 				return strings.TrimSpace(g.CommitMsg.Get()) == "" || len(st.Staged) == 0 || g.Busy.Get() || g.Writing.Get()
-			}).OnClick(func() { a.gitCommit(tv.Thread.Info.ID) })
+			}).Style(s.Disabled(s.Background(raisedColor), s.TextColor(s.Palette.TextMuted),
+				s.BorderWidth(1), s.BorderColor(borderColor), s.Opacity(1))).
+				OnClick(func() { a.gitCommit(tv.Thread.Info.ID) })
 		})
 		// Order: conflicts first, then tracked, then untracked.
 		// Conflicted rows stay read-only: ordinary stage/discard
@@ -749,8 +751,6 @@ func (a *App) gitFileRow(tv *ThreadView, f protocol.GitFileEntry, staged, confli
 			ui.Textf("−%d", f.Removed).Style(s.FontSize(11), s.TextColor(dangerColor),
 				s.SingleLine(true))
 		}
-		iconButton(iconDiff, Tf("Patch %s %s", f.Path, patchSide(staged))).
-			Tooltip(T("Patch")).OnClick(func() { a.gitSelect(tv.Thread.Info.ID, staged, f.Path) })
 		if conflicted {
 			return
 		}
@@ -886,24 +886,8 @@ func (a *App) patchView(patch string, h float32) {
 	})
 }
 
-func patchSide(staged bool) string {
-	if staged {
-		return "staged"
-	}
-	return "worktree"
-}
-
-func (a *App) gitBranchBar(tv *ThreadView, st *protocol.GitStatus) {
+func (a *App) gitBranchBar(tv *ThreadView) {
 	g := tv.Git
-	ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
-		label := Tf("Branch: %s", st.Branch)
-		if st.Branch == "" {
-			label = T("Branches")
-		}
-		ghostPillButton(label).Label(T("Toggle branches")).OnClick(func() {
-			g.BranchOpen.Set(!g.BranchOpen.Peek())
-		})
-	})
 	ui.Show(g.BranchOpen, func() {
 		ui.DynamicOn(g.Branches.Get, func(brs *protocol.GitBranchesResponse) {
 			if brs == nil || !brs.IsRepo {

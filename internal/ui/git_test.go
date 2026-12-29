@@ -18,7 +18,7 @@ func TestGitInspectorStageDiscardCommitHistory(t *testing.T) {
 	if !textsHave(tt, "staged.go") || !textsHave(tt, "dirty.go") || !textsHave(tt, "new.go") {
 		t.Fatalf("git sections missing, texts %q", tt.Texts())
 	}
-	click(t, tt, "Patch dirty.go worktree")
+	click(t, tt, "Open patch dirty.go")
 	tt.Frame()
 	tt.Frame()
 	if !textsHave(tt, "@@ dirty.go patch") {
@@ -140,11 +140,11 @@ func TestGitConflictedRowIsReadOnly(t *testing.T) {
 			t.Fatalf("conflicted row exposes %q", name)
 		}
 	}
-	if _, ok := tt.Find("Patch conflict.go worktree"); !ok {
+	if _, ok := tt.Find("Open patch conflict.go"); !ok {
 		t.Fatalf("conflicted patch button missing, texts %q", tt.Texts())
 	}
-	// Clicking Patch only loads a diff; no write request may follow.
-	click(t, tt, "Patch conflict.go worktree")
+	// Clicking the path only loads a diff; no write request may follow.
+	click(t, tt, "Open patch conflict.go")
 	tt.Frame()
 	tt.Frame()
 	if len(m.gitRequests) != 0 {
@@ -219,12 +219,12 @@ func TestGitPatchSelectionsForStagedAndUnstaged(t *testing.T) {
 	selectSession(t, tt, a, "s-1")
 	click(t, tt, "Git")
 	tt.Frame()
-	click(t, tt, "Patch staged.go staged")
+	click(t, tt, "Open patch staged.go")
 	tt.Frame()
 	if !textsHave(tt, "@@ staged staged.go patch") {
 		t.Fatalf("staged patch missing, texts %q", tt.Texts())
 	}
-	click(t, tt, "Patch dirty.go worktree")
+	click(t, tt, "Open patch dirty.go")
 	tt.Frame()
 	if !textsHave(tt, "@@ dirty.go patch") {
 		t.Fatalf("unstaged patch missing, texts %q", tt.Texts())
