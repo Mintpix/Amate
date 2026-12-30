@@ -263,7 +263,7 @@ func (m *Manager) HostInfo() protocol.HostInfo {
 func (m *Manager) Terminals() *TerminalHub { return m.hub }
 
 // SessionPTYStream returns the live PTY output stream of a session
-// runtime that has one (agy). Non-PTY agents return ErrUnsupported.
+// runtime that has one (agy or Pi). Non-PTY agents return ErrUnsupported.
 func (m *Manager) SessionPTYStream(id string) (*ptyStream, error) {
 	ms := m.session(id)
 	if ms == nil {
@@ -612,7 +612,7 @@ func (m *Manager) CreateSession(ctx context.Context, req protocol.CreateSessionR
 	sink := func(ev protocol.Event) { m.broadcastFor(ms, id, ev) }
 	onConversation := func(convID string) { m.recordNativeConversation(ms, id, convID) }
 
-	rt := m.newSessionRuntime(id, req, cwd, mode, sink, "", onConversation)
+	rt := m.newSessionRuntime(id, req, cwd, mode, sink, false, "", onConversation)
 	ms.runtime = rt
 	if agy, ok := rt.(*agyAdapter); ok {
 		ms.hookAgent = agy
@@ -675,17 +675,18 @@ func (m *Manager) prepareSessionCheckout(ctx context.Context, cwd string, req pr
 	return cwd, "", branch, nil
 }
 
-func (m *Manager) newSessionRuntime(id string, req protocol.CreateSessionRequest, cwd string, mode protocol.ApprovalMode, sink func(protocol.Event), resumeConversationID string, onConversation func(string)) SessionRuntime {
+func (m *Manager) newSessionRuntime(id string, req protocol.CreateSessionRequest, cwd string, mode protocol.ApprovalMode, sink func(protocol.Event), resume bool, resumeConversationID string, onConversation func(string)) SessionRuntime {
 	piOverride, agyOverride := m.agentPathsSnapshot()
 	if req.Agent == protocol.AgentPi {
 		newRt := m.opts.NewPiRuntime
 		if newRt == nil {
-			newRt = NewPiAdapter
+			newRt = NewPiPTYAdapter
 		}
 		return newRt(id, PiConfig{
 			Binary: piOverride,
 			Args:   piSessionArgs(id),
 			Cwd:    cwd,
+			Resume: resume,
 			Env: []string{
 				"AMATE_DAEMON_URL=" + m.opts.DaemonURL,
 				"AMATE_SESSION_ID=" + id,
@@ -716,11 +717,9 @@ func (m *Manager) newSessionRuntime(id string, req protocol.CreateSessionRequest
 	}, sink)
 }
 
-// piSessionArgs launches pi's native RPC mode bound to the Amate
-// session ID, so the agent's own conversation store can be reopened
-// later with the same ID.
+// piSessionArgs binds the interactive Pi process to the Amate session ID.
 func piSessionArgs(id string) []string {
-	return []string{"--mode", "rpc", "--session-id", id}
+	return []string{"--session-id", id}
 }
 
 // ErrSessionLive reports an operation that needs the agent stopped.
@@ -917,7 +916,7 @@ func (m *Manager) ResumeSession(ctx context.Context, id string) (protocol.Sessio
 	if info.Agent == protocol.AgentAgy {
 		resumeConvID = info.NativeConversationID
 	}
-	rt := m.newSessionRuntime(id, req, info.Cwd, info.ApprovalMode, sink, resumeConvID, onConversation)
+	rt := m.newSessionRuntime(id, req, info.Cwd, info.ApprovalMode, sink, true, resumeConvID, onConversation)
 	ms.runtime = rt
 	if agy, ok := rt.(*agyAdapter); ok {
 		ms.hookAgent = agy

@@ -56,9 +56,9 @@ Store 在追加时分配的每会话单调序列——仅在该行落盘后提�
 `done`/`error`（在适配器自己的 `status.changed` 之前），因此
 `POST /wait` 在终端轮次事件后绝不会观察到 `running`。
 `status.changed` 事件在其他情况下按原样记录——第二次代理轮次合法地
-再次从 `done → running` 转换。过期恢复保护是结构性的：适配器只在
-新轮次发出 `running`（pi `prompt`、agy `Stop continue`）；
-`approval.resolved` 上的 `needs_you → running` 恢复由管理器拥有
+再次从 `done → running` 转换。过期恢复保护是结构性的：Pi 仅在
+JSONL 尾随器读到真实 user message 后发出 `running`，agy 在 `Stop continue`
+后发出；`approval.resolved` 上的 `needs_you → running` 恢复由管理器拥有
 （仅当 `needs_you` 会话的最后一个待审批清除时触发），适配器在解决
 时绝不重新发出。为已 `stopped`/已删除会话到达的 `status.changed`
 仍被拒绝——记录已不存在。
@@ -67,14 +67,13 @@ Store 在追加时分配的每会话单调序列——仅在该行落盘后提�
   的空路径解析共享默认工作目录 helper；优先使用经验证的
   `os.UserHomeDir()`，不可用时返回错误，绝不回退到守护进程进程 cwd
   （可能落在 shim 或安装目录）。
-- **pi RPC 运行时诊断**：适配器持续读取 stderr 并保留有限尾部
+- **保留的 Pi RPC 适配器诊断**：内部兼容适配器持续读取 stderr 并保留有限尾部
   （8 KiB），记录解析后的可执行文件与 argv（含 Windows shim 命令）；
   stdout EOF 关闭 `done` 唤醒命令等待者，`Wait` 结果单独在
   `waited` 上；意外退出在 `Wait` 与 stderr 排空后发出
   `status.changed(error)` 与 `turn.error`，detail 包含解析路径、argv、
-  退出状态与真实 stderr。命令写入/等待失败复用同一诊断，不返回泛泛的
-  “process exited”。Windows 原生 CI 用真实 `pi.cmd`/Node
-  `--mode rpc` shim 覆盖该启动链路。
+  退出状态与真实 stderr。生产 Pi 会话由交互 PTY runtime 运行，不使用此 RPC
+  适配器。Windows 原生 CI 中的 `pi.cmd`/Node RPC shim 测试只覆盖该兼容实现。
 
 交付模型：每个会话的持久化→记账→保存流水线串行化（`evMu`），
 Store 串行化 seq 分配 + 文件追加，因此 `events.jsonl` 顺序始终严格
@@ -137,19 +136,16 @@ Store 串行化 seq 分配 + 文件追加，因此 `events.jsonl` 顺序始终�
   错误原因，等待人工恢复。每次队列变更先落盘 `meta.json` 再追加
   `queue.changed`，写入失败时内存与磁盘状态均不变。
 - `POST /api/v1/sessions/{id}/resume`——原地恢复已停止会话，支持 pi 与
-  已有原生 conversation ID 的 agy。pi 以保存的会话 ID 启动新运行时
-  （`--mode rpc --session-id <id>`）；agy 以 hook 捕获并持久化的
+  已有原生 conversation ID 的 agy。pi 以稳定的会话 ID 启动单一交互式
+  PTY 进程（`--session-id <id>`）；agy 以 hook 捕获并持久化的
   conversationId 启动 `--conversation <id>`。恢复保留会话 ID、转录与
   事件 seq，清除 `interrupted` 并取消 `archived`。有保存历史时，pi
   恢复前必须确认原生上下文：在目标 cwd 对应的精确 `--<cwd>--` 目录
   中找到 `_<id>.jsonl`，首行 session header 的 `type/version/id/cwd`
   与目标一致，全部 JSONL 行均可解析，至少包含一条结构有效的
-  user/assistant `message`；启动 runtime 后还通过 RPC `get_state`
-  （`sessionId` 等于目标 ID 且 `messageCount>0`）与 `get_messages`
-  （至少一条 user 或 assistant）复核，任何失败都按缺失上下文处理。
-  当保存历史为空（从未产生 user/assistant/文本/工具事件）时，pi 不要求
-  原生 JSONL 已含消息：仍以 `--session-id` 启动并可原地恢复，RPC 只校验
-  `get_state.sessionId` 等于目标 ID，允许从未发言的空会话直接继续。
+  user/assistant `message`；启动后继续从该 JSONL 尾部跟踪新消息，不调用
+  RPC `get_state`/`get_messages`。当保存历史为空（从未产生 user/assistant/
+  文本/工具事件）时，允许直接用 `--session-id` 创建或恢复空会话。
   agy 必须存在已记录的 conversation ID；缺失或有历史但原生上下文复核
   失败时返回 409（错误同时包装 `ErrResumeUnsupported` 与
   `ErrNativeContextMissing`），提示用摘要新建会话，避免静默启动空上下文。
@@ -180,20 +176,29 @@ Store 串行化 seq 分配 + 文件追加，因此 `events.jsonl` 顺序始终�
   搜索隐藏 `archived`，`?include_archived=1` 显式包含。
 - `POST /api/v1/sessions`——创建会话（`agent`、`cwd`、`name`、
   `approval_mode`、`worktree_branch`、`base_ref`、`brief_id`、
-  `parent_session_id`）。
+  `parent_session_id`）。生产 Pi live PTY 的扩展审批由 Pi TUI 在 Terminal
+  内处理，不发 Amate `approval.requested`；`approval_mode=manual` 只对
+  agy 生效。
 - `GET /api/v1/sessions/{id}`——会话元数据。
 - `DELETE /api/v1/sessions/{id}`——停止运行时，保留历史
   （`status: stopped`）；不删除 session 目录或转录。
 - 生命周期语义：`DELETE` 是停止代理（非永久删除）；`/abort` 只中断
   当前回合；关闭客户端视图只是本地行为；`/archive` 是可逆隐藏。
   当前 API 不提供永久删除对话转录的端点。
-- `POST /api/v1/sessions/{id}/prompt`——用户消息（pi 上 `steer`
-  用于运行中排队）。
+- `POST /api/v1/sessions/{id}/prompt`——用户文本消息。Pi 将文本写入该
+  会话现有交互 PTY（多行使用 bracketed paste）；不合成 `user.message`，
+  由原生 JSONL 尾随器读取用户/代理消息并按 Pi message ID 去重。PTY 没有单独
+  的 steer 指令；Pi TUI 按自身流式状态把 Enter 解释为新回合或 steering。
+  只有 transcript 出现真实 user 行后才发 `user.message` 与 `running`，空 Enter
+  不改变会话状态。Pi 的 `/abort` 向 TUI 发 Esc。
 - `POST /api/v1/sessions/{id}/images`——上传图片（base64；PNG/JPEG/GIF/
   WebP，≤8 MiB）：按魔数校验真实格式并拒绝与声明的 `mime_type` 冲突，
   上限尺寸 8192px 且总像素 ≤32M，PNG 完整解码校验截断/伪造块；文件名
-  仅保留 base，扩展名按检测格式规范化；非 pi runtime 返回 unsupported。
-  返回带 ID 的 `ImageAttachment`，消息/队列/分叉只引用已存储附件 ID。
+  仅保留 base，扩展名按检测格式规范化。返回带 ID 的 `ImageAttachment`；
+  发送附件要求 runtime 实现 `ImagePromptRuntime`，生产 Pi live PTY 与 agy
+  runtime 均不实现，带图片的 prompt 返回 `ErrUnsupported`。Pi 的聊天 composer
+  不显示附图入口并明确提示该限制；历史消息图片仍可预览。消息/队列/分叉只引用
+  已存储附件 ID。
 - `POST /api/v1/sessions/{id}/queue`——body `QueuePromptRequest`
   （`message` 必填非空、`images` 只带已存储附件元数据）；为会话追加
   一条有序排队消息，返回 `QueuedMessage`。运行中或队列暂停时不派发，
@@ -411,14 +416,14 @@ Store 串行化 seq 分配 + 文件追加，因此 `events.jsonl` 顺序始终�
 ### 终端路由（M4）
 
 - `GET /api/v1/terminals`——列出独立交互终端。
-- `POST /api/v1/terminals`——创建 PTY 终端（`CreateTerminalRequest`）。
+- `POST /api/v1/terminals`——创建独立 PTY 终端（`CreateTerminalRequest`）。
   可选 `session_id` 关联会把 cwd 默认到会话的 cwd；可选 `kind` 仅接受
-  空、`shell` 或 `pi`（其它值返回 400）。`kind=pi` 由 daemon 解析
-  配置的 Pi 可执行文件并在会话 cwd 启动交互式 Pi（不传
-  `--session-id`，不绑定同一会话的 RPC 会话文件，设置
+  空、`shell` 或 `pi`（其它值返回 400）。空/`shell` 创建普通 shell；
+  `kind=pi` 且省略 `session_id` 时，daemon 解析配置的 Pi 可执行文件并在
+  cwd 启动独立交互式 Pi（不传 `--session-id`，设置
   `TERM=xterm-256color`/`COLORTERM=truecolor`，默认名 `pi`，绝不接受
-  客户端 argv）；空/`shell` 保持既有 shell PTY 行为。`TerminalInfo`
-  回传 `kind`。
+  客户端 argv）。`kind=pi` 带非空 `session_id` 返回 409；Pi 会话使用
+  `/sessions/{id}/pty/*` 暴露其唯一 live 进程。`TerminalInfo` 回传 `kind`。
 - `DELETE /api/v1/terminals/{id}`——终止并移除终端。
 - `GET /api/v1/terminals/{id}/stream?after_seq=N`——SSE 终端块
   （`event: chunk`、`data: <TerminalChunk JSON>`），先重放 `seq>N`
@@ -428,7 +433,7 @@ Store 串行化 seq 分配 + 文件追加，因此 `events.jsonl` 顺序始终�
 - `POST /api/v1/terminals/{id}/resize`——调整 PTY 尺寸
   （`TerminalResizeRequest`：`cols`、`rows`）。
 - `GET /api/v1/sessions/{id}/pty/stream?after_seq=N`——PTY 会话
-  （`agy`）的 SSE 实时 PTY 流；非 PTY 代理返回 400。
+  （`agy` 与 Pi）的 SSE 实时 PTY 流；不支持 PTY 的代理返回 400。
 - `POST /api/v1/sessions/{id}/pty/input`——向会话实时 PTY 写原始
   输入。
 - `POST /api/v1/sessions/{id}/pty/resize`——调整会话实时 PTY 尺寸。
@@ -542,11 +547,12 @@ SHA-256 指纹覆盖来源、`id`、名称、命令、`cwd` 与超时。
 
 ### 交互终端
 
-`TerminalHub` 支持两种受限终端类型 `shell`（默认）与 `pi`：`shell`
+`TerminalHub` 支持两种受限独立终端类型 `shell`（默认）与 `pi`：`shell`
 通过 `Shell` 提供独立 shell PTY（测试覆盖；默认 `$SHELL`，否则
 `/bin/sh`），`pi` 由 daemon 从当前代理路径配置解析 Pi 可执行文件并
-启动交互式 TUI（不传 `--session-id`）；两者 argv 都绝不经过 shell，
-也不接受客户端传入任意参数。输出流经
+启动独立交互式 TUI；两者 argv 都绝不经过 shell，也不接受客户端传入
+任意参数。带 `session_id` 的 Pi 会话不经 `TerminalHub` 启动第二个 Pi，
+而是复用 session runtime 的 PTY。输出流经
 `ptyStream`：带序列的 base64 `TerminalChunk`、单调 `Seq`、256 KiB
 重放缓冲，按整块淘汰最旧块。关闭追加一个最终 `closed: true` 空
 数据块，且幂等。
@@ -601,9 +607,9 @@ PTY 写由 `writeMu` 与生命周期互斥锁分开串行化，因此阻塞在�
 代理 PTY 挂接：`agy` 会话通过同一 `ptyStream`（`PTYStream`、
 `WriteRawPTY`、`ResizePTY`）路由其**现有**实时 PTY，因此
 `GET/POST /api/v1/sessions/{id}/pty/{stream,input,resize}` 直接
-挂接到真实 agy TUI。`agy` PTY 写也与其生命周期锁分开串行化，原因
+挂接到真实 agy TUI。`agy` 与 Pi PTY 写都和各自生命周期锁分开串行化，原因
 相同（非阻塞关闭），尺寸调整通过共享 fd 互斥锁与 PTY 描述符关闭
-同步，该锁覆盖截止时间更新、生产尺寸调整和关闭路径。其 master
+同步，该锁覆盖截止时间更新、生产尺寸调整和关闭路径。它们的 master
 使用与独立终端相同的共享 `unixPTY` 传输：启动 `O_NONBLOCK` 建立、
 Linux 截止时间或 macOS poll 读写与取消、零字节/`EIO` EOF 处理；
 尺寸调整与独立终端共用 `fdMu` 加 poll `opMu` 的关闭保护（Linux
@@ -613,13 +619,14 @@ Linux 截止时间或 macOS poll 读写与取消、零字节/`EIO` EOF 处理；
 只有 drain 循环追加最终 Closed 块并关闭 master；`Close` 终止/回收
 子进程，等待 drain 完成（若读取器停滞则使读截止时间过期），只有
 从未启动的进程才直接关闭流，因此缓冲输出绝不会因流关闭竞态而丢失。
-`pi` 会话没有会话 PTY：客户端通过 `POST /api/v1/terminals` 并设置
-`session_id`（Pi 面板另设 `kind=pi`）创建与工作区 cwd 绑定的终端。
-`kind=pi` 专用于 Pi 会话的交互式 Pi 面板，daemon 在会话 cwd 启动
-普通交互式 Pi 而不传 `--session-id`，因此不会与仍持有原生会话文件的
-`pi --mode rpc --session-id` 进程并发写同一 JSONL；需要普通 shell
-时客户端显式请求 `kind=shell`。会话 PTY 端点对非 PTY 代理返回
-`ErrUnsupported`（400）。
+Pi 与 agy 会话都通过 `SessionRuntime` 暴露已有实时 PTY：Pi 的唯一
+交互进程启动参数为 `--session-id <id>`，聊天与终端只是同一个 PTY 的
+两种 UI 视图。Pi Chat 输入直接写入该 PTY；Pi 原生 JSONL 尾随器仅消费
+完整行，按 message ID 去重，并把 user、assistant、toolResult 映射到
+Amate 事件。恢复时尾随器从文件末尾开始并预先登记历史 ID，避免重放
+旧消息。关闭 runtime 时同时排空 PTY 与尾随器。Pi 的 `Abort` 向 TUI
+发送 Esc，避免 Ctrl-C 退出进程；独立 `+ Shell` 仍创建普通 shell。
+会话 PTY 端点对不支持 PTY 的代理返回 `ErrUnsupported`（400）。
 
 会话 PTY 端点和终端流共享 `servePTYStream`：SSE 帧是
 `id: <seq>`、`event: chunk`、`data: <TerminalChunk JSON>`，以空行
@@ -636,11 +643,22 @@ Linux 截止时间或 macOS poll 读写与取消、零字节/`EIO` EOF 处理；
 
 ## 代理映射
 
-### `pi`——`pi --mode rpc`
+### `pi`——单一交互式 PTY + JSONL transcript
 
-长期子进程；stdin/stdout 上严格的 LF 分隔 JSONL，命令按唯一 `id`
-关联，`ReadBytes('\n')`（无 64KB 上限），持续排空 stdout 以避免
-背压停滞。
+生产会话由 `piPTYAdapter` 启动唯一交互式进程，参数为
+`--session-id <id>`，并通过既有 SessionPTY API 暴露其 PTY。Chat 文本
+写入同一进程的输入端：多行消息使用 bracketed paste 后提交，单行以回车
+提交；这里不合成用户事件。`piTranscriptTailer` 每 100ms 检查会话 JSONL，
+只处理换行完整的 `message` 行，按 message ID 去重，并把 user、assistant、
+toolResult 消息映射为 Amate 用户、文本、思考、工具与回合状态事件。截断
+尾行保留到下一次轮询；文件更换或缩小时重置字节游标，已见 ID 仍防止重复。
+恢复已有会话时从文件尾开始并登记历史 ID。运行时关闭会终止并回收 Pi、
+排空 PTY 输出并停止 JSONL 尾随器；`Abort` 发送 Esc。Pi 的原生扩展审批提示
+只在 Terminal TUI 内交互，Amate 不生成 `approval.requested`/Needs You，
+也不能用 `/api/v1/approvals` 回答；创建 Pi 会话时的手动审批设置不生效。
+
+下面的 JSON-RPC 映射只描述保留的 `piAdapter` 内部实现，不是 Manager
+创建与恢复 Pi 会话时使用的运行时。
 
 | 守护进程侧 | Pi 侧 |
 | --- | --- |

@@ -51,10 +51,11 @@ stdin。
   `auto`。MCP 的 `approval_mode` 与此一致：省略 = `auto`，显式
   `""` 是 `-32602` 坏枚举错误。
 - `send ID PROMPT-or-- [--steer] [--wait]`——
-  `POST /sessions/{id}/prompt`；`SendPromptRequest.Images` 引用已上传的图片附件 ID，
-  仅 pi 会话支持，图片元数据也会出现在 `user.message` 事件的 `images` 字段中；
-  图片附件通过 `POST /api/v1/sessions/{id}/images` 上传（PNG/JPEG/GIF/WebP，8 MiB
-  上限），客户端用 `GET /api/v1/sessions/{id}/images/{imageID}` 取回缩略图/预览。
+  `POST /sessions/{id}/prompt`。API 的 `SendPromptRequest.Images` 可引用已上传的图片
+  附件 ID；当前生产 Pi live PTY 与 agy runtime 不支持发送图片块，带图片的 prompt
+  返回 unsupported。附件通过 `POST /api/v1/sessions/{id}/images` 上传
+  （PNG/JPEG/GIF/WebP，8 MiB 上限），客户端可用
+  `GET /api/v1/sessions/{id}/images/{imageID}` 取回历史缩略图/预览。
   `--wait` 随后 POST `/wait`。
 - `wait ID [--timeout MS]`——`POST /sessions/{id}/wait`；当
   `settled=false` 时 rc 3。
@@ -87,7 +88,7 @@ stdin。
 （无 `id`）永不回复。
 
 - `initialize` → `protocolVersion "2024-11-05"`、`capabilities.tools`、
-  `serverInfo {name: amate, version: 0.2.21}`
+  `serverInfo {name: amate, version: 0.2.22}`
 - `notifications/initialized`、`ping`、`tools/list`、`tools/call`
 - 错误：`-32700` 解析（仅当该行不是合法 JSON；null id）、`-32600`
   合法 JSON 但不是正确请求对象（标量/数组、缺少 `jsonrpc`、非字符串

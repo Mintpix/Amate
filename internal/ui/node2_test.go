@@ -511,7 +511,7 @@ func TestHandoffTerminalToChatSuccessAndFailureRollback(t *testing.T) {
 	a.connGen = 1
 	a.newWorkCtx()
 	sid := "s-handoff"
-	a.threads[sid] = &SessionThread{Info: protocol.SessionInfo{ID: sid, Cwd: "/repo", Agent: protocol.AgentPi}}
+	a.threads[sid] = &SessionThread{Info: protocol.SessionInfo{ID: sid, Cwd: "/repo", Agent: protocol.AgentAgy}}
 	a.activeID.Set(sid)
 	a.composer.Set("existing draft")
 	img := protocol.ImageAttachment{ID: "img-1", Name: "a.png", MimeType: "image/png"}
@@ -573,20 +573,20 @@ func TestHandoffChatToTerminalSuccessCancelAndFailure(t *testing.T) {
 	a.connGen = 1
 	a.newWorkCtx()
 	sid := "s-handoff2"
-	a.threads[sid] = &SessionThread{Info: protocol.SessionInfo{ID: sid, Cwd: "/repo", Agent: protocol.AgentPi}}
+	a.threads[sid] = &SessionThread{Info: protocol.SessionInfo{ID: sid, Cwd: "/repo", Agent: protocol.AgentAgy}}
 	a.activeID.Set(sid)
 	a.composer.Set("keep draft")
 	img := protocol.ImageAttachment{ID: "img-2", Name: "b.png", MimeType: "image/png"}
 	a.pendingImages.Set([]protocol.ImageAttachment{img})
 
-	// Success creates a shell terminal and switches mode while keeping draft.
+	// Success attaches the shared agent PTY and keeps the independent shell path available.
 	a.HandOffToTerminal(sid)
 	ws := a.terminalWorkspace(sid)
 	if ws.Mode.Peek() != 1 {
 		t.Fatalf("mode = %d", ws.Mode.Peek())
 	}
-	if len(ws.Tabs.Peek()) != 1 || len(m.createTerms) != 1 {
-		t.Fatalf("tabs=%d creates=%d", len(ws.Tabs.Peek()), len(m.createTerms))
+	if len(ws.Tabs.Peek()) != 1 || ws.Tabs.Peek()[0].Key != termKeySession(sid) || len(m.createTerms) != 0 {
+		t.Fatalf("tabs=%+v creates=%d", ws.Tabs.Peek(), len(m.createTerms))
 	}
 	if a.composer.Peek() != "keep draft" || len(a.pendingImages.Peek()) != 1 {
 		t.Fatal("successful handoff lost draft or images")

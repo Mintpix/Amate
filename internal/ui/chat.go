@@ -1332,6 +1332,7 @@ func (a *App) composerActive() {
 		a.forkEditBar()
 		a.completionBar()
 		a.pendingImagesBar()
+		a.piRuntimeBoundaryNote()
 		ui.Show(func() bool { return a.activeRunning() }, func() {
 			ui.Row().Style(s.MaxWidth(752), s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 				ui.Text(T("Steer")).Style(softBadge(s.Palette.Accent))
@@ -1342,7 +1343,6 @@ func (a *App) composerActive() {
 			s.Background(raisedColor),
 			s.BorderWidth(1), s.BorderColor(borderColor),
 			s.FocusWithin(s.BorderColor(s.Palette.Focus))).Children(func() {
-			a.attachImageButton()
 			a.newlineButton()
 			in := ui.TextArea(a.composer).Placeholder(func() string {
 				if a.narrowViewport() {

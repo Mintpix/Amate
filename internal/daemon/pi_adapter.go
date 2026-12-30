@@ -20,23 +20,25 @@ import (
 	"amate/internal/protocol"
 )
 
-// PiConfig configures a pi --mode rpc subprocess.
+// PiConfig configures a Pi subprocess.
 type PiConfig struct {
 	// Binary is the pi executable (default "pi").
 	Binary string
 	// Optionally override the executable resolver in tests.
 	Resolved *resolvedExec
-	// Args replaces the default ["--mode", "rpc"].
+	// Args overrides the adapter's default arguments.
 	Args []string
 	// Cwd is the session working directory.
 	Cwd string
+	// Resume starts transcript following at the existing JSONL tail.
+	Resume bool
 	// Env carries extra environment entries for the child (e.g.
 	// AMATE_DAEMON_URL for extensions).
 	Env []string
 }
 
-// piAdapter drives `pi --mode rpc`: LF-framed JSONL commands on stdin,
-// responses and session events on stdout.
+// piAdapter is the retained RPC-mode Pi runtime for adapter compatibility tests.
+// Production sessions use piPTYAdapter and one interactive process per session.
 type piAdapter struct {
 	cfg  PiConfig
 	sink EventSink
@@ -98,8 +100,8 @@ type pendingUI struct {
 	method string
 }
 
-// NewPiAdapter prepares (but does not start) a pi RPC session emitting
-// events for sessionID into sink.
+// NewPiAdapter prepares (but does not start) the retained Pi RPC runtime
+// emitting events for sessionID into sink.
 func NewPiAdapter(sessionID string, cfg PiConfig, sink EventSink) SessionRuntime {
 	return &piAdapter{
 		cfg:      cfg,
@@ -135,7 +137,7 @@ func (a *piAdapter) note(line string) {
 	a.mu.Unlock()
 }
 
-// Start launches `pi --mode rpc` and the read loop.
+// Start launches the configured Pi RPC process and its read loop.
 func (a *piAdapter) Start(ctx context.Context) error {
 	resolved := resolveAgentExecutable("pi", a.cfg.Binary)
 	if a.cfg.Resolved != nil {

@@ -21,8 +21,8 @@ bun scripts/acceptance/pi-restart-smoke.ts
 Pi 脚本使用隔离的 `PI_CODING_AGENT_DIR` 与本地 OpenAI-compatible 假模型，无需外部
 认证。它覆盖：第二个 daemon 因数据目录所有权被拒绝；本地模型产生带标记的回合并写入
 Pi 原生 JSONL 与 daemon 事件；SIGKILL 后重启将会话规范化为 `stopped` +
-`interrupted:true`；`resume` 返回 `idle` 并以 `--mode rpc --session-id <id>` 拉起
-Pi；持久化事件保留；优雅关闭移除 `daemon.lease` 并终止 Pi 子进程；永久 `daemon.lock`
+`interrupted:true`；`resume` 返回 `idle` 并以 `--session-id <id>` 拉起交互式 PTY；
+持久化事件保留；优雅关闭移除 `daemon.lease` 并终止 Pi 子进程；永久 `daemon.lock`
 文件保留，但新 daemon 能重新取得 OS 锁。成功时输出 `RESULT: NODE8_SMOKE_OK`，
 失败以退出码 1 结束。
 

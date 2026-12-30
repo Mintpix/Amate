@@ -385,6 +385,9 @@ func (h *TerminalHub) Create(ctx context.Context, req protocol.CreateTerminalReq
 	if kind != protocol.TerminalKindShell && kind != protocol.TerminalKindPi {
 		return protocol.TerminalInfo{}, errors.New("invalid terminal kind")
 	}
+	if kind == protocol.TerminalKindPi && req.SessionID != "" {
+		return protocol.TerminalInfo{}, ErrUnsupported
+	}
 
 	shell := h.Shell
 	if shell == "" {
@@ -586,7 +589,7 @@ func (h *TerminalHub) CloseAll(ctx context.Context) {
 	wg.Wait()
 }
 
-// ptyAttachable is implemented by runtimes with a live PTY (agy).
+// ptyAttachable is implemented by runtimes with a live session PTY (agy or Pi).
 type ptyAttachable interface {
 	WriteRawPTY(data []byte) error
 	ResizePTY(cols, rows int) error

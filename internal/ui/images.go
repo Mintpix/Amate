@@ -42,26 +42,6 @@ type imagePreviewState struct {
 // SetOnPickImages registers the host image picker (desktop dialog).
 func (a *App) SetOnPickImages(fn func() ([]PickedImage, error)) { a.onPickImages = fn }
 
-func (a *App) pickImages() {
-	if a.onPickImages == nil {
-		return
-	}
-	images, err := a.onPickImages()
-	if err != nil {
-		a.showActionError(T("Could not attach image")+": "+err.Error(), "image-pick", a.pickImages)
-		return
-	}
-	if len(images) == 0 {
-		return
-	}
-	for _, im := range images {
-		if err := a.StagePickedImage(im); err != nil {
-			a.showActionError(T("Could not attach image")+": "+err.Error(), "image-pick", a.pickImages)
-			return
-		}
-	}
-}
-
 // NormalizePickedImage validates a picked or clipboard image and returns
 // a canonical attachment: the detected MIME type is authoritative, the
 // base filename extension matches the detected format, and corrupt or
@@ -379,19 +359,13 @@ func (a *App) pendingImagesBar() {
 	})
 }
 
-func (a *App) attachImageButton() {
+func (a *App) piRuntimeBoundaryNote() {
 	ui.Show(func() bool {
-		if a.onPickImages == nil {
-			return false
-		}
 		th := a.activeThread()
 		return th != nil && th.Info.Agent == protocol.AgentPi
 	}, func() {
-		ui.ButtonBase().Label(T("Attach image")).Style(s.Of(s.Width(32), s.Height(32), s.Radius(16),
-			s.Align(s.Center), s.Justify(s.Center), s.Background(selectedColor))).
-			Tooltip(T("Attach image")).OnClick(a.pickImages).Children(func() {
-			ui.Text("+").Style(s.FontSize(18), s.FontWeight(s.Semibold))
-		})
+		ui.Text(T("Pi approval prompts appear in Terminal; chat image attachments are unavailable.")).
+			Style(smallMuted)
 	})
 }
 

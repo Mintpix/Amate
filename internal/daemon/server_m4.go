@@ -394,6 +394,10 @@ func (s *Server) createTerminal(w http.ResponseWriter, r *http.Request) {
 		s.err(w, http.StatusBadRequest, "bad body: "+err.Error())
 		return
 	}
+	if req.Kind == protocol.TerminalKindPi && req.SessionID != "" {
+		s.err(w, http.StatusConflict, "Pi sessions use their live session PTY")
+		return
+	}
 	defaultCwd := ""
 	if req.SessionID != "" {
 		cwd, ok := s.sessionCwd(req.SessionID)

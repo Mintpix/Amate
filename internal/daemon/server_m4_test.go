@@ -432,6 +432,23 @@ func TestServerFilesEndpoints(t *testing.T) {
 	}
 }
 
+func TestServerRejectsPiTerminalForSession(t *testing.T) {
+	ts, mgr := m4Server(t, "")
+	cwd := t.TempDir()
+	info := createM4Session(t, ts, "", protocol.AgentPi, cwd)
+	request := protocol.CreateTerminalRequest{
+		SessionID: info.ID,
+		Kind:      protocol.TerminalKindPi,
+		Cwd:       cwd,
+	}
+	if code := postJSON(t, ts.URL+"/api/v1/terminals", "", request, nil); code != http.StatusConflict {
+		t.Fatalf("session-bound Pi terminal HTTP status = %d, want %d", code, http.StatusConflict)
+	}
+	if _, err := mgr.Terminals().Create(context.Background(), request, cwd); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("session-bound Pi terminal create error = %v, want ErrUnsupported", err)
+	}
+}
+
 func TestServerTerminalEndpoints(t *testing.T) {
 	ts, _ := m4Server(t, "")
 	root := t.TempDir()

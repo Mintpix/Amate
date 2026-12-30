@@ -8,12 +8,15 @@ daemon 重启后，如何让已持久化的对话继续保有代理自己的上�
 
 ## Pi 证据
 
+以下 RPC 探针用于验证 Pi 稳定 session ID 与原生 JSONL 文件的恢复语义；当前 Amate
+生产 runtime 使用单一交互式 PTY，后文明确记录现行实现。此处历史实验仍保留作格式与恢复依据。
+
 - 版本：pi 1.12.0（`/nix/store/fdk8cn86iwdwy9xs1lfdv7pj2pfswx7z-pi-1.12.0/libexec/pi`）。
 - 在隔离的 session 目录构造有效的 Pi v3 JSONL 会话文件，包含受控 user/assistant 消息与标记。
 - 两次全新的 `pi --mode rpc --session-id <id>` 进程都能从该文件加载会话，`get_messages` 均返回相同的 2 条消息与标记；说明稳定 session ID 的文件恢复与 RPC 上下文读取跨进程可行。
 - 随后用隔离的 `PI_CODING_AGENT_DIR` 配置本地 OpenAI-compatible 测试模型（`models.json` 指向本地 HTTP 测试端点，提供 `local-test/test-model`），真实运行 `pi --mode rpc --session-id <id> --provider local-test --model test-model`：发送 prompt 后模型返回 `MODEL-CONFIRMED-12345`，Pi 将真实模型生成回合写入 `sessions/--<cwd>--/<timestamp>_<id>.jsonl`；关闭后第二次全新进程启动同一 session id，`get_messages` 恢复出 system/user/assistant 3 条消息且包含该标记。该探测验证了真实模型生成回合的跨进程持久化与恢复（本地受控模型，不代表外部供应商认证）。
 - 隔离模型环境的限制仍然明确：不配置模型时 Pi 会报 `No models available`，不能把仅加载手写 JSONL 的探测当作完整模型回合验收。
-- Amate 实现：Pi runtime 以 `--mode rpc --session-id <id>` 启动，`ResumeSession` 复用持久化的稳定 ID；有保存历史时默认在目标 cwd 的精确 `--<cwd>--` 目录查找 `_<id>.jsonl`，校验 session header 的 type/version/id/cwd、全部 JSONL 行可解析、至少一条结构有效的 user/assistant `message`；启动 runtime 后再以 RPC `get_state`（sessionId 匹配、messageCount>0）与 `get_messages`（存在 user/assistant）复核，任何失败返回 409 并提示摘要新建（测试专用 `SkipNativeContextCheck` 用于假 runtime）。恢复在 Start 成功并验证完成前保持 `starting` 私有状态，缓冲事件且不落盘；失败丢弃临时 runtime 与缓冲，保持原 stopped/interrupted/archived 元数据与事件 seq；成功后先写 `idle`（取消归档）再回放启动期间事件，最后发布为 live，避免迟到 `idle` 覆盖真实状态。
+- Amate 当前实现：每个 Pi 会话启动一个 `pi --session-id <id>` 交互式 PTY 进程；Chat 文本写入该进程，JSONL 尾随器每 100ms 检查原生会话文件，只消费完整 `message` 行并按 message ID 去重，映射 user/assistant/toolResult 为统一事件。恢复时复用相同 ID，有保存历史则先验证目标 cwd 的精确 `--<cwd>--` 目录、header 的 type/version/id/cwd、全部行可解析及有效 user/assistant 消息；尾随器从文件末尾开始并登记已有 ID，避免重放历史。`ResumeSession` 在 runtime 启动及原生上下文验证成功前保持私有 `starting`，失败清理临时 runtime 且不改写持久历史；成功后先写 `idle`，回放启动期缓冲事件再发布 live。Chat/Terminal 切换不停止或重启 Pi；`+ Shell` 仍创建独立 shell。
 
 ## Agy 证据与决策
 

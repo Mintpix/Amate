@@ -120,10 +120,7 @@ func writeFakePi(t *testing.T, script, marker string) {
 	}
 }
 
-// waitLocalFile waits until the fake pi argument marker has at least two
-// complete newline-terminated lines. A single shell printf can deliver its
-// arguments in separate writes, so an early read may observe only
-// `--mode\n` before `rpc\n` arrives on a fast host.
+// waitLocalFile waits until the fake Pi marker contains its flag and session ID.
 func waitLocalFile(t *testing.T, path string) string {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
@@ -187,8 +184,8 @@ func TestLocalDaemonUpdatesAgentPathsInPlace(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create first session: %v", err)
 	}
-	if got := waitLocalFile(t, marker1); !strings.Contains(got, "--mode") || !strings.Contains(got, "rpc") {
-		t.Fatalf("initial override pi args = %q", got)
+	if got := waitLocalFile(t, marker1); got != "--session-id\n"+s1.ID+"\n" {
+		t.Fatalf("initial override Pi args = %q, want session %s", got, s1.ID)
 	}
 
 	// Update while session 1 is live: no restart, same endpoint/token.
@@ -207,8 +204,8 @@ func TestLocalDaemonUpdatesAgentPathsInPlace(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create second session: %v", err)
 	}
-	if got := waitLocalFile(t, marker2); !strings.Contains(got, "--mode") || !strings.Contains(got, "rpc") {
-		t.Fatalf("updated override pi args = %q", got)
+	if got := waitLocalFile(t, marker2); got != "--session-id\n"+s2.ID+"\n" {
+		t.Fatalf("updated override Pi args = %q, want session %s", got, s2.ID)
 	}
 	if ids := localSessionIDs(t, c); !ids[s1.ID] || !ids[s2.ID] {
 		t.Fatalf("sessions after update = %v, want %s and %s", ids, s1.ID, s2.ID)
@@ -232,8 +229,8 @@ func TestLocalDaemonUpdatesAgentPathsInPlace(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create third session: %v", err)
 	}
-	if got := waitLocalFile(t, marker3); !strings.Contains(got, "--mode") || !strings.Contains(got, "rpc") {
-		t.Fatalf("PATH pi args = %q", got)
+	if got := waitLocalFile(t, marker3); got != "--session-id\n"+s3.ID+"\n" {
+		t.Fatalf("PATH Pi args = %q, want session %s", got, s3.ID)
 	}
 	if ids := localSessionIDs(t, c); !ids[s1.ID] || !ids[s2.ID] || !ids[s3.ID] {
 		t.Fatalf("sessions after clear = %v, want all three", ids)

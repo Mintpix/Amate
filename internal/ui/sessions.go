@@ -485,7 +485,7 @@ func (a *App) createSession() {
 	}
 	req := protocol.CreateSessionRequest{Agent: agent, Cwd: a.cwdIn.Peek(),
 		Name: strings.TrimSpace(a.newSessName.Peek())}
-	if a.newManualAppr.Peek() {
+	if agent == protocol.AgentAgy && a.newManualAppr.Peek() {
 		req.ApprovalMode = protocol.ApprovalManual
 	}
 	if a.newSessWT.Peek() {

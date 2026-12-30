@@ -33,8 +33,7 @@ func waitFileLines(t *testing.T, path string, minLines int, timeout time.Duratio
 	return ""
 }
 
-// ManagerOptions.PiPath must reach the real piAdapter start path, and
-// the default `--mode rpc` args must reach the spawned process.
+// ManagerOptions.PiPath must reach the live Pi PTY runtime with the stable session ID.
 func TestManagerPiPathOverrideReachesRealAdapter(t *testing.T) {
 	dir := t.TempDir()
 	argsFile := filepath.Join(dir, "args.txt")
@@ -49,16 +48,17 @@ func TestManagerPiPathOverrideReachesRealAdapter(t *testing.T) {
 	}
 	mgr := NewManager(store, ManagerOptions{PiPath: script})
 	t.Cleanup(func() { mgr.Close(context.Background()) })
-	if _, err := mgr.CreateSession(context.Background(), protocol.CreateSessionRequest{
+	info, err := mgr.CreateSession(context.Background(), protocol.CreateSessionRequest{
 		Agent: protocol.AgentPi,
 		Cwd:   dir,
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("create session with PiPath override: %v", err)
 	}
 	got := waitFileLines(t, argsFile, 2, 5*time.Second)
 	lines := strings.Split(strings.TrimSpace(got), "\n")
-	if len(lines) < 2 || lines[0] != "--mode" || lines[1] != "rpc" {
-		t.Fatalf("child args = %q, want --mode rpc", got)
+	if len(lines) != 2 || lines[0] != "--session-id" || lines[1] != info.ID {
+		t.Fatalf("child args = %q, want --session-id %s", got, info.ID)
 	}
 }
 
@@ -108,16 +108,17 @@ func TestManagerMiseShimLaunchWithMinimalPATH(t *testing.T) {
 	if !info.PiFound || info.PiPath != shimPath {
 		t.Fatalf("HostInfo pi resolution = %+v, want shim %q", info, shimPath)
 	}
-	if _, err := mgr.CreateSession(context.Background(), protocol.CreateSessionRequest{
+	sessionInfo, createErr := mgr.CreateSession(context.Background(), protocol.CreateSessionRequest{
 		Agent: protocol.AgentPi,
 		Cwd:   workDir,
-	}); err != nil {
-		t.Fatalf("create session via mise shim: %v", err)
+	})
+	if createErr != nil {
+		t.Fatalf("create session via mise shim: %v", createErr)
 	}
 	got := waitFileLines(t, marker, 3, 5*time.Second)
 	lines := strings.Split(strings.TrimSpace(got), "\n")
-	if len(lines) < 3 {
-		t.Fatalf("shim launch output = %q, want cwd plus --mode rpc", got)
+	if len(lines) != 3 {
+		t.Fatalf("shim launch output = %q, want cwd and session ID args", got)
 	}
 	expectedCwd := workDir
 	if resolved, err := filepath.EvalSymlinks(workDir); err == nil {
@@ -126,8 +127,8 @@ func TestManagerMiseShimLaunchWithMinimalPATH(t *testing.T) {
 	if lines[0] != expectedCwd && lines[0] != workDir {
 		t.Fatalf("shim cwd = %q, want %q", lines[0], workDir)
 	}
-	if lines[1] != "--mode" || lines[2] != "rpc" {
-		t.Fatalf("shim args = %q, want --mode rpc", lines[1:])
+	if lines[1] != "--session-id" || lines[2] != sessionInfo.ID {
+		t.Fatalf("shim args = %q, want --session-id %s", lines[1:], sessionInfo.ID)
 	}
 }
 

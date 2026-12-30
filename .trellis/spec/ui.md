@@ -360,7 +360,9 @@ slot 重新加载可见 pane。
   （`Lines(1,8)`、`MinHeight(0)`）：`Enter` 发送、`Shift+Enter`
   插入换行、Cmd/Ctrl+Enter 也提交；运行中发送保持 steer 语义并显示
   `Steer — interject while running…` 等随发送模式变化的短占位提示
-  （避免平板窄栏换行裁切）与 `Stop`；发送
+  （避免平板窄栏换行裁切）。Pi PTY 把文本写入 TUI，由 Pi 按实时流式状态
+  解释 Enter（新回合或 steering）；`Stop` 发送 Esc。Pi 状态只由 JSONL
+  中真实 user message 驱动。发送
   失败必须在输入框上方持久显示错误（含实际原因、`Retry`、
   `Dismiss error`），恢复草稿而不是静默丢弃。
 - **长对话导航**：线程 `ScrollView` 绑定 `ChatScroll`，长转录只按
@@ -385,11 +387,13 @@ slot 重新加载可见 pane。
   `No matches`；关闭查找清空查询与匹配状态并恢复焦点。查找条与历史页脚控件在
   390 DIP 窄屏自动换行；Esc 优先级为模态框/抽屉/Sheet > Settings > 终端查找 >
   聊天查找；切换会话关闭旧会话的全部终端查找，聊天/终端模式切换互相关闭对侧查找。
-- **适配器链路**：pi 的 `extension_ui_request`
-  `select`/`confirm`/`input`/`editor` 与响应 JSON（`value`、
-  `confirmed`、`cancelled`）完整往返；`notify`/`setStatus` 进度不影响
-  生命周期状态且空闲首条消息发送 `prompt`；`message_end` 错误与
-  `agent_end` 落定立即展示完整错误/回复；agy `PreToolUse` 人工审批
+- **适配器链路**：保留的内部 Pi RPC adapter 才支持
+  `extension_ui_request` `select`/`confirm`/`input`/`editor` 与响应 JSON
+  （`value`、`confirmed`、`cancelled`）往返；生产 Pi live PTY 的原生提示由
+  Pi 在 Terminal 中处理，不生成 Amate `approval.requested`/Needs You，也不能由
+  Amate 的审批控件回答。新建 Pi 会话不显示 `Manual approvals` 开关，并提示
+  该设置仅适用于 agy；全局 Agents 设置中的默认开关仍可配置。`notify`/`setStatus`
+  进度不影响生命周期状态；`message_end` 错误与 `agent_end` 落定立即展示完整错误/回复；agy `PreToolUse` 人工审批
   携带 `ToolName` 与 `ToolArgs` 并支持 allow/deny/cancel。
 - **回归测试与截图**：`chat_qa_test.go`、`chat_more_test.go` 以
   真实 `ui.NewTester` 覆盖上述点击提交、自定义回答、取消留痕、
@@ -727,7 +731,7 @@ slot 重新加载可见 pane。
   `Check for updates automatically on launch` 默认开启，关闭后写入
   `disable_auto_update_check` 并在下次启动跳过自动检查；自动检查失败保持静默，
   手动检查失败显示错误并允许重试。
-- **About**：显示 `Amate 0.2.21`（与 CLI/MCP 共享
+- **About**：显示 `Amate 0.2.22`（与 CLI/MCP 共享
   `internal/version.Number` 常量）、主机 OS/arch、经 `connHost` 脱敏的
   `Daemon: host:port — healthy` 状态、精简的连接模式（`Connection:
   Local`/`Connection: LAN`）与当前偏好摘要；不展示 home 目录、daemon
@@ -852,15 +856,13 @@ slot 重新加载可见 pane。
 ## 终端工作区（`term.go`、`term_desktop/mobile.go`）
 
 - 每会话 `TerminalWorkspace`（模式 0/1、标签、活动键）；切换
-  不重建另一侧。agy 挂 `StreamSessionPTY`；pi 会话切换到终端时
-  默认进入受限 `Kind=pi` 交互式 Pi 终端：daemon 解析配置的 Pi
-  可执行文件并在会话 `cwd` 启动普通交互 TUI（不传 `--session-id`，
-  避免与同一会话的 `pi --mode rpc --session-id` 进程并发写 JSONL）；
-  UI 先查 `ListTerminals` 复用同会话的活动 Pi/Shell 终端，`+ Shell`
-  显式请求 `Kind=shell`，创建/重启均显式传入会话 `Cwd` 并保留标签
-  的 Kind。
+  不重建另一侧。agy 与 Pi 都挂接 `StreamSessionPTY`。Pi 会话只运行一个
+  `pi --session-id <id>` 交互进程：Chat 文本写入该 PTY，JSONL 尾随器把原生
+  user/assistant/toolResult 消息映射为 Amate 事件；切换 Chat/Terminal 仅切换
+  视图，绝不停止或重启进程。Pi session tab 标记为 `Pi session PTY`，不提供
+  Restart 或关闭会话 PTY；`+ Shell` 仍显式创建独立 `Kind=shell` 终端。
 - **上下文工具栏**：活动标签下显示独立 36 DIP chrome 行：模式徽标
-  （`agy session PTY`、`Pi`、`Workspace Shell`）、单行省略的等宽 cwd
+  （`agy session PTY`、`Pi session PTY`、`Workspace Shell`）、单行省略的等宽 cwd
   与 ≥32 DIP 的 `More`/`Terminal actions`；cwd 可收缩，入口固定贴右且不
   被横向滚动裁切。动作按 Copy/Paste/Find、Hand off to chat/Split、
   Clear/Restart 分组；桌面用低对比细分隔线，窄屏隐藏分隔线并按组换行。
@@ -869,8 +871,8 @@ slot 重新加载可见 pane。
   `Text()`/`Paste()`。
 - 标签条复用 `pane_header_bar` 样式并增高到 36 DIP 以容纳手机触控：
   活跃标签使用 raised 芯片、绿点与中等字重，非活动标签降低字重；
-  `Pi`、`agy PTY`、`Shell`/`Shell #N` 命名，标签按钮和 `×`
-  （`Close <名>`，如 `Close Pi`）与 `+ Shell` 均为 ≥32 DIP 目标。
+  `Pi PTY`、`agy PTY`、`Shell`/`Shell #N` 命名，标签按钮和 `×`
+  （`Close <名>`，如 `Close Shell`）与 `+ Shell` 均为 ≥32 DIP 目标。
 - 纯 Go 渲染器（termemu）用于 Android/iOS/无头；桌面仅在
   `SetLiveWindow(true)` 且插件可用时挂 libghostty-vt，否则回退。
   桥接 Conn 带 `Resize`；输入 FIFO 单协程、尺寸最新值通道、
@@ -898,10 +900,13 @@ slot 重新加载可见 pane。
   进入 negotiating；聊天与终端模式均显示 negotiating 的 Cancel handoff
   条以及失败后的 Handoff failed + Dismiss 条；取消或准备失败则原样
   回滚且不覆盖草稿/图片。
-  terminal→chat 捕获终端尾 40 行与 cwd 追加到未发送草稿（保留原草稿），
-  不自动发送且不关闭终端；chat→terminal 复用已有终端、为 Pi 创建/
-  复用 Pi 终端、为其它会话创建 workspace shell 或为 agy 挂载会话 PTY
-  后切到终端模式，成功后保留草稿与图片。
+  Pi 与 agy 的 Chat↔Terminal 切换只改变 UI 模式并保持其 live session PTY
+  运行；Pi Chat 文本继续写入同一进程。Pi 切回 Chat 不把屏幕尾部追加到草稿，
+  并保留未发送文本；其他会话仍可捕获终端尾 40 行与 cwd 追加到未发送
+  草稿（不自动发送且不关闭终端），chat→terminal 则创建/复用 workspace shell。
+  `+ Shell` 对所有会话都创建独立普通 shell。Pi PTY 不支持聊天图片附件；
+  Pi composer 显示限制提示且不显示附图入口。运行中的 Pi prompt 若等待原生审批，
+  用户需切到 Terminal 在 Pi TUI 内处理。
   两种状态均显示语义色背景、leading 图标和单条细边；聊天侧的
   `Hand off to terminal` 使用带终端图标的无边框 ghost 控件。回归测试
   `TestPhoneTerminalControlsHaveComfortableTargets`、
@@ -959,16 +964,13 @@ slot 重新加载可见 pane。
   （空字符串表示禁用）；启动时读取并注册，改动通过 `shortcutRev` 重建快捷键注册立即生效。
   重绑定行收在单张 surface card 内并以 1 DIP 细线分隔；录制器宽 170 DIP、高 36 DIP，
   Reset 为至少 32 DIP 的次级按钮。
-- **聊天图片**：pi 会话输入栏支持附加 PNG/JPEG/GIF/WebP（8 MiB 限制），
-  待发送图片可移除；选图或剪贴板经 `NormalizePickedImage`/`StagePickedImage`
-  校验真实魔数、声明 MIME、尺寸 ≤8192px 与 PNG 完整解码，并把扩展名
-  规范化为检测格式；发送时经 `POST /api/v1/sessions/{id}/images` 校验并
-  存储到 sessions/<id>/images，prompt 请求只携带附件 ID，daemon 转成 pi
-  RPC 的 `images` 图片块；用户消息事件带图片元数据。聊天缩略图按会话 +
-  附件 ID 拉取，每连接最多 4 个并发请求，重连/关闭取消未完成请求且不
-  泄漏 goroutine；解码位图进入有界 LRU（48 条/估算 64 MiB，按像素成本
-  淘汰），失败显示可重试的占位并可点击打开图片预览对话框。agy 会话
-  不显示附加按钮，daemon 对非 pi runtime 返回 unsupported。
+- **聊天图片**：Pi live PTY 不实现 `ImagePromptRuntime`，交互 TUI 中输入 `@path`
+  会作为普通文字提交，不会产生 image block。Pi composer 显示图片附件不可用提示，
+  不提供附图入口；直接 API 带图片发送会返回 unsupported，且不会生成用户消息。
+  历史消息已有的图片仍按会话 + 附件 ID 拉取缩略图，每连接最多 4 个并发请求，
+  重连/关闭取消未完成请求且不泄漏 goroutine；解码位图进入有界 LRU
+  （48 条/估算 64 MiB，按像素成本淘汰），失败显示可重试占位并可点击预览。
+  agy 会话不显示附加按钮。
 - **界面语言**：首次运行默认语言来自系统首选语言，只有用户显式选择才写入
   `Language`；所有界面字面量通过 `T`/`Tf` 或共享控件 helper 翻译；AST 测试
   同时扫描 `T`/`Tf` 与 helper 调用点的字符串字面量并校验非空 `zh-CN` 条目，

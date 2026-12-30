@@ -1,7 +1,7 @@
 package ui
 
 import (
-	"errors"
+	"encoding/base64"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -242,70 +242,54 @@ func TestAdminSettingsPersistEditorsAndHooks(t *testing.T) {
 	}
 }
 
-func TestChatImageAttachSendThumbnailAndPreview(t *testing.T) {
+func TestPiImageBoundaryNoteAndHistoryPreview(t *testing.T) {
 	a, m, _, tt := seedWorkspaceApp(t)
 	waitUI(t, tt, func() bool { return len(a.sessions.Peek()) == 3 })
-	const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
-	a.SetOnPickImages(func() ([]PickedImage, error) {
-		return []PickedImage{{Name: "dot.png", MimeType: "image/png", Data: png}}, nil
-	})
 	click(t, tt, "Session: Repo one")
 	waitUI(t, tt, func() bool { return a.activeID.Peek() == "s-1" })
-	tt.Frame()
-	click(t, tt, "Attach image")
-	waitUI(t, tt, func() bool { return len(a.pendingImages.Peek()) == 1 })
-	a.composer.Set("look at this")
-	tt.Frame()
-	click(t, tt, "Send")
-	waitUI(t, tt, func() bool { return len(m.prompts) == 1 })
-	if len(m.promptImages) != 1 || m.promptImages[0] != 1 {
-		t.Fatalf("prompt images = %v", m.promptImages)
+	waitUI(t, tt, func() bool {
+		return textsHave(tt, "Pi approval prompts appear in Terminal; chat image attachments are unavailable.")
+	})
+	if textsHave(tt, "Attach image") || len(a.pendingImages.Peek()) != 0 {
+		t.Fatal("live Pi PTY exposed chat image attachment controls")
 	}
-	if len(a.pendingImages.Peek()) != 0 {
-		t.Fatal("pending images not cleared after send")
+
+	const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+	raw, err := base64.StdEncoding.DecodeString(png)
+	if err != nil {
+		t.Fatal(err)
 	}
-	// A user message event with image metadata renders a thumbnail and modal.
+	m.mu.Lock()
+	if m.images == nil {
+		m.images = map[string][]byte{}
+	}
+	m.images["img-1"] = raw
+	m.mu.Unlock()
+	// A previously stored image still renders in history and can be previewed.
 	sid := a.activeID.Peek()
 	a.threads[sid].ApplyEvent(protocol.Event{Seq: 900, SessionID: sid, Type: protocol.EventUserMessage,
 		Text: "look at this", Images: []protocol.ImageAttachment{{ID: "img-1", Name: "dot.png", MimeType: "image/png"}}})
 	a.syncThreadByID(sid)
-	tt.Frame()
 	waitUI(t, tt, func() bool { return textsHave(tt, "Preview image") })
 	click(t, tt, "Preview image")
 	waitUI(t, tt, func() bool { return textsHave(tt, "Image preview") })
 }
 
-func TestChatImageRemoveUploadFailureAndImageOnlySend(t *testing.T) {
-	a, m, _, tt := seedWorkspaceApp(t)
+func TestPiImageBoundaryHintOnPhone(t *testing.T) {
+	a, _, _, tt := seedWorkspaceAppAt(t, 390, 844)
 	waitUI(t, tt, func() bool { return len(a.sessions.Peek()) == 3 })
-	const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+	picked := 0
 	a.SetOnPickImages(func() ([]PickedImage, error) {
-		return []PickedImage{{Name: "dot.png", MimeType: "image/png", Data: png}}, nil
+		picked++
+		return nil, nil
 	})
-	click(t, tt, "Session: Repo one")
-	waitUI(t, tt, func() bool { return a.activeID.Peek() == "s-1" })
-	tt.Frame()
-	click(t, tt, "Attach image")
-	waitUI(t, tt, func() bool { return len(a.pendingImages.Peek()) == 1 })
-	tt.Frame()
-	click(t, tt, "Remove image")
-	waitUI(t, tt, func() bool { return len(a.pendingImages.Peek()) == 0 })
-	click(t, tt, "Attach image")
-	waitUI(t, tt, func() bool { return len(a.pendingImages.Peek()) == 1 })
-	m.mu.Lock()
-	m.uploadImageErr = errors.New("disk full")
-	m.mu.Unlock()
-	tt.Frame()
-	click(t, tt, "Send")
-	waitUI(t, tt, func() bool { return len(a.pendingImages.Peek()) == 1 && len(m.prompts) == 0 })
-	m.mu.Lock()
-	m.uploadImageErr = nil
-	m.mu.Unlock()
-	tt.Frame()
-	click(t, tt, "Send")
-	waitUI(t, tt, func() bool { return len(m.prompts) == 1 })
-	if len(m.promptImages) == 0 || m.promptImages[len(m.promptImages)-1] != 1 || m.prompts[0] != "s-1:" {
-		t.Fatalf("image-only send prompts=%v images=%v", m.prompts, m.promptImages)
+	click(t, tt, "Open recent conversation: Repo one")
+	waitUI(t, tt, func() bool {
+		return a.activeID.Peek() == "s-1" && textsHave(tt, "Pi approval prompts appear in Terminal; chat image attachments are unavailable.")
+	})
+	if textsHave(tt, "Attach image") || picked != 0 || len(a.pendingImages.Peek()) != 0 {
+		t.Fatalf("phone Pi image picker state: visible=%v picked=%d pending=%d",
+			textsHave(tt, "Attach image"), picked, len(a.pendingImages.Peek()))
 	}
 }
 

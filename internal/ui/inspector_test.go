@@ -50,7 +50,7 @@ func TestTerminalAgyLivePTYAndSoftKeys(t *testing.T) {
 	}
 }
 
-func TestTerminalPiShellTabsAndInput(t *testing.T) {
+func TestPiSessionPTYAndShellTabsAndInput(t *testing.T) {
 	a, m := seedApp(t)
 	tt := newTester(t, a.View, 1280, 800)
 	tt.Frame()
@@ -58,31 +58,33 @@ func TestTerminalPiShellTabsAndInput(t *testing.T) {
 	click(t, tt, "Terminal")
 	tt.Frame()
 	ws := a.terminalWorkspace("s-1")
-	ts := ws.active()
-	if ts == nil || ts.SessionPTY || ts.TerminalID != "t-1" || ts.Kind != string(protocol.TerminalKindPi) {
-		t.Fatalf("active terminal = %+v", ts)
+	pi := ws.active()
+	if pi == nil || !pi.SessionPTY || pi.TerminalID != "" || pi.Kind != string(protocol.TerminalKindPi) {
+		t.Fatalf("active Pi session PTY = %+v", pi)
 	}
-	if !textsHave(tt, "Pi") {
-		t.Fatalf("Pi terminal context missing, texts %q", tt.Texts())
+	if !textsHave(tt, "Pi session PTY") {
+		t.Fatalf("Pi session PTY context missing, texts %q", tt.Texts())
 	}
-	m.mu.Lock()
-	firstKind := m.createTerms[0].Kind
-	m.mu.Unlock()
-	if firstKind != protocol.TerminalKindPi {
-		t.Fatalf("Pi terminal create kind = %q", firstKind)
+	if len(m.createTerms) != 0 {
+		t.Fatalf("opening the Pi session PTY created terminals: %+v", m.createTerms)
 	}
 	click(t, tt, "+ Shell")
 	tt.Frame()
-	if len(ws.Tabs.Peek()) != 2 || ws.Active.Peek() != termKeyTerminal("t-2") {
+	if len(ws.Tabs.Peek()) != 2 || ws.Active.Peek() != termKeyTerminal("t-1") {
 		t.Fatalf("tabs = %d active=%q", len(ws.Tabs.Peek()), ws.Active.Peek())
 	}
+	m.mu.Lock()
+	if len(m.createTerms) != 1 || m.createTerms[0].Kind != protocol.TerminalKindShell || m.createTerms[0].SessionID != "s-1" {
+		t.Fatalf("independent shell create requests = %+v", m.createTerms)
+	}
+	m.mu.Unlock()
 	focus(t, tt, "Terminal input")
 	tt.Type("ls")
 	click(t, tt, "Send")
-	if len(m.termInputs["t-2"]) != 1 {
+	if len(m.termInputs["t-1"]) != 1 {
 		t.Fatalf("term inputs = %+v", m.termInputs)
 	}
-	raw, _ := base64.StdEncoding.DecodeString(m.termInputs["t-2"][0].Data)
+	raw, _ := base64.StdEncoding.DecodeString(m.termInputs["t-1"][0].Data)
 	if string(raw) != "ls\r" {
 		t.Fatalf("term input = %q", raw)
 	}
@@ -91,14 +93,14 @@ func TestTerminalPiShellTabsAndInput(t *testing.T) {
 	}
 	click(t, tt, "Close Shell")
 	tt.Frame()
-	if len(ws.Tabs.Peek()) != 1 || ws.Tabs.Peek()[0].TerminalID != "t-1" {
-		t.Fatalf("tabs after close = %+v", ws.Tabs.Peek())
+	if len(ws.Tabs.Peek()) != 1 || ws.Tabs.Peek()[0] != pi || ws.Active.Peek() != termKeySession("s-1") {
+		t.Fatalf("tabs after shell close = %+v active=%q", ws.Tabs.Peek(), ws.Active.Peek())
 	}
-	tab := find(t, tt, "Pi")
+	tab := find(t, tt, "Pi PTY")
 	tt.ClickAt(tab.Center())
 	tt.Frame()
-	if ws.Active.Peek() != termKeyTerminal("t-1") {
-		t.Fatalf("remaining tab not selectable, active=%q", ws.Active.Peek())
+	if ws.Active.Peek() != termKeySession("s-1") {
+		t.Fatalf("Pi PTY tab not selectable, active=%q", ws.Active.Peek())
 	}
 }
 

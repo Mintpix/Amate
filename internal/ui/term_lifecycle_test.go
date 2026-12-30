@@ -492,7 +492,7 @@ func TestTerminalChunkRejectsStaleBeforeMutation(t *testing.T) {
 	}
 }
 
-func TestTerminalActionsCwdCopyPasteClearRestart(t *testing.T) {
+func TestPiSessionPTYAndIndependentShellActions(t *testing.T) {
 	a, m := seedApp(t)
 	m.sessions[0].Cwd = "/work/repo"
 	a.threads["s-1"].Info.Cwd = "/work/repo"
@@ -502,60 +502,53 @@ func TestTerminalActionsCwdCopyPasteClearRestart(t *testing.T) {
 	click(t, tt, "Terminal")
 	tt.Frame()
 	ws := a.terminalWorkspace("s-1")
-	ts := ws.active()
-	if ts == nil || ts.TerminalID != "t-1" {
-		t.Fatalf("active terminal = %+v", ts)
+	pi := ws.active()
+	if pi == nil || !pi.SessionPTY || pi.Kind != string(protocol.TerminalKindPi) || pi.Cwd != "/work/repo" {
+		t.Fatalf("active Pi session PTY = %+v", pi)
 	}
-	m.mu.Lock()
-	if len(m.createTerms) != 1 || m.createTerms[0].Cwd != "/work/repo" || m.createTerms[0].SessionID != "s-1" || m.createTerms[0].Kind != protocol.TerminalKindPi {
-		t.Fatalf("terminal create requests = %+v", m.createTerms)
+	if len(m.createTerms) != 0 {
+		t.Fatalf("opening Pi session PTY created a terminal: %+v", m.createTerms)
 	}
-	m.mu.Unlock()
-	if !textsHave(tt, "Pi") {
-		t.Fatalf("Pi terminal context missing, texts %q", tt.Texts())
-	}
-	_, _ = ts.Emu.Write([]byte("shell output\r\n"))
-	ts.Rev.Set(ts.Rev.Peek() + 1)
+	_, _ = pi.Emu.Write([]byte("pi output\r\n"))
+	pi.Rev.Set(pi.Rev.Peek() + 1)
 	tt.Frame()
 	click(t, tt, "Terminal actions")
 	click(t, tt, "Copy")
-	if got := tt.Clipboard(); !strings.Contains(got, "shell output") {
+	if got := tt.Clipboard(); !strings.Contains(got, "pi output") {
 		t.Fatalf("clipboard = %q", got)
 	}
 	tt.SetClipboard("echo hi\nls")
 	click(t, tt, "Terminal actions")
 	click(t, tt, "Paste")
 	m.mu.Lock()
-	raw, _ := base64.StdEncoding.DecodeString(m.termInputs["t-1"][len(m.termInputs["t-1"])-1].Data)
+	raw, _ := base64.StdEncoding.DecodeString(m.ptyInputs["s-1"][len(m.ptyInputs["s-1"])-1].Data)
 	m.mu.Unlock()
 	if string(raw) != "echo hi\rls" {
-		t.Fatalf("paste input = %q", raw)
+		t.Fatalf("Pi PTY paste input = %q", raw)
 	}
 	click(t, tt, "Terminal actions")
+	if _, ok := tt.Find("Restart"); ok {
+		t.Fatal("Pi session PTY exposed a restart action")
+	}
 	click(t, tt, "Clear")
 	tt.Frame()
-	if got := ts.Emu.ScreenText(); strings.Contains(got, "shell output") {
+	if got := pi.Emu.ScreenText(); strings.Contains(got, "pi output") {
 		t.Fatalf("clear did not empty screen: %q", got)
 	}
-	click(t, tt, "Terminal actions")
-	click(t, tt, "Restart")
+	click(t, tt, "+ Shell")
 	tt.Frame()
-	ws = a.terminalWorkspace("s-1")
-	if len(ws.Tabs.Peek()) != 1 || ws.Tabs.Peek()[0].TerminalID != "t-2" || ws.Active.Peek() != termKeyTerminal("t-2") {
-		t.Fatalf("restart tabs=%+v active=%q", ws.Tabs.Peek(), ws.Active.Peek())
+	if len(ws.Tabs.Peek()) != 2 || ws.Active.Peek() != termKeyTerminal("t-1") {
+		t.Fatalf("shell tabs=%+v active=%q", ws.Tabs.Peek(), ws.Active.Peek())
 	}
 	m.mu.Lock()
-	lastCreate := m.createTerms[len(m.createTerms)-1]
-	deleted := append([]string(nil), m.deletedTerms...)
+	if len(m.createTerms) != 1 || m.createTerms[0].Cwd != "/work/repo" || m.createTerms[0].Kind != protocol.TerminalKindShell {
+		t.Fatalf("independent shell create requests = %+v", m.createTerms)
+	}
 	m.mu.Unlock()
-	if lastCreate.Cwd != "/work/repo" || lastCreate.Kind != protocol.TerminalKindPi {
-		t.Fatalf("restart request = %+v", lastCreate)
-	}
-	if len(deleted) != 1 || deleted[0] != "t-1" {
-		t.Fatalf("restart deletes = %v", deleted)
-	}
-	if !textsHave(tt, "Pi") {
-		t.Fatalf("restarted Pi tab labels missing, texts %q", tt.Texts())
+	click(t, tt, "Close Shell")
+	tt.Frame()
+	if len(ws.Tabs.Peek()) != 1 || ws.Tabs.Peek()[0] != pi || ws.Active.Peek() != termKeySession("s-1") {
+		t.Fatalf("tabs after shell close=%+v active=%q", ws.Tabs.Peek(), ws.Active.Peek())
 	}
 }
 
@@ -582,9 +575,10 @@ func TestPhoneTerminalControlsHaveComfortableTargets(t *testing.T) {
 	openPhoneDrawer(t, tt)
 	clickPhoneSession(t, tt, "Session: pi @ amate — UI polish")
 	click(t, tt, "Terminal")
-	waitUI(t, tt, func() bool { return textsHave(tt, "Pi") })
+	waitUI(t, tt, func() bool { return textsHave(tt, "Pi session PTY") })
+	click(t, tt, "+ Shell")
 	click(t, tt, "Terminal actions")
-	for _, label := range []string{"Copy", "Paste", "Clear", "Restart", "Close Pi", "+ Shell", "Esc", "Tab", "Ctrl-C", "Enter", "Ctrl-L"} {
+	for _, label := range []string{"Copy", "Paste", "Clear", "Restart", "Close Shell", "+ Shell", "Esc", "Tab", "Ctrl-C", "Enter", "Ctrl-L"} {
 		el, ok := tt.Find(label)
 		if !ok {
 			t.Fatalf("terminal control %q missing, texts %q", label, tt.Texts())

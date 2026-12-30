@@ -18,7 +18,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// TerminalViewState is one attached terminal: an agy session's live PTY
+// TerminalViewState is one attached terminal: a live agent session PTY
 // or a standalone shell terminal linked to a session.
 type TerminalViewState struct {
 	Key        string
@@ -209,20 +209,16 @@ func (a *App) ensureTerminalForSession(sid string) {
 		return
 	}
 	ws := a.terminalWorkspace(sid)
-	if len(ws.Tabs.Peek()) > 0 {
+	if a.seedAgentSessionPTY(ws, sid, th.Info) {
 		return
 	}
-	if th.Info.Agent == protocol.AgentAgy {
-		a.seedAgySessionPTY(ws, sid, th.Info.Cwd)
+	if len(ws.Tabs.Peek()) > 0 {
 		return
 	}
 	if ws.Creating.Peek() {
 		return
 	}
 	desiredKind := protocol.TerminalKindShell
-	if th.Info.Agent == protocol.AgentPi {
-		desiredKind = protocol.TerminalKindPi
-	}
 	ws.Creating.Set(true)
 	ws.Err.Set("")
 	gen := a.connGen
@@ -271,11 +267,29 @@ func (a *App) ensureTerminalForSession(sid string) {
 	})
 }
 
-func (a *App) seedAgySessionPTY(ws *TerminalWorkspace, sid, cwd string) {
+func (a *App) seedAgentSessionPTY(ws *TerminalWorkspace, sid string, info protocol.SessionInfo) bool {
+	if info.Agent != protocol.AgentAgy && info.Agent != protocol.AgentPi {
+		return false
+	}
+	a.seedSessionPTY(ws, sid, info.Cwd, info.Agent)
+	return true
+}
+
+func (a *App) seedSessionPTY(ws *TerminalWorkspace, sid, cwd string, agent protocol.AgentKind) {
+	key := termKeySession(sid)
+	if ws.find(key) != nil {
+		ws.Active.Set(key)
+		return
+	}
+	kind := ""
+	if agent == protocol.AgentPi {
+		kind = string(protocol.TerminalKindPi)
+	}
 	ts := &TerminalViewState{
-		Key:        termKeySession(sid),
+		Key:        key,
 		SessionID:  sid,
 		SessionPTY: true,
+		Kind:       kind,
 		Cwd:        cwd,
 		Emu:        termemu.New(120, 40),
 		InputLine:  ui.NewSignal(""),
@@ -293,7 +307,11 @@ func (a *App) seedAgySessionPTY(ws *TerminalWorkspace, sid, cwd string) {
 		Cols:       120,
 		Rows:       40,
 	}
-	ws.Tabs.Set([]*TerminalViewState{ts})
+	tabs := ws.Tabs.Peek()
+	next := make([]*TerminalViewState, 0, len(tabs)+1)
+	next = append(next, ts)
+	next = append(next, tabs...)
+	ws.Tabs.Set(next)
 	ws.Active.Set(ts.Key)
 }
 
@@ -1362,7 +1380,9 @@ func (a *App) terminalContextStrip(id string, ws *TerminalWorkspace) {
 			s.Padding(0, 10), s.Background(chromeColor),
 			s.BorderWidth(s.Pad(0, 0, 1, 0)), s.BorderColor(borderColor)).Children(func() {
 			kind := T("Workspace Shell")
-			if ts != nil && ts.SessionPTY {
+			if ts != nil && ts.SessionPTY && ts.Kind == string(protocol.TerminalKindPi) {
+				kind = T("Pi session PTY")
+			} else if ts != nil && ts.SessionPTY {
 				kind = T("agy session PTY")
 			} else if ts != nil && ts.Kind == string(protocol.TerminalKindPi) {
 				kind = T("Pi")
@@ -1507,6 +1527,9 @@ func terminalTabName(ws *TerminalWorkspace, ts *TerminalViewState) string {
 		return "Shell"
 	}
 	if ts.SessionPTY {
+		if ts.Kind == string(protocol.TerminalKindPi) {
+			return T("Pi PTY")
+		}
 		return "agy PTY"
 	}
 	if ts.Kind == string(protocol.TerminalKindPi) {

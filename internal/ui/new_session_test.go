@@ -92,6 +92,30 @@ func TestNewSessionAgySelectionNeverClosesDialog(t *testing.T) {
 	}
 }
 
+func TestNewSessionManualApprovalsOnlyApplyToAgy(t *testing.T) {
+	a, m, tt := seedNewSessionApp(t, 1280, 800)
+	openNewSessionAt(t, tt, false)
+	waitUI(t, tt, func() bool {
+		return a.newSessDlg.Peek() && textsHave(tt, "Pi approval prompts are handled in Terminal; manual approvals apply to agy sessions.")
+	})
+	if textsHave(tt, "Manual approvals") {
+		t.Fatal("Pi new-session dialog exposed Amate manual approvals")
+	}
+
+	click(t, tt, "New session agent: agy")
+	waitUI(t, tt, func() bool { return textsHave(tt, "Manual approvals") })
+	click(t, tt, "Manual approvals")
+	click(t, tt, "New session agent: pi")
+	waitUI(t, tt, func() bool {
+		return textsHave(tt, "Pi approval prompts are handled in Terminal; manual approvals apply to agy sessions.") && !textsHave(tt, "Manual approvals")
+	})
+	click(t, tt, "Create session")
+	waitUI(t, tt, func() bool { return createCount(m) == 1 && !a.newSessDlg.Peek() })
+	if req := createRequests(m)[0]; req.Agent != protocol.AgentPi || req.ApprovalMode != "" {
+		t.Fatalf("Pi create request carried Amate approval mode: %+v", req)
+	}
+}
+
 // A failed agy creation keeps the modal open with its drafts intact,
 // shows a persistent error through refreshes, blocks duplicate submits
 // while busy, and succeeds on retry.

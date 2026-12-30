@@ -1,7 +1,7 @@
 //go:build !android && !ios
 
 // Command amated is the headless Amate daemon. It runs on a headless
-// host, manages agent sessions (pi RPC, agy PTY) and serves the
+// host, manages agent sessions (Pi PTY+JSONL, agy PTY+hooks) and serves the
 // HTTP/SSE API described in .trellis/spec/protocol.md.
 package main
 

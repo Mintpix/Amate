@@ -52,6 +52,9 @@ type handoffPlan struct {
 }
 
 func defaultHandoffPrepare(ctx context.Context, req handoffRequest) (handoffPlan, error) {
+	if req.Direction == HandoffToChat && req.Agent == protocol.AgentPi {
+		return handoffPlan{Reuse: true}, nil
+	}
 	if req.Direction == HandoffToChat {
 		screen := strings.TrimSpace(req.Screen)
 		if screen == "" {
@@ -72,19 +75,16 @@ func defaultHandoffPrepare(ctx context.Context, req handoffRequest) (handoffPlan
 		b.WriteString(strings.Join(lines, "\n"))
 		return handoffPlan{Draft: b.String()}, nil
 	}
+	if req.Agent == protocol.AgentAgy || req.Agent == protocol.AgentPi {
+		return handoffPlan{SeedSession: true}, nil
+	}
 	if req.HasTerminal {
 		return handoffPlan{Reuse: true}, nil
-	}
-	if req.Agent == protocol.AgentAgy {
-		return handoffPlan{SeedSession: true}, nil
 	}
 	if req.Backend == nil {
 		return handoffPlan{}, errors.New("no connection to open a terminal")
 	}
 	kind := protocol.TerminalKindShell
-	if req.Agent == protocol.AgentPi {
-		kind = protocol.TerminalKindPi
-	}
 	termReq := protocol.CreateTerminalRequest{
 		SessionID: req.SessionID, Kind: kind, Cwd: req.Cwd, Cols: 120, Rows: 40,
 	}
@@ -224,20 +224,27 @@ func (a *App) finishHandoff(token, gen int, snap *handoffSnapshot, plan handoffP
 	ws := a.terminalWorkspace(snap.sessionID)
 	switch dir {
 	case HandoffToChat:
-		draft := plan.Draft
-		if existing := strings.TrimSpace(snap.composer); existing != "" {
-			draft = existing + "\n\n" + draft
+		if plan.Reuse {
+			a.composer.Set(snap.composer)
+			a.pendingImages.Set(append([]protocol.ImageAttachment(nil), snap.pendingImages...))
+		} else {
+			draft := plan.Draft
+			if existing := strings.TrimSpace(snap.composer); existing != "" {
+				draft = existing + "\n\n" + draft
+			}
+			a.composer.Set(draft)
 		}
 		ws.Mode.Set(0)
 		a.closeWorkspaceTerminalFind(snap.sessionID)
-		a.composer.Set(draft)
 	case HandoffToTerminal:
-		if plan.SeedSession && len(ws.Tabs.Peek()) == 0 {
+		if plan.SeedSession && ws.find(termKeySession(snap.sessionID)) == nil {
 			cwd := ""
+			var agent protocol.AgentKind
 			if th := a.threads[snap.sessionID]; th != nil {
 				cwd = th.Info.Cwd
+				agent = th.Info.Agent
 			}
-			a.seedAgySessionPTY(ws, snap.sessionID, cwd)
+			a.seedSessionPTY(ws, snap.sessionID, cwd, agent)
 		}
 		if plan.Terminal != nil {
 			a.addTerminalTab(ws, snap.sessionID, *plan.Terminal)

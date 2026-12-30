@@ -219,12 +219,12 @@ assert(resumed.status === 200, `resume HTTP ${resumed.status} ${resumed.text}`);
 assert(resumed.data?.status === "idle", `resume status idle (${resumed.data?.status})`);
 
 const piProcs = await waitFor(() => {
-  const p = globalThis.Bun.spawnSync(["pgrep", "-af", `pi --mode rpc --session-id ${id}`]);
+  const p = globalThis.Bun.spawnSync(["pgrep", "-af", `pi --session-id ${id}`]);
   const txt = p.stdout.toString();
   return txt.includes(id) ? txt.trim() : null;
 }, 5000, "pi child with stable session id");
 console.log("pi child:", piProcs.split("\n")[0]);
-assert(piProcs.includes(`--mode rpc --session-id ${id}`), "resumed pi launched with stable --session-id");
+assert(piProcs.includes(`--session-id ${id}`), "resumed interactive pi PTY launched with stable --session-id");
 
 const eventsAfter = await api(base2, `/api/v1/sessions/${id}/events?after_seq=0`);
 assert(eventsAfter.status === 200 && eventsAfter.data.events.some((e: any) => JSON.stringify(e).includes("MODEL-CONFIRMED-node8")),
@@ -238,7 +238,7 @@ await collect(d2, "daemon2");
 await sleep(600);
 assert(!existsSync(join(dataDir, "daemon.lease")), "daemon.lease removed after graceful shutdown");
 assert(existsSync(join(dataDir, "daemon.lock")), "daemon.lock remains as the permanent lock inode");
-const remaining = globalThis.Bun.spawnSync(["pgrep", "-af", `pi --mode rpc --session-id ${id}`]).stdout.toString().trim();
+const remaining = globalThis.Bun.spawnSync(["pgrep", "-af", `pi --session-id ${id}`]).stdout.toString().trim();
 assert(!remaining.includes(id), "pi child from resumed session exited on daemon shutdown");
 
 // Re-acquiring the same data dir after graceful shutdown proves the OS lock

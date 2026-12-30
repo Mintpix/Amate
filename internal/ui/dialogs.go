@@ -193,7 +193,13 @@ func (a *App) newSessionFields() {
 		segmentControl(a.newAgentSel, []string{"pi", "agy"},
 			[]string{"New session agent: pi", "New session agent: agy"},
 			"New session agent", false)
-		ui.Switch(a.newManualAppr, T("Manual approvals"))
+		ui.Show(func() bool { return a.newAgentSel.Get() == 1 }, func() {
+			ui.Switch(a.newManualAppr, T("Manual approvals"))
+		})
+		ui.Show(func() bool { return a.newAgentSel.Get() == 0 }, func() {
+			ui.Text(T("Pi approval prompts are handled in Terminal; manual approvals apply to agy sessions.")).
+				Style(smallMuted)
+		})
 	})
 }
 

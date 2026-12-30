@@ -19,10 +19,8 @@ var fullShotEventsRuntime = []protocol.Event{
 	{Seq: 601, SessionID: "s-1", Type: protocol.EventStatusChanged,
 		Status: protocol.StatusError, Detail: "pi process exited"},
 	{Seq: 602, SessionID: "s-1", Type: protocol.EventTurnError, IsError: true,
-		Detail: "pi exited: exit status 7\ncommand: /home/pixel/.local/bin/pi --mode rpc\n" +
+		Detail: "pi exited: exit status 7\ncommand: /home/pixel/.local/bin/pi --session-id s-1\n" +
 			"stderr:\nfatal: missing API key for provider deepseek\n" +
-			"  at startSession (/opt/pi/dist/cli.js:1421:11)\n" +
-			"  at async runRpc (/opt/pi/dist/cli.js:214:5)\n" +
 			"Resolved binary and argv are shown above; fix credentials or the override in Settings → Agents."},
 }
 

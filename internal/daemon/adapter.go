@@ -47,8 +47,8 @@ type SessionRuntime interface {
 	Close(ctx context.Context) error
 }
 
-// ImagePromptRuntime is implemented by runtimes that accept image
-// blocks alongside a prompt (pi RPC).
+// ImagePromptRuntime is implemented by runtimes that accept image blocks
+// alongside a prompt.
 type ImagePromptRuntime interface {
 	SendPromptImages(ctx context.Context, message string, steer bool, images []protocol.ImageAttachment) error
 }

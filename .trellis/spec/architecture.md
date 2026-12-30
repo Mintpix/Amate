@@ -19,10 +19,9 @@
    - **网络**：局域网直连 HTTP + SSE/WebSocket，可选 Bearer 令牌。
      **没有二维码组件，没有 E2EE 中继。**
 2. **代理集成（零 ACP，零封禁风险）**：
-   - **`pi`**：原生 `pi --mode rpc`（stdin/stdout 上严格的 LF 分隔
-     JSONL；支持 `prompt`、`steer`、`follow_up`、`abort`、
-     `get_state`、`extension_ui_request`/`extension_ui_response`、
-     `agent_settled`）。
+   - **`pi`**：每个会话单一交互式 PTY 进程（`pi --session-id <id>`）；
+     Chat 文本写入同一 PTY，原生 JSONL transcript 尾随器按 message ID 去重并
+     映射聊天事件。聊天/终端切换不停止或重启 Pi；独立 `+ Shell` 不参与该会话。
    - **`agy`**：真实 PTY（Unix `creack/pty` / Windows 纯 Go ConPTY，
      `//go:build !android && !ios`）运行未修改的
      官方 `agy` 二进制 + 自定义 `amate hook`（桌面 Local 显式使用
@@ -71,9 +70,10 @@
      `daemon.lease`）；生产入口拒绝在未获得独占权时启动，持有者启动时
      reconcile 崩溃遗留会话，关闭时先等待在途写入再释放 lease，避免
      多守护进程互相覆盖元数据；详情见 `.trellis/spec/protocol.md`。
-   - `agy` 通过会话 PTY 路由挂接其现有实时 PTY；`pi` 使用由
-     `session_id` 关联的独立 shell 终端。客户端按会话呈现聊天/终端，
-     在桌面/平板和手机抽屉上提供完整 Git 与工作区文件检查器。
+   - `agy` 与 Pi 都通过会话 PTY 路由暴露各自的唯一实时代理进程；Pi Chat 输入
+     也进入同一 PTY，JSONL 尾随器将原生消息映射到统一事件流。独立 `+ Shell`
+     仍由 TerminalHub 创建普通 shell。客户端按会话呈现聊天/终端，在桌面/平板和
+     手机抽屉上提供完整 Git 与工作区文件检查器。
    - 客户端层面向 MyGo v1：`internal/ui` 使用信号、
      `Show`/`For`/`DynamicOn` 和 `Context.Post`，而非 1.0 之前的
      逐帧 `*ui.Context` API。`main.go` 通过

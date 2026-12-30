@@ -13,6 +13,7 @@
 | `internal/version/version.go` | `const Number = "X.Y.Z"`（`cmd/amate` 的 `version` 与 `internal/mcp` 的 `ServerVersion` 均引用它，UI About 同源） |
 | `scoop/amate.json` | `"version": "X.Y.Z"` 与 64bit `url` 中的 `vX.Y.Z`；`hash` 按第 5 步回填 |
 | `.trellis/spec/cli.md` | 示例中的 `serverInfo` 版本号 |
+| `.trellis/spec/ui.md` | About 页面显示的应用版本号 |
 
 ## 2. 门禁（全部退出码为 0 才可打 tag）
 

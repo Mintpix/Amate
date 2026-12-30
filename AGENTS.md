@@ -14,8 +14,8 @@ Amate 将无头宿主守护进程（`amated`）与单代码库 MyGo 客户端配
 ## 架构
 
 - `amated`（`cmd/amated`）——宿主上的纯 Go 无头守护进程。
-  M1：`/healthz` + 完整 `/api/v1` 会话 API（pi RPC、agy PTY+hooks、
-  SSE 流、审批、需要你、等待、差异、简报）。
+  M1：`/healthz` + 完整 `/api/v1` 会话 API（Pi 交互 PTY+JSONL、agy
+  PTY+hooks、SSE 流、审批、需要你、等待、差异、简报）。
 - `amate` CLI（`cmd/amate`）——`version`、`doctor`、`hook`（agy
   hook 转发器：stdin JSON → `POST /api/v1/hooks/agy` → stdout JSON；
   始终以 0 退出，PreToolUse 失败会打印显式拒绝，因为 agy 在非零退出时
@@ -36,10 +36,10 @@ Amate 将无头宿主守护进程（`amated`）与单代码库 MyGo 客户端配
   `SessionThread` 事件状态机（`state.go`）、`Backend` 接口和响应式
   视图：宽屏桌面/平板分栏（侧栏 + 聊天 + 检查器）与窄屏手机（顶栏 +
   `mobile.Drawer`/`mobile.Sheet`），按视口宽度切换
-  （`internal/ui.Wide`，断点 720 DIP）。实时聊天/终端工作区会挂接
-  agy 的会话 PTY 或 pi 会话默认的交互式 Pi 终端（daemon 受限
-  `Kind=pi`，不在终端中复用 RPC `--session-id`）；Windows 上 agy 与
-  独立终端统一使用纯 Go ConPTY（`CGO_ENABLED=0`），带真实交互输入、Ctrl+C 与
+  （`internal/ui.Wide`，断点 720 DIP）。实时聊天/终端工作区挂接
+  agy 或 Pi 会话自己的单一活体 PTY；Pi Chat 文本也写入该 PTY，消息由原生
+  JSONL 尾随器同步，切换视图不重启进程。`+ Shell` 仍创建独立普通 shell；
+  Windows 上 agy、Pi 与独立终端统一使用纯 Go ConPTY（`CGO_ENABLED=0`），带真实交互输入、Ctrl+C 与
   resize；GUI 拉起的 `pi`/`git` 子进程使用 `CREATE_NO_WINDOW`。桌面在
   真实窗口激活时使用 MyGo 的 libghostty-vt 插件，而 Android/iOS 和
   无头测试使用纯 Go `internal/termemu` 渲染器。Git 与工作区文件检查器
@@ -56,7 +56,8 @@ Amate 将无头宿主守护进程（`amated`）与单代码库 MyGo 客户端配
   `.agents/hooks.json`（关闭时移除），`amate hook` 转发器把每个事件
   转发到 `POST /api/v1/hooks/agy`。守护进程把
   `transcript_full.jsonl` 转发到客户端原生聊天 UI。
-- `pi` 会话使用 pi 原生 `--mode rpc`。
+- `pi` 会话只运行一个以 `--session-id <id>` 启动的交互式 PTY；Chat
+  文本写入该进程，原生 JSONL 尾随器输出聊天事件，切换视图不重启进程。
 - 客户端把每个会话的统一事件流呈现为原生聊天：流式 Markdown、可折叠
   思考/工具卡片、内联审批、需要你收件箱、差异/简报检查器，以及 agy
   PTY 回退。没有额外代理后端，没有 Team/Swarm/Army 编排，没有 ACP，
