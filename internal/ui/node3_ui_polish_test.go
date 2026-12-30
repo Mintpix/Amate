@@ -25,7 +25,7 @@ func TestNode3PhoneWorkspaceActionsAndSingleCreationEntry(t *testing.T) {
 		return textsHave(tt, "Workspace: amate") && textsHave(tt, "Sessions (1)")
 	})
 	tt.Frame()
-	if n := countExactText(tt, "+ New Workspace"); n != 1 {
+	if n := countExactText(tt, "+ New"); n != 1 {
 		t.Fatalf("phone drawer has %d New Workspace entries, want 1: %v", n, tt.Texts())
 	}
 	if n := countExactText(tt, "New session"); n != 1 {

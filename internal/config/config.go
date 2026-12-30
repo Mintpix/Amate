@@ -230,17 +230,21 @@ type Config struct {
 const (
 	ThemeGraphite = "graphite"
 	ThemeMidnight = "midnight"
-	ThemeDusk     = "dusk"
-	ThemeAmber    = "amber"
+	ThemeDusk     = "dusk"  // legacy alias for ThemeMidnight
+	ThemeAmber    = "amber" // legacy alias for ThemeGraphite
 	ThemePaper    = "paper"
+	ThemeLatte    = "latte"
 )
 
 var legacyThemeKeys = map[string]string{
 	"dark":             ThemeGraphite,
 	"github-dark":      ThemeGraphite,
 	"tokyo-night":      ThemeMidnight,
-	"catppuccin-mocha": ThemeDusk,
-	"gruvbox-dark":     ThemeAmber,
+	"dusk":             ThemeMidnight,
+	"catppuccin-mocha": ThemeMidnight,
+	"amber":            ThemeGraphite,
+	"gruvbox-dark":     ThemeGraphite,
+	"catppuccin-latte": ThemeLatte,
 	"light":            ThemePaper,
 	"github-light":     ThemePaper,
 }
@@ -250,7 +254,7 @@ func canonicalTheme(theme string) string {
 		return mapped
 	}
 	switch theme {
-	case ThemeGraphite, ThemeMidnight, ThemeDusk, ThemeAmber, ThemePaper:
+	case ThemeGraphite, ThemeMidnight, ThemePaper, ThemeLatte:
 		return theme
 	}
 	return ThemeGraphite
@@ -553,7 +557,7 @@ func (s *Store) SetTheme(theme string) error {
 	canonical, ok := legacyThemeKeys[theme]
 	if !ok {
 		switch theme {
-		case ThemeGraphite, ThemeMidnight, ThemeDusk, ThemeAmber, ThemePaper:
+		case ThemeGraphite, ThemeMidnight, ThemePaper, ThemeLatte:
 			canonical = theme
 		default:
 			return fmt.Errorf("unknown theme %q", theme)

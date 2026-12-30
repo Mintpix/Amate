@@ -16,8 +16,17 @@ import (
 // sidebarPane is the left column's surface.
 func (a *App) sidebarPane() {
 	ui.Column().Style(chromeFill).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(38), s.Align(s.Center), s.Gap(8),
+			s.Padding(0, 12), s.BorderWidth(s.Pad(0, 0, 1, 0)),
+			s.BorderColor(borderColor)).Children(func() {
+			ui.Icon(iconPty).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.Accent))
+			ui.Text("Amate").Style(s.FontSize(14), s.FontWeight(s.Medium),
+				s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+			iconButton(iconPanelLeftClose, "Toggle sidebar").Tooltip(T("Toggle sidebar")).
+				OnClick(func() { a.leftOpen.Set(false) })
+		})
 		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(4, 4), s.Gap(2)).Children(a.sidebarContent)
+			ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12), s.Gap(8)).Children(a.sidebarContent)
 		})
 		a.sidebarFooter()
 	})
@@ -60,8 +69,8 @@ func (a *App) workspacePaneDefault() {
 
 // sidebarFooter is the compact bottom strip: status + theme + settings.
 func (a *App) sidebarFooter() {
-	ui.Row().Style(s.Width(s.Fill), s.Height(36), s.Align(s.Center), s.Gap(2),
-		s.Padding(0, 4),
+	ui.Row().Style(s.Width(s.Fill), s.Height(40), s.Align(s.Center), s.Gap(2),
+		s.Padding(0, 12),
 		s.BorderWidth(s.Pad(1, 0, 0, 0)), s.BorderColor(borderColor)).Children(func() {
 		ui.Text(func() string {
 			return a.connectionStatusText()
@@ -96,7 +105,7 @@ func (a *App) sidebarFooter() {
 // theme's readable muted color, with a trailing action.
 func (a *App) sectionHeader(label func() string, trailing func()) {
 	ui.Row().Style(s.Width(s.Fill), s.Height(36), s.Align(s.Center),
-		s.Padding(0, 4), s.Gap(4)).Children(func() {
+		s.Padding(0, 8), s.Gap(8)).Children(func() {
 		ui.Text(label).Style(s.FontSize(12), s.FontWeight(s.Semibold),
 			s.TextColor(s.Palette.TextMuted),
 			s.Grow(1), s.SingleLine(true))
@@ -170,7 +179,7 @@ func (a *App) sidebarHostArea() {
 }
 
 func (a *App) sidebarContent() {
-	ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 		a.sidebarQuickEntries()
 		a.sidebarHostArea()
 		ui.Show(func() bool { return a.sessionsErr.Get() != "" }, func() {
@@ -197,7 +206,7 @@ func (a *App) sidebarContent() {
 		ui.Show(a.sidebarGrouped.Get, func() {
 			a.sectionHeader(func() string { return T("Workspaces") }, func() {
 				ui.Row().Style(s.Gap(2), s.Align(s.Center)).Children(func() {
-					ghostPillButtonNamed("New Workspace", "+ New Workspace").
+					ghostPillButtonNamed("New Workspace", "+ New").Tooltip(T("New Workspace")).
 						OnClick(a.openWorkspaceDialog)
 					a.phoneNewSessionButton()
 				})
@@ -332,7 +341,7 @@ func (a *App) workspacesSection() {
 						owned[i] = append(owned[i], si)
 					}
 				}
-				ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 					for i, w := range ws {
 						a.workspaceGroup(w, owned[i])
 					}
@@ -455,24 +464,31 @@ func (a *App) workspaceMeta(sessions []protocol.SessionInfo) (branch, meta strin
 func (a *App) workspaceGroup(w config.WorkspaceConfig, sessions []protocol.SessionInfo) {
 	name := workspaceDisplayName(w)
 	_, meta := a.workspaceMeta(sessions)
-	hovered := ui.NewSignal(false)
-	manageActions := func(narrow bool) {
-		btn := func(ic *ui.SVG, label, tip string) ui.Element {
-			if narrow {
-				return ghostIconButtonNarrow(ic, label).Tooltip(tip)
-			}
-			return iconButton(ic, label).Tooltip(tip)
-		}
+	manageActions := func() {
 		pinLabel := Tf("Pin workspace %s", name)
 		if w.Pinned {
 			pinLabel = Tf("Unpin workspace %s", name)
 		}
-		btn(iconCheck, pinLabel, pinLabel).
+		ghostIconButtonNarrow(iconCheck, pinLabel).Tooltip(pinLabel).
 			OnClick(func() { a.toggleWorkspacePinned(w) })
-		btn(iconFolder, Tf("Open workspace %s in external app", name), T("Open in")).
-			OnClick(func() { a.openWorkspaceIn(w) })
-		btn(iconEdit, Tf("Rename workspace %s", name), T("Rename workspace")).
-			OnClick(func() { a.openRenameWorkspace(w) })
+		ghostIconButtonNarrow(iconFolder, Tf("Open workspace %s in external app", name)).
+			Tooltip(T("Open in")).OnClick(func() { a.openWorkspaceIn(w) })
+		ghostIconButtonNarrow(iconEdit, Tf("Rename workspace %s", name)).
+			Tooltip(T("Rename workspace")).OnClick(func() { a.openRenameWorkspace(w) })
+	}
+	workspaceActionsMenu := func() {
+		label := Tf("Workspace actions for %s", name)
+		ghostIconButton(iconMore, label).Tooltip(label).PopoverMenuButton(func(m *ui.Menu) {
+			pinLabel := Tf("Pin workspace %s", name)
+			if w.Pinned {
+				pinLabel = Tf("Unpin workspace %s", name)
+			}
+			m.Item(pinLabel).OnClick(func() { a.toggleWorkspacePinned(w) })
+			m.Item(Tf("Open workspace %s in external app", name)).
+				OnClick(func() { a.openWorkspaceIn(w) })
+			m.Item(Tf("Rename workspace %s", name)).
+				OnClick(func() { a.openRenameWorkspace(w) })
+		})
 	}
 	primaryActions := func() {
 		ui.Dynamic(func() {
@@ -491,11 +507,11 @@ func (a *App) workspaceGroup(w config.WorkspaceConfig, sessions []protocol.Sessi
 				OnClick(func() { a.removeWorkspace(w) })
 		})
 	}
-	ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-		ui.Row().OnHover(hovered.Set).Style(s.Width(s.Fill), s.Gap(4), s.Align(s.Center), s.Height(44),
-			s.Padding(0, 4), s.Radius(6), s.Hover(s.Background(hoverColor)), microMotion()).Group().Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Height(44),
+			s.Padding(0, 4), s.Radius(8), s.Hover(s.Background(hoverColor)), microMotion()).Group().Children(func() {
 			ui.Row().Style(s.Of(
-				s.Grow(1), s.Justify(s.Start), s.Align(s.Center), s.Gap(4), s.Padding(0, 4),
+				s.Grow(1), s.Justify(s.Start), s.Align(s.Center), s.Gap(6), s.Padding(0, 4),
 				s.Height(44), s.MinWidth(0))).Group().OnClick(func() { a.toggleWorkspaceCollapsed(w) }).
 				Children(func() {
 					if w.Collapsed {
@@ -518,24 +534,13 @@ func (a *App) workspaceGroup(w config.WorkspaceConfig, sessions []protocol.Sessi
 							s.SingleLine(true), s.Ellipsis("…"))
 					})
 				})
+			ui.Show(func() bool { return !a.narrowViewport() }, workspaceActionsMenu)
 			primaryActions()
-			ui.Show(func() bool { return !a.narrowViewport() }, func() {
-				ui.Row().IgnoreInput(func() bool { return !hovered.Get() }).
-					Style(s.Of(s.Align(s.Center), s.Dynamic(func() s.Attr {
-						if hovered.Get() {
-							return s.Opacity(1)
-						}
-						return s.Opacity(0)
-					}), s.Position(s.Absolute), s.Right(64), s.Top(8),
-						s.Radius(6), s.Background(chromeColor))).Group().Children(func() {
-					manageActions(false)
-				})
-			})
 		})
 		ui.Show(func() bool { return a.narrowViewport() && !w.Collapsed }, func() {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(2), s.Align(s.Center),
 				s.Justify(s.End), s.Padding(0, 4, 2, 4)).Children(func() {
-				manageActions(true)
+				manageActions()
 			})
 		})
 		if w.Collapsed {
@@ -597,19 +602,20 @@ func (a *App) sessionRow(si protocol.SessionInfo, nested bool) {
 }
 
 func (a *App) sessionRowStyle(active, showSub func() bool, nested bool) s.Attr {
-	leftPad := float32(8)
+	leftPad := float32(10)
 	if nested {
-		leftPad = 18
+		leftPad = 20
 	}
 	return s.Of(s.Position(s.Relative), s.Dynamic(func() s.Attr {
 		height := a.densitySize(32, 28)
 		if showSub() {
 			height = a.densitySize(44, 36)
 		}
-		base := s.Of(s.Gap(6), s.Align(s.Center), s.Padding(0, 8, 0, leftPad),
-			s.Height(height), s.Radius(6), s.Hover(s.Background(hoverColor)), microMotion())
+		base := s.Of(s.Gap(8), s.Align(s.Center), s.Padding(0, 10, 0, leftPad),
+			s.Height(height), s.Radius(8), s.Hover(s.Background(hoverColor)), microMotion())
 		if active() {
-			return s.Of(base, s.Background(selectedColor), s.TextColor(s.Palette.Text))
+			return s.Of(base, s.Background(accentSoftColor), s.TextColor(s.Palette.Text),
+				s.FontWeight(s.Medium))
 		}
 		return base
 	}))

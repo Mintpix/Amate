@@ -184,13 +184,7 @@ func (a *App) paletteActions() []paletteItem {
 					a.openNewSessionDialogAt(cwd)
 				}),
 			paletteAction("toggle-inspector", "Toggle inspector", "Show or hide the side pane",
-				"Action", "right sidebar panel", func() {
-					if a.inspector.Peek() == paneNone {
-						a.openPane(paneGit)
-						return
-					}
-					a.inspector.Set(paneNone)
-				}),
+				"Action", "right sidebar panel", a.toggleInspector),
 		)
 		for _, p := range []inspectorPane{paneFiles, paneGit, paneDiff, paneBrief} {
 			pane := p

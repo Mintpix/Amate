@@ -256,8 +256,17 @@ func (a *App) newSessionDialog() {
 func mobileDrawer(a *App) {
 	mobile.Drawer(a.drawerOpen, mobile.DrawerOptions{}, func() {
 		ui.Column().Style(fillStyle, s.Background(chromeColor)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Height(44), s.Align(s.Center), s.Gap(8),
+				s.Padding(0, 12), s.BorderWidth(s.Pad(0, 0, 1, 0)),
+				s.BorderColor(borderColor)).Children(func() {
+				ui.Icon(iconPty).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.Accent))
+				ui.Text("Amate").Style(s.FontSize(14), s.FontWeight(s.Medium),
+					s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+				ghostIconButtonNarrow(iconPanelLeftClose, "Close").Tooltip(T("Close")).
+					OnClick(func() { a.drawerOpen.Set(false) })
+			})
 			ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
-				ui.Column().Style(s.Width(s.Fill), s.Padding(4)).Children(a.sidebarContent)
+				ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12), s.Gap(8)).Children(a.sidebarContent)
 			})
 			a.sidebarFooter()
 		})

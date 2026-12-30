@@ -39,6 +39,41 @@ func TestStoreRoundTrip(t *testing.T) {
 	}
 }
 
+func TestLegacyThemeKeysNormalizeWithoutError(t *testing.T) {
+	cases := []struct {
+		key  string
+		want string
+	}{
+		{"dark", ThemeGraphite}, {"github-dark", ThemeGraphite},
+		{"amber", ThemeGraphite}, {"gruvbox-dark", ThemeGraphite},
+		{"dusk", ThemeMidnight}, {"catppuccin-mocha", ThemeMidnight}, {"tokyo-night", ThemeMidnight},
+		{"light", ThemePaper}, {"github-light", ThemePaper},
+		{"catppuccin-latte", ThemeLatte},
+	}
+	for _, tc := range cases {
+		t.Run(tc.key, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.json")
+			data, err := json.Marshal(Config{Theme: tc.key})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			store := OpenPath(path)
+			if got := store.Theme(); got != tc.want {
+				t.Fatalf("loaded %q as %q, want %q", tc.key, got, tc.want)
+			}
+			if err := store.SetTheme(tc.key); err != nil {
+				t.Fatalf("SetTheme(%q): %v", tc.key, err)
+			}
+			if got := OpenPath(path).Theme(); got != tc.want {
+				t.Fatalf("persisted %q as %q, want %q", tc.key, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestWorkspacesPersist(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	s := OpenPath(path)

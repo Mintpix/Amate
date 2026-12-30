@@ -80,6 +80,7 @@ func TestWorkspacePinRenameAndOpenIn(t *testing.T) {
 	m.mu.Unlock()
 
 	hover(t, tt, "Workspace: amate")
+	click(t, tt, "Workspace actions for amate")
 	click(t, tt, "Pin workspace amate")
 	waitUI(t, tt, func() bool {
 		for _, w := range store.Workspaces() {
@@ -91,6 +92,7 @@ func TestWorkspacePinRenameAndOpenIn(t *testing.T) {
 	})
 
 	hover(t, tt, "Workspace: docs")
+	click(t, tt, "Workspace actions for docs")
 	click(t, tt, "Rename workspace docs")
 	waitUI(t, tt, func() bool { return a.wsRenameOpen.Peek() })
 	typeInto(t, tt, "Workspace name", "Documents")
@@ -101,6 +103,7 @@ func TestWorkspacePinRenameAndOpenIn(t *testing.T) {
 	})
 
 	hover(t, tt, "Workspace: Documents")
+	click(t, tt, "Workspace actions for Documents")
 	click(t, tt, "Open workspace Documents in external app")
 	waitUI(t, tt, func() bool {
 		return a.wsOpenInOpen.Peek() && textsHave(tt, "VS Code")

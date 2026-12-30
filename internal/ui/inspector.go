@@ -47,8 +47,8 @@ func (a *App) inspectorPane() {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0),
 		s.Background(chromeColor),
 		s.BorderWidth(s.Pad(0, 0, 0, 1)), s.BorderColor(borderColor)).Children(func() {
-		// Viewer header: pane icon + name, refresh and close.
-		ui.Row().Style(paneHeaderStyle).Children(func() {
+		// Viewer header: pane icon + name, refresh and collapse.
+		ui.Row().Style(s.Of(paneHeaderStyle, s.Height(38), s.Padding(0, 12), s.Gap(8))).Children(func() {
 			ui.Dynamic(func() {
 				ui.Icon(paneIcon(a.inspector.Get())).Style(s.Width(14), s.Height(14),
 					s.TextColor(s.Palette.TextMuted))
@@ -58,8 +58,8 @@ func (a *App) inspectorPane() {
 			a.inspectorHeaderMeta(a.inspector.Get, false)
 			iconButton(iconRefresh, "Reload pane").Tooltip(T("Reload")).
 				OnClick(func() { a.loadPane(a.inspector.Peek()) })
-			iconButton(iconClose, "Close pane").Tooltip(T("Close")).
-				OnClick(func() { a.inspector.Set(paneNone) })
+			iconButton(iconPanelRightClose, "Toggle inspector").Tooltip(T("Toggle inspector")).
+				OnClick(a.toggleInspector)
 		})
 		ui.ScrollView().Label(T("Inspector content")).Style(s.Grow(1), s.Padding(10)).Children(func() {
 			// Rebind on session AND pane so a session switch remounts

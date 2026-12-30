@@ -34,6 +34,22 @@ func (a *App) openPane(p inspectorPane) chan struct{} {
 	return a.loadPane(p)
 }
 
+func (a *App) toggleInspector() {
+	layout := a.paneLayout.Peek()
+	current := a.inspector.Peek()
+	if current != paneNone && !a.layoutHasPane(layout, current) {
+		a.inspector.Set(paneNone)
+		return
+	}
+	for _, p := range []inspectorPane{paneGit, paneFiles, paneDiff, paneBrief, panePTY} {
+		if a.layoutHasPane(layout, p) || !a.paneValidFor(p) {
+			continue
+		}
+		a.openPane(p)
+		return
+	}
+}
+
 func (a *App) openSheet(p inspectorPane) chan struct{} {
 	done := make(chan struct{})
 	if !a.paneValidFor(p) {

@@ -106,20 +106,36 @@ popover、segment track 与 chrome 不在 20 色槽位中：它们由
 白色激活 pill 在 raised 卡片中仍有清楚的内凹/抬起关系。所有 Dialog
 面板使用统一 1 DIP `borderColor` 边线与浮层阴影。Inspector 卡统一
 10×12 DIP 内边距和 12 DIP 半粗分区标题，1 DIP 分隔线不叠加额外卡框。
+Round 8 当前主题集合为 graphite（默认暗色）、midnight（暗色）、paper
+（亮色）与 latte（亮色，显示名 Catppuccin Latte）。Latte 的精确令牌为：
+`Bg #eff1f5`、`Chrome #e6e9ef`、`Raised #f5f7fa`、`Popover #ffffff`、
+`SegmentTrack #dce0e8`、`Text #4c4f69`、`Muted #55586e`、`Accent #1758c6`、
+`AccentHover #1e66f5`、`AccentPressed #1348a3`、`AccentText #ffffff`、
+`Danger #c20f39`、`Success #2a6f20`、`Warning #805000`、`TerminalBg #1e2030`、
+`TerminalFg #cdd6f4`。所有 Latte 文字、链接/图标前景、状态色和按钮前景
+在浅色表面均通过至少 4.5:1 的实测对比度门槛；选中与边界洗色分别使用
+`#1758c64d`、`#4c4f690f`、`#4c4f6917`、`#4c4f691f`、`#4c4f6930`、
+焦点 `#55586e` 与滚动条 `#4c4f6940`。旧键 dusk/catppuccin-mocha 映射到
+midnight，amber/gruvbox-dark 映射到 graphite，catppuccin-latte 映射到
+latte，dark/github-dark 映射到 graphite，tokyo-night 映射到 midnight，
+light/github-light 映射到 paper。
 
 ## 3. 几何与间距
 
 | 部位 | 值 |
 | --- | --- |
 | 默认窗口 | 1280×720 DIP |
-| 标题栏 | 38 DIP |
-| 左侧栏宽 | 初始 248，范围 180–360，可折叠隐藏 |
-| 右侧检查器宽 | 初始 320，范围 220–480 |
+| 标题栏 | 36 DIP |
+| 左侧栏宽 | 初始 240，范围 150–360，可折叠隐藏 |
+| 右侧检查器宽 | 初始 320，范围 200–480 |
+| 左侧栏 header / footer | 38 / 40 DIP，水平内边距各 12 DIP |
+| 手机 Drawer header | 44 DIP，滚动内容内边距 10×12 DIP |
+| 右侧检查器 header | 38 DIP，水平内边距 12 DIP |
 | 右侧图标轨道 | 40 DIP |
-| 侧栏行高 | 单行 32、双行 44；分区标题 36；行间 gap 4 |
+| 侧栏行高 | 单行 32、双行 44（compact 为 28/36）；分区标题 36；工作区组间 gap 8、组头与子行 gap 3 |
 | Files 树行 | 桌面 28 DIP；手机最小 36 DIP |
 | Changes 列表行 | 28 DIP |
-| 检查器/Pane 头 | 28 DIP，底部 1px border，bg=background |
+| 嵌入工作区 Pane 头 | 28 DIP，底部 1px border；右检查器外壳 header 为 38 DIP |
 | 圆角 | 6 DIP |
 | 字号 | 正文 13–14，副行/元信息 11–12，分区标题 11 semibold |
 | 状态徽章圆点 | 6–8 DIP |
@@ -127,25 +143,31 @@ popover、segment track 与 chrome 不在 20 色槽位中：它们由
 | 手机顶栏 | 48 DIP；抽屉 / Inspector Sheet 响应式呈现 |
 
 720 DIP 布局：右侧轨道固定 40 DIP；外层 `Split.Second()` 使用
-`FirstMin:421`（侧栏 180 + 分隔线 1 + 工作区 240 保底）。左栏
-180–360、右栏 220–480；两栏同时展开时实测
-180 + 1 + 240 + 1 + 258 + 40 = 720。
+`FirstMin:391`（侧栏 150 + 分隔线 1 + 工作区 240 保底）。左栏
+150–360、右栏 200–480；两栏同时展开时实测
+150 + 1 + 240 + 1 + 288 + 40 = 720。
 
 ## 4. 组件实现映射
 
-- **顶栏**：桌面 36 DIP、手机 48 DIP，均使用 chrome 底和 1 DIP 底边；左段与侧栏同宽
-  （折叠图标、会话标题/分支与更新胶囊）；中段 `Chat|Terminal` 分段切换；右段保留
-  32 DIP 手机操作目标。手机分段控件高度 34 DIP、缩小横向留白，390 DIP 下活动标题至少
-  保留 76 DIP；手机连接状态为可点击状态点。顶栏通过 `c.TitleBar()` 避让系统窗口控件，
-  并用 `DragWindow()` 支持拖动。
-- **左侧栏（chrome 底）**：分区标题 12 DIP semibold、使用未降透明度的
-  muted 色并带 trailing 动作；`Needs you` 仅在非空且启用时渲染，数量只显示在标题，
-  条目用 warning tint 图标块、活动会话选中态和代理短标签。Workspace 分组头部为
-  12×12 leading chevron、文件夹图标、名称/摘要与常驻新建/移除动作；分组间隔 4 DIP，
-  组内会话左缩进 18 DIP。会话行用 8 DIP 状态点、13 DIP 标题、11 DIP 元信息与
-  紧凑 Agent 标签；桌面关闭按钮悬停时覆盖在行尾而不预占宽度，触屏保持可见。
-  窄屏折叠组隐藏 Pin/Open in/Rename 操作行，展开后显示 32 DIP 触控目标。
-  分组开启且无未分组会话时不渲染 `Sessions` 标题；平铺模式或存在未分组会话时才显示。
+- **顶栏**：桌面 36 DIP、手机 48 DIP，均使用 chrome 底和 1 DIP 底边；桌面左段与侧栏
+  对齐但不重复品牌标记，只有侧栏收起时才显示 `Toggle sidebar` 展开按钮；右侧检查器
+  收起时才显示 `Toggle inspector` 展开按钮。会话标题/分支与更新胶囊、`Chat|Terminal`、
+  新建、查找和停止操作按现有顺序排列。手机保留 32 DIP 操作目标，分段控件缩小横向留白，
+  390 DIP 下活动标题至少保留 76 DIP；手机连接状态为可点击状态点。顶栏通过 `c.TitleBar()`
+  避让系统窗口控件，并用 `DragWindow()` 支持拖动。
+- **左侧栏（chrome 底）**：38 DIP 自有 header 使用 12 DIP 水平内边距，显示 Amate
+  标记与面板内 `Toggle sidebar`；主体使用 10×12 DIP 内边距，主要区块间隔 8 DIP；
+  40 DIP footer 以 12 DIP 水平内边距承载状态、主题切换与 Settings。分区标题 12 DIP
+  semibold、使用 muted 色并带 trailing 动作；`Needs you` 仅在非空且启用时渲染，数量只显示
+  在标题，条目用 warning tint 图标块、活动会话选中态和代理短标签。Workspace 分组头部为
+  12×12 leading chevron、文件夹图标、名称/摘要与常驻新建/移除动作，组头内层水平内边距 4 DIP；分组间隔 8 DIP，
+  组头与会话行间隔 3 DIP；子行内容水平内边距 8 DIP。会话行用 8 DIP 状态点、13 DIP
+  标题、11 DIP 元信息与紧凑 Agent 标签；外侧左右各留 10 DIP，嵌套会话额外左缩进 10 DIP，
+  标题与副标题间隔 2 DIP。选中态使用柔和 Accent 表面、8 DIP 圆角和中等字重，不加重边框。
+  桌面会话关闭按钮悬停时覆盖在行尾而不预占宽度，触屏保持可见；桌面工作区管理使用
+  28 DIP 更多按钮打开 Pin/Unpin、Open in 与 Rename 菜单。窄屏折叠组隐藏次级操作，
+  展开后显示 32 DIP 直达按钮。分组开启且无未分组会话时
+  不渲染 `Sessions` 标题；平铺模式或存在未分组会话时才显示。
 - **命令面板**：ScrollView 按 Actions、Settings、Sessions 显示轻量分组标题，标题不参与结果索引；单行结果最小 36 DIP、带副行结果 48 DIP，分区头高度计入列表适配。结果保留真实全局快捷键提示，去掉通用 Settings 重复副标题/类别；选中态使用柔和 accent 填充与左侧色条，底部键盘提示由 1 DIP 分隔线独立。
 - **Git**：顺序 Conflicts → Tracked → Untracked；文件行含状态
   glyph（SquarePlus=success、SquareDot=warning、SquareMinus=danger、
@@ -153,8 +175,9 @@ popover、segment track 与 chrome 不在 20 色槽位中：它们由
   k/M 压缩）；只读冲突行；两段式删除确认。
 - **Files**：目录 chevron + 文件夹/文件图标 + 文件名 + muted 大小；
   桌面树行 28 DIP，手机行最小 36 DIP 以容纳 32 DIP 行操作；保留面包屑、Up、Refresh 与只读代码查看器。
-- **viewer header**：所有检查器统一 28 DIP 头部，左侧路径/标题，
-  右侧刷新与模式切换。
+- **viewer header**：桌面右侧检查器用 38 DIP 独立头部，左右内边距 12 DIP；放置 pane
+  图标、名称、分支/路径元信息、刷新和 `Toggle inspector`。嵌入工作区 split 的 pane
+  继续使用 28 DIP 紧凑头部。
 - **终端条带**：tab strip 与上下文 strip 分别为 36 DIP chrome 行；活动
   tab 用 raised 芯片、绿点和中等字重，非活动 tab 降低字重。模式、cwd 与
   More 在同一上下文行，cwd 单行省略并可收缩，More 保持 ≥32 DIP 且贴右。
@@ -211,11 +234,12 @@ popover、segment track 与 chrome 不在 20 色槽位中：它们由
 
 ## 7. 像素明细
 
-- 会话行：h=32（单行）/ h=44（双行），compact 为 28/36；未分组 px=8、
-  分组子行左缩进 18，gap=6，radius 6；状态点 8 DIP，Needs You 铃铛 13 DIP；
-  标题 13 DIP，副行 11 DIP，Agent 用 neutralBadge。
+- 会话行：h=32（单行）/ h=44（双行），compact 为 28/36；外侧左右 padding=10，
+  分组子行左侧额外缩进 10，row gap=8，标题/副行 gap=2，radius=8；选中态为柔和
+  Accent 面与 Medium 字重；状态点 8 DIP，Needs You 铃铛 13 DIP，标题 13 DIP，副行
+  11 DIP，Agent 用 neutralBadge。
 - 标题栏：h 36，chrome 底，border-b 1；按钮 24–32 触控区。
-- 检查器头：h 28，bg=background，border-b，px=8，gap=8。
+- 右侧检查器外壳头：h 38，chrome 底，border-b 1，px=12，gap=8；嵌入工作区 Pane 头保持 h 28。
 - 图标轨道：w 40，居中对齐，gap=4，首个按钮顶部 padding 2；轨道按钮
   32×32 DIP 并居中。
 - 用户气泡：raised 底 + 1 DIP border + radius 10；最大宽 820 阅读列居中。
@@ -225,10 +249,11 @@ popover、segment track 与 chrome 不在 20 色槽位中：它们由
 - 空消息态：聊天区垂直/水平居中，使用 40 DIP muted icon tile 与 14 DIP 文案，不加外框。
 - Thinking/工具卡：桌面折叠摘要 28 DIP、窄屏 32 DIP，摘要是唯一切换入口；工具 Show/Hide 保留无障碍名，视觉只显示 chevron。展开工具卡只保留一层 raised 边界；Arguments/Output 使用独立标题与限高滚动区（参数 120 DIP、输出 240 DIP），Thinking details 滚动区上限 220 DIP；工具输出仍提供 Raw 和 Copy。
 - Git Diff：文件头以 11 DIP semibold 等宽路径占据弹性宽度，状态图标与增删数字不收缩；DiffView 使用活动主题背景、文本、行号、边线及语义增删色，经典行标记、代码字号、1.42 行高和换行。DiffView 与主题化 raw fallback 均在 6 DIP 圆角边界内裁切；Fallback 可选中，按红/绿/强调色区分行并在窄屏换行。
-- 危险确认：共享 `dangerButton` 使用主题 `Danger` 填充与 `AccentText` 前景；五套主题均保持 ≥4.5:1，Cancel 使用描边胶囊。
+- 危险确认：共享 `dangerButton` 使用主题 `Danger` 填充与 `AccentText` 前景；四套主题均保持 ≥4.5:1，Cancel 使用描边胶囊。
 - Settings：重绑定列表仅有一层 surface card 与 1 DIP 行分隔；ShortcutRecorder 为 170×36 DIP，Reset 最小 32 DIP。Phone section segment 最小 32 DIP。主机测试状态以语义色条呈现，进度与结果分开。存在可执行更新时，仅 contextual update CTA 为主按钮；Restore defaults 为次级，确认态用单层 warning tint。
-- 窄屏（<720）：顶栏 h 48，`mobile.Drawer`/`mobile.Sheet` 保持
-  响应式布局并随主题换色。
+- 窄屏（<720）：顶栏 h 48；`mobile.Drawer` 自带 h 44、px=12 的 Amate/Close header，
+  drawer body 为 10×12 DIP 内边距并与桌面侧栏共享行内容；`mobile.Sheet` 保持响应式
+  布局并随主题换色。
 
 ## 8. 边界与未决项
 
@@ -239,8 +264,9 @@ popover、segment track 与 chrome 不在 20 色槽位中：它们由
 - 左栏折叠使用 `Split.Collapsed` 完全隐藏（右栏保留 40 DIP 轨道）。
 - 窗口分栏使用 MyGo `ui.Split` 自带拖拽与 `LimitsFunc`（夹取
   min/max、双击 `Reset` 复位）。
-- 五套方案：`graphite`（默认）、`midnight`、`dusk`、`amber`、
-  `paper`；所有文字/弱化文字在四个主表面上对比度 ≥4.5:1，由
+- 四套方案：`graphite`（默认暗色）、`midnight`（暗色）、`paper`（亮色）和
+  `latte`（Catppuccin Latte 亮色）；文字/弱化文字在主题表面上对比度 ≥4.5:1，
+  状态色至少 3:1，Latte 的前景与按钮文字在浅色表面上至少 4.5:1，均由
   `theme_test.go` 断言。
 - `editor.DiffView` 在无 hunks、二进制或解析失败时回退活动主题适配的
   红/绿/强调色等宽文本；正常 Patch 使用主题化 DiffView 与窄屏换行，已接入

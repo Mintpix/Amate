@@ -134,6 +134,34 @@ func TestAllThemeSchemesContrast(t *testing.T) {
 		if c := contrast(sc.TerminalFg, sc.TerminalBg); c < 4.5 {
 			t.Errorf("%s terminal fg on bg: %.2f:1", sc.Key, c)
 		}
+		if sc.Key == "latte" {
+			assertLatteTextAndButtonContrast(t, sc)
+		}
+	}
+}
+
+func assertLatteTextAndButtonContrast(t *testing.T, sc themeScheme) {
+	t.Helper()
+	for name, foreground := range map[string]s.Color{
+		"text": sc.Text, "muted": sc.Muted, "accent": sc.Accent,
+		"danger": sc.Danger, "warning": sc.Warning, "success": sc.Success,
+	} {
+		for surfaceName, surface := range map[string]s.Color{
+			"background": sc.Bg, "chrome": sc.Chrome, "raised": sc.Raised,
+			"popover": sc.Popover, "segment track": sc.SegmentTrack,
+		} {
+			if c := contrast(foreground, surface); c < 4.5 {
+				t.Errorf("latte %s on %s: %.2f:1 < 4.5:1", name, surfaceName, c)
+			}
+		}
+	}
+	for name, fill := range map[string]s.Color{
+		"accent": sc.Accent, "accent hover": sc.AccentHover,
+		"accent pressed": sc.AccentPressed, "danger": sc.Danger,
+	} {
+		if c := contrast(sc.AccentText, fill); c < 4.5 {
+			t.Errorf("latte button text on %s: %.2f:1 < 4.5:1", name, c)
+		}
 	}
 }
 
@@ -141,15 +169,39 @@ func TestThemeNamesAndLegacyAliases(t *testing.T) {
 	if amateLightTheme().Dark || !amateDarkTheme().Dark {
 		t.Fatal("legacy theme defeated")
 	}
-	for _, key := range []string{"graphite", "midnight", "dusk", "amber", "paper"} {
-		if _, ok := findThemeScheme(key); !ok {
-			t.Fatalf("missing scheme %s", key)
+	wantSchemes := []string{"graphite", "midnight", "paper", "latte"}
+	gotSchemes := themeSchemeList()
+	if len(gotSchemes) != len(wantSchemes) {
+		t.Fatalf("selectable theme count = %d, want %d", len(gotSchemes), len(wantSchemes))
+	}
+	for i, want := range wantSchemes {
+		if gotSchemes[i].Key != want {
+			t.Fatalf("theme[%d] = %q, want %q", i, gotSchemes[i].Key, want)
 		}
 	}
-	for _, legacy := range []string{"dark", "light", "github-dark", "github-light"} {
-		if _, ok := findThemeScheme(legacy); !ok {
-			t.Fatalf("missing legacy alias %s", legacy)
+	aliases := map[string]string{
+		"dark": "graphite", "github-dark": "graphite", "amber": "graphite", "gruvbox-dark": "graphite",
+		"tokyo-night": "midnight", "dusk": "midnight", "catppuccin-mocha": "midnight",
+		"light": "paper", "github-light": "paper", "catppuccin-latte": "latte",
+	}
+	for key, want := range aliases {
+		scheme, ok := findThemeScheme(key)
+		if !ok || scheme.Key != want {
+			t.Fatalf("legacy key %q resolved to %q ok=%v, want %q", key, scheme.Key, ok, want)
 		}
+	}
+}
+
+func TestCatppuccinLattePalette(t *testing.T) {
+	sc, ok := findThemeScheme("latte")
+	if !ok {
+		t.Fatal("latte scheme missing")
+	}
+	if sc.Label != "Catppuccin Latte" || sc.Dark ||
+		sc.Bg != s.Hex("#eff1f5") || sc.Chrome != s.Hex("#e6e9ef") ||
+		sc.SegmentTrack != s.Hex("#dce0e8") || sc.Text != s.Hex("#4c4f69") ||
+		sc.Accent != s.Hex("#1758c6") || sc.Danger != s.Hex("#c20f39") {
+		t.Fatalf("Latte palette mismatch: %+v", sc)
 	}
 }
 
@@ -162,8 +214,8 @@ func TestActiveSchemeResolution(t *testing.T) {
 		t.Fatalf("current scheme = %q, want paper", got.Key)
 	}
 	a.currentScheme = ""
-	if got := a.activeScheme(); got.Key != "amber" {
-		t.Fatalf("signal scheme = %q, want amber", got.Key)
+	if got := a.activeScheme(); got.Key != "graphite" {
+		t.Fatalf("legacy signal scheme = %q, want graphite", got.Key)
 	}
 	a.themeName.Set("unknown")
 	if got := a.activeScheme(); got.Key != "graphite" {

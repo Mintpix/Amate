@@ -53,11 +53,6 @@ var (
 		s.Pressed(s.Background(selectedColor), s.TextColor(s.Palette.Text), s.Opacity(0.84)),
 		microMotion(),
 	)
-	// ghostIconActive is the active-state variant of ghostIconStyle:
-	// a soft selected fill, used by the inspector rail, the mode
-	// segment and the mobile sheet chooser.
-	ghostIconActive = s.Of(ghostIconStyle,
-		s.Background(selectedColor), s.TextColor(s.Palette.Text))
 	// ghostIconNarrow is the phone top bar's touch target (32 DIP).
 	ghostIconNarrow = s.Of(
 		s.Width(32), s.Height(32), s.Align(s.Center), s.Justify(s.Center),
@@ -92,8 +87,6 @@ func refreshGhostStyles() {
 		s.Pressed(s.Background(selectedColor), s.TextColor(s.Palette.Text), s.Opacity(0.84)),
 		microMotion(),
 	)
-	ghostIconActive = s.Of(ghostIconStyle,
-		s.Background(selectedColor), s.TextColor(s.Palette.Text))
 	ghostIconNarrow = s.Of(
 		s.Width(32), s.Height(32), s.Align(s.Center), s.Justify(s.Center),
 		s.Radius(7), s.TextColor(s.Palette.TextMuted),

@@ -69,7 +69,7 @@ func TestSettingsFiveSectionsAndAppearancePersistence(t *testing.T) {
 	})
 	click(t, tt, "Appearance")
 	waitUI(t, tt, func() bool { return textsHave(tt, "Theme: Midnight") })
-	for _, name := range []string{"Graphite", "Midnight", "Dusk", "Amber", "Paper"} {
+	for _, name := range []string{"Graphite", "Midnight", "Paper", "Catppuccin Latte"} {
 		if !textsHave(tt, name) {
 			t.Fatalf("theme %q missing: %v", name, tt.Texts())
 		}
@@ -92,14 +92,20 @@ func TestSettingsFiveSectionsAndAppearancePersistence(t *testing.T) {
 		return a.themeName.Peek() == "paper" && !a.darkMode.Peek() &&
 			config.OpenPath(path).ThemeName() == "paper"
 	})
+	scrollSettingsToLabel(t, tt, "Theme: Catppuccin Latte")
+	click(t, tt, "Theme: Catppuccin Latte")
+	waitUI(t, tt, func() bool {
+		return a.themeName.Peek() == "latte" && !a.darkMode.Peek() &&
+			config.OpenPath(path).ThemeName() == "latte"
+	})
 	// Restart reads the persisted scheme, density and font size back.
 	s2 := config.OpenPath(path)
-	if s2.ThemeName() != "paper" || s2.Density() != "compact" || s2.FontSize() != 17 {
+	if s2.ThemeName() != "latte" || s2.Density() != "compact" || s2.FontSize() != 17 {
 		t.Fatalf("persisted settings = %s/%s/%v", s2.ThemeName(), s2.Density(), s2.FontSize())
 	}
 	a2 := NewApp()
 	a2.SetConfigStore(s2)
-	if a2.themeName.Peek() != "paper" || a2.density != "compact" || a2.fontSizeSel.Peek() != 17 {
+	if a2.themeName.Peek() != "latte" || a2.density != "compact" || a2.fontSizeSel.Peek() != 17 {
 		t.Fatalf("restart app theme=%s density=%s font=%v", a2.themeName.Peek(), a2.density, a2.fontSizeSel.Peek())
 	}
 }

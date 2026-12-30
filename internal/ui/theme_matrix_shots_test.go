@@ -29,9 +29,27 @@ func renderThemeDesktopShots(t *testing.T, dir string, scheme themeScheme) {
 	tt.Frame()
 	click(t, tt, "Session: pi @ amate — UI polish")
 	waitUI(t, tt, func() bool { return a.activeID.Peek() == "s-1" })
+	click(t, tt, "Toggle inspector")
+	waitUI(t, tt, func() bool { return a.inspector.Peek() == paneGit })
+	saveShot(t, tt, dir, "theme-"+scheme.Key+"-desktop-panels-open.png", 1280, 800)
+
+	click(t, tt, "Toggle sidebar")
+	waitUI(t, tt, func() bool { return !a.leftOpen.Peek() })
+	saveShot(t, tt, dir, "theme-"+scheme.Key+"-desktop-sidebar-collapsed.png", 1280, 800)
+
+	click(t, tt, "Toggle inspector")
+	waitUI(t, tt, func() bool { return a.inspector.Peek() == paneNone })
+	saveShot(t, tt, dir, "theme-"+scheme.Key+"-desktop-panels-collapsed.png", 1280, 800)
+
+	click(t, tt, "Toggle sidebar")
+	waitUI(t, tt, func() bool { return a.leftOpen.Peek() })
+	saveShot(t, tt, dir, "theme-"+scheme.Key+"-desktop-inspector-collapsed.png", 1280, 800)
+
+	click(t, tt, "Toggle inspector")
+	waitUI(t, tt, func() bool { return a.inspector.Peek() == paneGit })
 	click(t, tt, "Files")
 	waitUI(t, tt, func() bool {
-		return textsHave(tt, "main.go") && textsHave(tt, "Filter files")
+		return a.inspector.Peek() == paneFiles && textsHave(tt, "main.go") && textsHave(tt, "Filter files")
 	})
 	saveShot(t, tt, dir, "theme-"+scheme.Key+"-desktop-files.png", 1280, 800)
 
@@ -58,12 +76,25 @@ func renderThemePhoneShots(t *testing.T, dir string, scheme themeScheme) {
 	a.applyTheme("", scheme.Key)
 	tt.Frame()
 	nodeShotOpenPhoneSession(t, tt, "Session: pi @ amate — UI polish", "s-1", a)
+	saveShot(t, tt, dir, "theme-"+scheme.Key+"-phone-panels-collapsed.png", 390, 600)
+
+	click(t, tt, "☰")
+	waitUI(t, tt, func() bool { return a.drawerOpen.Peek() })
+	tt.Advance(500 * time.Millisecond)
+	tt.Frame()
+	waitUI(t, tt, func() bool { _, ok := tt.Find("Close"); return ok })
+	saveShot(t, tt, dir, "theme-"+scheme.Key+"-phone-drawer-open.png", 390, 600)
+	click(t, tt, "Close")
+	waitUI(t, tt, func() bool { return !a.drawerOpen.Peek() })
+	tt.Advance(500 * time.Millisecond)
+	tt.Frame()
+
 	click(t, tt, "Inspector")
 	waitUI(t, tt, func() bool {
 		tt.Advance(100 * time.Millisecond)
-		_, ok := tt.Find("Files")
-		return ok
+		return a.sheetOpen.Peek()
 	})
+	saveShot(t, tt, dir, "theme-"+scheme.Key+"-phone-inspector-open.png", 390, 600)
 	click(t, tt, "Files")
 	waitUI(t, tt, func() bool { return textsHave(tt, "main.go") })
 	saveShot(t, tt, dir, "theme-"+scheme.Key+"-phone-files.png", 390, 600)

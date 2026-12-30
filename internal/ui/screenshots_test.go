@@ -382,10 +382,41 @@ func scrollSettingsToBottom(t *testing.T, tt *ui.Tester) {
 	}
 }
 
-// clickPhoneSession picks a session row from the open phone drawer and
-// advances past the drawer close animation.
+// clickPhoneSession scrolls the open phone drawer until the target row is
+// inside its viewport, then advances past the drawer close animation.
 func clickPhoneSession(t *testing.T, tt *ui.Tester, label string) {
 	t.Helper()
+	var target ui.Rect
+	visible := false
+	for range 120 {
+		var ok bool
+		target, ok = tt.Find(label)
+		if !ok {
+			t.Fatalf("phone drawer session %q not found: %v", label, tt.Texts())
+		}
+		header, ok := tt.Find("Close")
+		if !ok {
+			t.Fatalf("phone drawer header missing: %v", tt.Texts())
+		}
+		footer, ok := tt.Find("Settings")
+		if !ok {
+			t.Fatalf("phone drawer footer missing: %v", tt.Texts())
+		}
+		top, bottom := header.Y+header.H, footer.Y
+		if target.H > 0 && target.Y >= top && target.Y+target.H <= bottom {
+			visible = true
+			break
+		}
+		delta := float32(24)
+		if target.Y+target.H < top {
+			delta = -24
+		}
+		tt.Scroll(ui.Point{X: (header.X + header.W) / 2, Y: (top + bottom) / 2}, 0, delta)
+		tt.Frame()
+	}
+	if !visible {
+		t.Fatalf("phone drawer session %q did not reach the visible drawer area: rect=%+v texts=%v", label, target, tt.Texts())
+	}
 	click(t, tt, label)
 	tt.Frame()
 	for range 4 {

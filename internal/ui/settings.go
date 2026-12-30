@@ -574,7 +574,7 @@ func (a *App) settingsChoiceElements(selected *ui.Signal[int], group string, lab
 	return seg.Group, items
 }
 
-// selectThemeIndex applies one of the five persisted schemes live.
+// selectThemeIndex applies one of the four persisted schemes live.
 func (a *App) selectThemeIndex(idx int) {
 	list := themeSchemeList()
 	if idx < 0 || idx >= len(list) {
@@ -587,7 +587,7 @@ func (a *App) selectThemeIndex(idx int) {
 	a.applyTheme(sc.Key, sc.Key)
 }
 
-// settingsAppearance renders the five color schemes, font size and
+// settingsAppearance renders the four color schemes, font size and
 // density controls.
 func (a *App) settingsAppearance() {
 	ui.Column().Style(s.Gap(12), s.MaxWidth(640), s.Width(s.Fill)).Children(func() {

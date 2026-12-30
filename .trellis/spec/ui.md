@@ -48,18 +48,25 @@ Local 显式传入带平台引号的 agy hook 命令。
   区分画布、外框、卡片与浮层，配 1 DIP 细描边、仅浮层投影和
   低饱和语义 tint；行内卡片与按钮保持扁平，不给每个区域都铺
   同一种灰卡片或柔和阴影。
-- 五套 Amate 自有配色方案（`graphite` 默认、`midnight`、`dusk`、
-  `amber`、`paper`）由 `themeForScheme(sc, density)` 生成 `ui.Theme`；
-  `ApplyTheme` 即时更新全局 token、`Context.SetTheme` 并 bump
-  `themeKey` 重建视图；侧栏底栏日/月图标保留为暗/亮快捷切换
-  （`graphite`/`paper`），完整五套与字号/密度在 Settings →
-  Appearance。旧持久化键（`dark`/`light` 及早期品牌键）在
-  `internal/config` 与 `findThemeScheme` 中静默归一化为上述规范键，
-  已有配置无需迁移。
+- 四套 Amate 自有配色方案（`graphite` 默认暗色、`midnight` 暗色、
+  `paper` 亮色、`latte` 亮色并显示为 Catppuccin Latte）由
+  `themeForScheme(sc, density)` 生成 `ui.Theme`；`ApplyTheme` 即时更新
+  全局 token、`Context.SetTheme` 并 bump `themeKey` 重建视图。侧栏底栏
+  日/月图标在 `graphite` 与 `paper` 间快捷切换，四套方案与字号/密度
+  位于 Settings → Appearance。旧键静默归一化：`dusk` 与
+  `catppuccin-mocha` → `midnight`，`amber` 与 `gruvbox-dark` →
+  `graphite`，`catppuccin-latte` → `latte`，`dark`/`github-dark` →
+  `graphite`，`tokyo-night` → `midnight`，`light`/`github-light` →
+  `paper`；已有配置无需迁移。
 - 表面阶梯：暗色方案保持 `chrome < background < raised < popover`；
   Graphite 画布 `#0d1117`、chrome `#090c10`、raised `#161b22`、
   popover `#1f242c`。Paper 画布/chrome/popover 为白色，raised
-  `#f6f6f6`，分段轨道 `#ededed`；其余主题使用各自的同阶表面。
+  `#f6f6f6`，分段轨道 `#ededed`。Latte 使用画布 `#eff1f5`、chrome
+  `#e6e9ef`、raised `#f5f7fa`、popover `#ffffff`、分段轨道
+  `#dce0e8`；正文 `#4c4f69`、弱文案 `#55586e`、前景 Accent
+  `#1758c6`、危险 `#c20f39`、成功 `#2a6f20`、警告 `#805000`。
+  Latte 的正文/弱文案/Accent/状态色与按钮文字在浅色表面上均通过
+  `theme_test.go` 的 ≥4.5:1 对比度断言；其他主题使用各自的同阶表面。
   标题栏、侧栏、图标轨、检查器外壳用 chrome；工作区画布用背景色；
   用户气泡、卡片与激活设置面用 raised；弹窗/浮层/确认框用 popover、
   1 DIP `borderColor` 边线和 `shadowFloating`，行内卡片与控件不挂阴影。
@@ -68,7 +75,8 @@ Local 显式传入带平台引号的 agy hook 命令。
   卡、成功反馈和选中态，避免整块高饱和色块。共享圆角基数为 6 DIP，
   composer 为 raised 单层输入面、16 DIP 圆角与 1 DIP 细边；浮层
   卡片为 12 DIP。外壳几何：标题栏 36 DIP、手机顶栏 48 DIP、
-  图标轨 40 DIP、检查器头 28 DIP。Files/Git/Brief/RunConfigs/
+  图标轨 40 DIP、桌面检查器 header 38 DIP、phone drawer header
+  44 DIP；pane 内部共享标题条可为 28 DIP。Files/Git/Brief/RunConfigs/
   Transfers 共用 `inspectorCard`（10×12 DIP 内边距）和 12 DIP 半粗
   分区标题，分隔线统一为 1 DIP。
 - 密度 `comfortable|compact` 除主题 `Spacing`（4/3）外，还真实改变
@@ -182,9 +190,13 @@ Local 显式传入带平台引号的 agy hook 命令。
   不可删，不落盘；Local 随机令牌绝不出现在 UI/表单/配置文件
   中）。**红色错误文本不进侧栏**。侧栏顶部为扁平快捷入口
   （`Open command palette`、`Past conversations`），字级 13 DIP、
-  默认弱化且悬停提升对比；会话行横向内边距 8 DIP；底栏为连接
-  状态词（online 绿 / offline 琥珀 / 其余弱化）+ 主题切换 +
-  设置入口。
+  默认弱化且悬停提升对比；会话行左右内边距各 10 DIP，组内行额外左缩进
+  10 DIP；底栏为连接状态词（online 绿 / offline 琥珀 / 其余弱化）+ 主题切换 +
+  设置入口。桌面侧栏独立 38 DIP header 使用 12 DIP 水平内边距，包含
+  Amate 标记和面板内 `Toggle sidebar`；主体使用 10×12 DIP 内边距、
+  8 DIP 组间距，40 DIP footer 使用 12 DIP 水平内边距。会话行左右各
+  10 DIP、组内会话另有 10 DIP 左缩进，标题与副标题间距 2 DIP；选中行
+  使用柔和 Accent 表面、8 DIP 圆角和中等字重，不绘制重边框。
 - **出站代理**：`ProxyMode` 持久化 `system`（默认）/`none`/`manual`，
   手动模式只接受无 userinfo 的 `http`/`https`/`socks5` URL
   （非空主机、无路径/查询/片段、≤2048 字节、无控制字符），错误
@@ -217,23 +229,22 @@ Local 显式传入带平台引号的 agy hook 命令。
 
 ## 外壳布局（断点 `Wide(w)=w≥720`）
 
-**宽屏**：36 DIP chrome 标题栏（左侧与侧栏等宽的品牌/折叠列、
-标题+分支芯片、`Chat|Terminal` ghost 分段、`+` 新建会话、
-检查器折叠、停止会话）
-＋三列 `ui.Split`：可拖拽/折叠左侧栏（150–360，默认 240）、
-中央工作区、可拖拽/折叠右侧检查器（200–480，默认 320）＋最右
-固定 40 DIP 图标轨道（Files/Git/Diff/Brief + agy PTY；每个图标
-目标 32 DIP 并在轨道居中；点击已开项折叠，轨道保留；激活项柔和底）。**Host
-区归属左侧栏**（状态点+主机名+Connect+Refresh 图标，桌面端
-Local 已连接时合并为单行、远程时置顶切换行），标题栏不重复；`+` 新建会话为顶栏唯一入口
-（宽屏 Sessions 分区头不重复，仅手机抽屉保留）；空工作区（在线
-且未选中会话）显示“No session selected.”，
-并在在线时直接列出最多 3 个 Recent conversations（点击选中会话）
-与 Workspaces 快捷入口（点击以该工作区目录打开 New session）；
-Offline/Setup 卡替换整个工作区容器。侧栏底部 36 DIP
-footer（顶边分隔线：左侧连接状态词，右侧主题切换与设置）。检查器
-首行统一 28 DIP `viewer_header`（图标+名称+分支/路径元信息+刷
-新+关闭）。连接与新建会话表单为 `ui.Dialog` 弹窗。
+**宽屏**：36 DIP chrome 标题栏保留会话标题/分支、`Chat|Terminal` ghost
+分段、`+` 新建会话、查找、停止会话，以及仅在对应面板收起后出现的展开入口。
+展开的左侧栏在自己的 38 DIP header 中显示 Amate 标记与 `Toggle sidebar`；
+展开的右侧检查器在自己的 38 DIP header 中显示 pane 信息、刷新与
+`Toggle inspector`。左栏 scroll body 为 10×12 DIP 内边距、主要区块间距
+8 DIP，底部 40 DIP footer 为状态词、主题切换与设置入口。三列 `ui.Split`
+中左侧栏可拖拽/折叠（150–360，默认 240），中央为工作区，右侧检查器
+可拖拽/折叠（200–480，默认 320），最右固定 40 DIP 图标轨道
+（Files/Git/Diff/Brief + agy PTY；每个图标目标 32 DIP 并在轨道居中；
+点击已开项折叠，轨道保留；激活项柔和底）。**Host 区归属左侧栏**
+（状态点+主机名+Connect+Refresh 图标，桌面端 Local 已连接时合并为单行、
+远程时置顶切换行），标题栏不重复；`+` 新建会话为顶栏唯一入口
+（宽屏 Sessions 分区头不重复，仅手机抽屉保留）；空工作区（在线且未选中会话）
+显示“No session selected.”，并在在线时直接列出最多 3 个 Recent conversations
+（点击选中会话）与 Workspaces 快捷入口（点击以该工作区目录打开 New session）；
+Offline/Setup 卡替换整个工作区容器。连接与新建会话表单为 `ui.Dialog` 弹窗。
 
 **720 宽度不变量**：外层 `Split.Second()`
 `FirstMin:391`（侧栏150+线1+工作区240 取定保底）、
@@ -246,9 +257,11 @@ footer（顶边分隔线：左侧连接状态词，右侧主题切换与设置�
 
 **窄屏**：48 DIP 单行顶栏（抽屉、标题、可点击的 Needs-you 铃铛
 （打开抽屉）、`Chat|Terminal`、连接状态点（32 DIP 触控目标，主机名
-在抽屉）、Inspector、停止会话）；侧栏在 `mobile.Drawer`（内含完整
-host/Connect/新建入口）；Inspector 开 `mobile.Sheet`——顶行为横
-向图标面板选择器 + 共享刷新 + 关闭，内容与宽屏检查器共享。
+在抽屉）、Inspector、停止会话）；侧栏在 `mobile.Drawer`，自带 44 DIP
+header（Amate 标记与 `Close`）及 10×12 DIP 内边距的滚动内容区，包含完整
+host/Connect/新建入口；共享 sidebar 内容不带桌面 header。Inspector 开
+`mobile.Sheet`——顶行为横向图标面板选择器 + 共享刷新 + 关闭，内容与宽屏
+检查器共享。
 
 **持久工作区布局**：`config.PaneLayout` 原子保存 split mode、0.25–0.75
 比例、两个稳定 pane slot 和 inspector side。命令面板可水平/垂直拆分、交换
@@ -401,9 +414,9 @@ slot 重新加载可见 pane。
   尾随空格），保留首次记录原始路径字节供请求使用，每个会话最多归属
   第一个匹配组。
 默认按工作区文件夹分组，44 DIP 组头按“折叠指示、首字母色块、名称/摘要”排列，
-摘要含分支与会话数/running/needs you，组间留 4 DIP；右侧常驻新建/移除图标。
-Pin/Open in/Rename 在桌面悬停时浮于组头右侧；窄屏仅展开组显示 32 DIP 操作行，
-折叠组隐藏次级操作；点击组头折叠并落盘；
+摘要含分支与会话数/running/needs you；组间留 8 DIP，组头与子行间留 3 DIP，
+组头内层水平内边距 4 DIP，子行内容水平内边距 8 DIP。右侧常驻新建/移除图标。桌面组头常显 28 DIP 更多按钮，以菜单提供 Pin/Unpin、Open in 与 Rename；窄屏仅展开组显示 32 DIP 直达操作行，折叠组隐藏次级操作；
+点击组头折叠并落盘；
   组头 `+` 以该路径预填 cwd 新建会话（请求保留原始字节），
   `×` 移除分组（会话回落到 Sessions 列表，不删除后端会话）。未匹配
   分组的会话列在常规 `Sessions (N)` 下；分组开启且没有未分组会话时
@@ -474,7 +487,9 @@ Pin/Open in/Rename 在桌面悬停时浮于组头右侧；窄屏仅展开组显�
   均有右上角 `×` + `Cancel`（保留 Esc/遮罩关闭）；Settings 视图
   除 `← Back` 外有右上角 `×`；侧栏每个会话行末尾有 `GroupHover`
   （无悬停/触屏常显）的 `×` 停止会话按钮（`Stop session: …`）；
-  每个工作区组头有 `+`/`×`；检查器头部保持刷新与 `×`。
+  每个工作区组头有 `+`/`×`；桌面左侧栏和右侧检查器各自的 38 DIP
+  header 内含收起按钮，面板收起后对应展开按钮才出现在主顶栏。手机
+  Drawer 有自己的 44 DIP header 与 `Close`，不复用桌面收起按钮。
   手机抽屉或检查器 Sheet 打开时触发 New workspace / Rename workspace /
   Open in / Connect / Stop agent 确认等模态入口，必须先关闭两者再打开模态框，
   关闭模态框后保持抽屉/Sheet 关闭，不得叠加模态层或恢复旧返回位置。
@@ -506,26 +521,28 @@ Pin/Open in/Rename 在桌面悬停时浮于组头右侧；窄屏仅展开组显�
   文件管理器命令、`Open at login`、`Keep server running after quit`
   与 `Server administration`（主机信息含 daemon 版本、重启/测试本地
   daemon）。
-- **Appearance**：五套持久化主题 `graphite`（默认）、
-  `midnight`、`dusk`、`amber`、`paper`，每张主题卡带色块预览与
-  中性名称（不展示外部品牌或说明段落）；点击即时调用
-  `Context.SetTheme`、更新全局颜色/终端底色并重建 UI，同时原子
-  写盘（兼容旧 `dark`/`light` 及早期品牌键）。界面字号 12–18（默认 14）、
-  密度 `compact`/`comfortable`/`spacious`（默认 comfortable，
-  行高/控件内边距/卡片间距按密度切换）均用 `ui.SegmentedBase`
-  单选组渲染为可换行分段（保留方向键/Home/End 与无障碍
-  radio 语义，每项触控目标 ≥32 DIP，390 DIP 大字号下不裁切）、终端/代码字号 10–22
-  （默认 13，实际驱动 Markdown 代码块、文件编辑器 `editor.Font`、
-  纯 Go 终端渲染与已打开桌面终端的 `SetFont`）；界面字号与代码字号均显示响应式文字预览，
-  代码字号步进按钮为带边界的 32 DIP 控件；Terminal shell、字体族、Option as Meta 与
-  copy-on-select 收在同一设置卡中；`Reduce motion`
-  持久化并调用 `Context.SetMotion(MotionReduced|MotionSystem)`，
-  缩短/移除过渡、呼吸动画与平滑滚动。五套方案均满足正文/弱文案
-  在 background/chrome/raised/popover/SegmentTrack 上 ≥4.5:1，状态色在
-  background/raised/popover 上 ≥3:1；暗色表面按
-  `chrome < background < raised < popover` 排列（由 `theme_test.go` 门禁），
-  终端 ≥4.5:1；危险按钮用 `Danger` 填充与主题 `AccentText` 前景，
-  对比度 ≥4.5:1。
+- **Appearance**：四套持久化主题 `graphite`（默认暗色）、`midnight`
+  （暗色）、`paper`（亮色）与 `latte`（亮色，显示名 Catppuccin Latte），
+  每张主题卡带色块预览与简洁名称；点击即时调用 `Context.SetTheme`、
+  更新全局颜色/终端底色并重建 UI，同时原子写盘。旧键静默归一化：
+  `dusk`/`catppuccin-mocha` → `midnight`，`amber`/`gruvbox-dark` →
+  `graphite`，`catppuccin-latte` → `latte`，`dark`/`github-dark` →
+  `graphite`，`tokyo-night` → `midnight`，`light`/`github-light` → `paper`。
+  界面字号 12–18（默认 14）、密度 `compact`/`comfortable`/`spacious`
+  （默认 comfortable，行高/控件内边距/卡片间距按密度切换）均用
+  `ui.SegmentedBase` 单选组渲染为可换行分段（保留方向键/Home/End 与
+  无障碍 radio 语义，每项触控目标 ≥32 DIP，390 DIP 大字号下不裁切）、
+  终端/代码字号 10–22（默认 13，实际驱动 Markdown 代码块、文件编辑器
+  `editor.Font`、纯 Go 终端渲染与已打开桌面终端的 `SetFont`）；界面字号与
+  代码字号均显示响应式文字预览，代码字号步进按钮为带边界的 32 DIP 控件；
+  Terminal shell、字体族、Option as Meta 与 copy-on-select 收在同一设置卡中；
+  `Reduce motion` 持久化并调用 `Context.SetMotion(MotionReduced|MotionSystem)`，
+  缩短/移除过渡、呼吸动画与平滑滚动。四套方案的正文/弱文案在
+  background/chrome/raised/popover/SegmentTrack 上 ≥4.5:1，状态色在
+  background/raised/popover 上 ≥3:1；Latte 前景 Accent、状态色和按钮文字
+  在各浅色表面上 ≥4.5:1；暗色表面按 `chrome < background < raised < popover`
+  排列（由 `theme_test.go` 门禁），终端 ≥4.5:1；危险按钮用 `Danger`
+  填充与主题 `AccentText` 前景，对比度 ≥4.5:1。
 - **Agents**：进入时刷新 `Backend.HostInfo`（`GET /api/v1/host/info`），
   显示 `pi`/`agy` 探测路径与 `found`/`not found`/`shim resolved`
   徽章（主机 OS/arch 显示在 About）；`info.Warnings` 全部作为独立警告文本展示（不
@@ -732,8 +749,14 @@ Pin/Open in/Rename 在桌面悬停时浮于组头右侧；窄屏仅展开组显�
   Inspector/设置导航，移动端不注册 Local；目录选择器大字号/错误/短视口
   错误与恢复、Settings 自定义目录与短视口 backend 错误见 58–64 号截图；Round 7
   覆盖桌面与 390×600 的 Appearance 预览/Terminal 选项、多主机健康成功与失败、
-  Proxy/SSH/设备保护/Advanced、快捷键待录制、更新与重置、应用锁隐私幕。
-  48、55 号命令面板列表底部只显示当前视口可见的部分可滚动结果。
+  Proxy/SSH/设备保护/Advanced、快捷键待录制、更新与重置、应用锁隐私幕；
+  Round 8 的 `TestRenderThemeMatrixShots` 对 graphite、midnight、paper、latte
+  各生成 12 张真实字体截图：1280×800 桌面展开/收起面板、Files、Terminal、
+  命令面板与 Appearance，以及 390×600 手机主视图、Drawer、Inspector Sheet
+  和 Files。面板几何由 `TestDesktopPanelCollapseControlsBelongToPanelHeaders`、
+  `TestSidebarContentAndFooterHaveComfortableInsets` 与
+  `TestPhoneDrawerHasItsOwnCloseHeader` 覆盖。48、55 号命令面板列表底部只显示
+  当前视口可见的部分可滚动结果。
 
 ## 检查器契约
 
@@ -1044,7 +1067,7 @@ stopped 行；草稿继续持久化，Continue 恢复会话时回填同一草稿
   Inspector Sheet 共用同一分支选择控件，窄屏触控高度 ≥32 DIP），Changes 内不再
   重复 Branch 行；文件路径保持可读宽度并保留 Open patch 可访问按钮；Commit 在无
   提交信息、无暂存文件或忙碌/写入中以明确的中性弱化表面显示禁用态。侧栏工作区
-  操作在桌面保持 28 DIP 紧凑目标，窄屏 32 DIP；Pin 使用工作区专属 tooltip。
+  桌面以 28 DIP 更多按钮打开 Pin/Unpin、Open in 与 Rename 菜单，窄屏保留 32 DIP 直达操作目标；Pin 使用工作区专属 tooltip。
   Needs You 图标在侧栏、会话行和窄屏顶栏统一使用 warning 颜色，手机抽屉只保留
   一个 `New session` 入口。
 - **手机输入与首启：**窄视口输入栏提供 `New line` 按钮（≥32 DIP

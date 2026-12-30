@@ -34,11 +34,7 @@ var (
 		s.Gap(4), s.Padding(2, 0),
 		s.Background(chromeColor),
 		s.BorderWidth(s.Pad(0, 0, 0, 1)), s.BorderColor(borderColor))
-	// iconBtnStyle / iconBtnActive / iconBtnNarrow alias the ghost
-	// primitives (see primitives.go) so existing call sites keep
-	// their names; the default ui.Button chrome is gone for good.
-	iconBtnStyle  = ghostIconStyle
-	iconBtnActive = ghostIconActive
+	// iconBtnNarrow aliases the phone-sized ghost primitive.
 	iconBtnNarrow = ghostIconNarrow
 	// paneHeader: the 28 DIP viewer header every inspector shares.
 	paneHeaderStyle = s.Of(s.Width(s.Fill), s.Height(28), s.Align(s.Center),
@@ -73,39 +69,27 @@ func refreshChromeStyles() {
 // --- window chrome ------------------------------------------------------
 
 // titleBar is the 36 DIP control bar: a left column aligned to the
-// sidebar (brand + sidebar toggle), then the workspace and inspector
-// controls. Connection status lives only in the sidebar host row.
+// sidebar, then the workspace and inspector controls. Connection status
+// lives only in the sidebar host row.
 func (a *App) titleBar() {
 	bar := ui.Current().TitleBar()
 	ui.Row().DragWindow().Style(s.Of(titleBarStyle, s.Dynamic(func() s.Attr {
 		b := bar.Get()
 		return s.Of(s.Height(max(b.Height, 36)), s.Padding(0, b.Right, 0, b.Left))
 	}))).Label(T("Title bar")).Children(func() {
-		// Left column shares the sidebar surface and ends at its border.
+		// Keep the title-bar column aligned with the sidebar boundary.
 		ui.Row().Style(s.Dynamic(func() s.Attr {
 			if !a.leftOpen.Get() {
 				return s.Of(s.Width(48), s.Height(s.Fill), s.Align(s.Center),
 					s.Justify(s.Center), s.Padding(0, 8), s.NoShrink(true))
 			}
 			return s.Of(s.Width(a.sidebarWidth.Get()), s.Height(s.Fill), s.Align(s.Center),
-				s.Gap(8), s.Padding(0, 8), s.NoShrink(true),
+				s.Justify(s.Center), s.Padding(0, 8), s.NoShrink(true),
 				s.BorderWidth(s.Pad(0, 1, 0, 0)), s.BorderColor(borderColor))
 		})).Children(func() {
-			ui.Show(a.leftOpen.Get, func() {
-				ui.Icon(iconPty).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.Accent))
-				ui.Text("Amate").Style(s.FontSize(14), s.FontWeight(s.Medium),
-					s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
-			})
-			ui.ButtonBase().Label(T("Toggle sidebar")).Style(ghostIconStyle).
-				Tooltip(T("Toggle sidebar")).
-				OnClick(func() { a.leftOpen.Set(!a.leftOpen.Peek()) }).Children(func() {
-				ui.Dynamic(func() {
-					if a.leftOpen.Get() {
-						ui.Icon(iconPanelLeftClose).Style(s.Width(16), s.Height(16))
-						return
-					}
-					ui.Icon(iconPanelLeftOpen).Style(s.Width(16), s.Height(16))
-				})
+			ui.Show(func() bool { return !a.leftOpen.Get() }, func() {
+				iconButton(iconPanelLeftOpen, "Toggle sidebar").Tooltip(T("Toggle sidebar")).
+					OnClick(func() { a.leftOpen.Set(true) })
 			})
 		})
 		ui.Row().Style(s.Gap(4), s.Align(s.Center), s.Grow(1), s.MinWidth(0), s.Height(s.Fill),
@@ -148,19 +132,13 @@ func (a *App) titleBar() {
 				Disabled(func() bool { return a.activeID.Get() == "" || a.settingsOpen.Get() }).
 				Tooltip(T("Find in conversation")).
 				OnClick(a.openActiveFind)
-			ui.ButtonBase().Label(T("Toggle inspector")).Style(s.Dynamic(func() s.Attr {
-				if a.inspector.Get() != paneNone {
-					return iconBtnActive
-				}
-				return iconBtnStyle
-			})).Disabled(func() bool { return a.activeID.Get() == "" }).Tooltip(T("Toggle inspector")).OnClick(func() {
-				if a.inspector.Peek() == paneNone {
-					a.openPane(paneGit)
-					return
-				}
-				a.inspector.Set(paneNone)
-			}).Children(func() {
-				ui.Icon(iconPanelRight).Style(s.Width(16), s.Height(16))
+			ui.Show(func() bool {
+				pane := a.inspector.Get()
+				return pane == paneNone || a.layoutHasPane(a.paneLayout.Get(), pane)
+			}, func() {
+				iconButton(iconPanelRight, "Toggle inspector").
+					Disabled(func() bool { return a.activeID.Get() == "" }).
+					Tooltip(T("Toggle inspector")).OnClick(a.toggleInspector)
 			})
 			ui.Show(func() bool { return a.activeID.Get() != "" }, func() {
 				iconButton(iconClose, "✕").Tooltip(func() string { return a.activeDismissVerb() }).

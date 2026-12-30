@@ -109,11 +109,7 @@ func (a *App) registerShortcuts(c *ui.Context) {
 		if a.settingsOpen.Peek() || a.activeID.Peek() == "" {
 			return
 		}
-		if a.inspector.Peek() == paneNone {
-			a.openPane(paneGit)
-			return
-		}
-		a.inspector.Set(paneNone)
+		a.toggleInspector()
 	})
 	register("new-session", ui.Cmd, ui.KeyN, func() {
 		if a.modalOpen() {
