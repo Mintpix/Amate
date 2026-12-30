@@ -705,7 +705,7 @@ Pin/Open in/Rename 在桌面悬停时浮于组头右侧；窄屏仅展开组显�
   `Check for updates automatically on launch` 默认开启，关闭后写入
   `disable_auto_update_check` 并在下次启动跳过自动检查；自动检查失败保持静默，
   手动检查失败显示错误并允许重试。
-- **About**：显示 `Amate 0.2.18`（与 CLI/MCP 共享
+- **About**：显示 `Amate 0.2.19`（与 CLI/MCP 共享
   `internal/version.Number` 常量）、主机 OS/arch、经 `connHost` 脱敏的
   `Daemon: host:port — healthy` 状态、精简的连接模式（`Connection:
   Local`/`Connection: LAN`）与当前偏好摘要；不展示 home 目录、daemon

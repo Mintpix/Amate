@@ -1,7 +1,7 @@
 {
   "name": "Amate",
   "identifier": "dev.amate.app",
-  "version": "0.2.18",
+  "version": "0.2.19",
   "out": "build",
   "updates": {
     "publicKey": "ZuLgVP7J12mNIe5os45OORTapuDMW3P21OwZ/gLFuAQ=",
