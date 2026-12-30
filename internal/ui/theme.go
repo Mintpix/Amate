@@ -11,8 +11,8 @@ import (
 var (
 	darkBg       = s.Hex("#0d1117")
 	darkChrome   = s.Hex("#090c10")
-	darkPopover  = s.Hex("#25292e")
-	darkRaised   = s.Hex("#2c3035")
+	darkPopover  = s.Hex("#1f242c")
+	darkRaised   = s.Hex("#161b22")
 	darkHover    = s.Hex("#ffffff0e")
 	darkSelected = s.Hex("#ffffff17")
 	darkBorder   = s.Hex("#ffffff18")
@@ -47,6 +47,7 @@ type themeScheme struct {
 	Chrome        s.Color
 	Popover       s.Color
 	Raised        s.Color
+	SegmentTrack  s.Color
 	Hover         s.Color
 	Selected      s.Color
 	Border        s.Color
@@ -73,7 +74,7 @@ func themeSchemeList() []themeScheme {
 			Key: "graphite", Label: "Graphite",
 			Dark: true,
 			Bg:   darkBg, Chrome: darkChrome, Popover: darkPopover,
-			Raised: darkRaised, Hover: darkHover, Selected: darkSelected,
+			Raised: darkRaised, SegmentTrack: darkChrome, Hover: darkHover, Selected: darkSelected,
 			Border: darkBorder, Input: darkInput, Text: darkText,
 			Muted: darkMuted, Accent: darkAccent, AccentHover: s.Hex("#72b2ff"),
 			AccentPressed: s.Hex("#4f96e0"), AccentText: darkBg,
@@ -85,7 +86,7 @@ func themeSchemeList() []themeScheme {
 			Key: "midnight", Label: "Midnight",
 			Dark: true,
 			Bg:   s.Hex("#1a1b26"), Chrome: s.Hex("#16161e"), Popover: s.Hex("#24283b"),
-			Raised: s.Hex("#1f2233"), Hover: s.Hex("#ffffff0c"), Selected: s.Hex("#ffffff15"),
+			Raised: s.Hex("#1f2233"), SegmentTrack: s.Hex("#16161e"), Hover: s.Hex("#ffffff0c"), Selected: s.Hex("#ffffff15"),
 			Border: s.Hex("#ffffff16"), Input: s.Hex("#ffffff28"), Text: s.Hex("#c0caf5"),
 			Muted: s.Hex("#9aa5ce"), Accent: s.Hex("#7aa2f7"), AccentHover: s.Hex("#89b4fa"),
 			AccentPressed: s.Hex("#5d7de0"), AccentText: s.Hex("#16161e"),
@@ -97,7 +98,7 @@ func themeSchemeList() []themeScheme {
 			Key: "dusk", Label: "Dusk",
 			Dark: true,
 			Bg:   s.Hex("#1e1e2e"), Chrome: s.Hex("#181825"), Popover: s.Hex("#2b2d40"),
-			Raised: s.Hex("#252638"), Hover: s.Hex("#ffffff0c"), Selected: s.Hex("#ffffff15"),
+			Raised: s.Hex("#252638"), SegmentTrack: s.Hex("#181825"), Hover: s.Hex("#ffffff0c"), Selected: s.Hex("#ffffff15"),
 			Border: s.Hex("#ffffff16"), Input: s.Hex("#ffffff28"), Text: s.Hex("#cdd6f4"),
 			Muted: s.Hex("#a6adc8"), Accent: s.Hex("#89b4fa"), AccentHover: s.Hex("#b4befe"),
 			AccentPressed: s.Hex("#74c7ec"), AccentText: s.Hex("#1e1e2e"),
@@ -109,7 +110,7 @@ func themeSchemeList() []themeScheme {
 			Key: "amber", Label: "Amber",
 			Dark: true,
 			Bg:   s.Hex("#282828"), Chrome: s.Hex("#1d2021"), Popover: s.Hex("#3c3836"),
-			Raised: s.Hex("#32302f"), Hover: s.Hex("#ffffff0c"), Selected: s.Hex("#ffffff15"),
+			Raised: s.Hex("#32302f"), SegmentTrack: s.Hex("#1d2021"), Hover: s.Hex("#ffffff0c"), Selected: s.Hex("#ffffff15"),
 			Border: s.Hex("#ffffff1c"), Input: s.Hex("#ffffff2e"), Text: s.Hex("#ebdbb2"),
 			Muted: s.Hex("#bdae99"), Accent: s.Hex("#83a598"), AccentHover: s.Hex("#8ec07c"),
 			AccentPressed: s.Hex("#458588"), AccentText: s.Hex("#1d2021"),
@@ -121,7 +122,7 @@ func themeSchemeList() []themeScheme {
 			Key: "paper", Label: "Paper",
 			Dark: false,
 			Bg:   lightBg, Chrome: lightChrome, Popover: lightPopover,
-			Raised: lightRaised, Hover: lightHover, Selected: lightSelected,
+			Raised: lightRaised, SegmentTrack: s.Hex("#ededed"), Hover: lightHover, Selected: lightSelected,
 			Border: lightBorder, Input: lightInput, Text: lightText,
 			Muted: lightMuted, Accent: lightAccent, AccentHover: s.Hex("#218bff"),
 			AccentPressed: s.Hex("#0550ae"), AccentText: s.Hex("#ffffff"),
@@ -136,12 +137,13 @@ func themeSchemeList() []themeScheme {
 // These are reassigned by applyThemeScheme so every theme paints its
 // own chrome, popover, raised surface, washes and border.
 var (
-	chromeColor   = s.LightDark(lightChrome, darkChrome)
-	popoverColor  = s.LightDark(lightPopover, darkPopover)
-	raisedColor   = s.LightDark(lightRaised, darkRaised)
-	hoverColor    = s.LightDark(lightHover, darkHover)
-	selectedColor = s.LightDark(lightSelected, darkSelected)
-	borderColor   = s.LightDark(lightBorder, darkBorder)
+	chromeColor       = s.LightDark(lightChrome, darkChrome)
+	popoverColor      = s.LightDark(lightPopover, darkPopover)
+	raisedColor       = s.LightDark(lightRaised, darkRaised)
+	segmentTrackColor s.Color
+	hoverColor        = s.LightDark(lightHover, darkHover)
+	selectedColor     = s.LightDark(lightSelected, darkSelected)
+	borderColor       = s.LightDark(lightBorder, darkBorder)
 )
 
 // State colors in each mode's range, plus soft tinted washes derived
@@ -209,6 +211,21 @@ func findThemeScheme(key string) (themeScheme, bool) {
 	return themeScheme{}, false
 }
 
+func (a *App) activeScheme() themeScheme {
+	if a != nil {
+		if sc, ok := findThemeScheme(a.currentScheme); ok && a.currentScheme != "" {
+			return sc
+		}
+		if a.themeName != nil {
+			if sc, ok := findThemeScheme(a.themeName.Peek()); ok {
+				return sc
+			}
+		}
+	}
+	sc, _ := findThemeScheme("graphite")
+	return sc
+}
+
 // applyThemeScheme mutates the package-level surface/state colors and
 // rebuilds static style variables. The caller bumps themeKey so the
 // live view tree re-reads globals and calls Context.SetTheme for
@@ -221,6 +238,7 @@ func applyThemeScheme(key string) (themeScheme, bool) {
 	chromeColor = sc.Chrome
 	popoverColor = sc.Popover
 	raisedColor = sc.Raised
+	segmentTrackColor = sc.SegmentTrack
 	hoverColor = sc.Hover
 	selectedColor = sc.Selected
 	borderColor = sc.Border

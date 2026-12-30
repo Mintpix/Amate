@@ -151,7 +151,7 @@ func (a *App) settingsExternalApps() {
 				ui.Text(a.adminNotice).Style(s.FontSize(11), s.TextColor(s.Palette.Warning), s.Wrap(true))
 			})
 			ui.Row().Style(s.Wrap(true), s.Gap(8)).Children(func() {
-				ghostPillButton("Add editor").Label(T("Add editor")).OnClick(a.addEditorFromForm)
+				settingsSecondaryButton("Add editor").OnClick(a.addEditorFromForm)
 			})
 			ui.TextInput(a.fmOpenIn).Placeholder(T("File manager command (optional, {path})")).
 				Label(T("File manager")).Style(s.Width(s.Fill))
@@ -187,19 +187,19 @@ func (a *App) settingsServerAdmin() {
 				ui.Switch(a.openAtLogin, T("Open at login"))
 				ui.Switch(a.keepServerRun, T("Keep server running after quit"))
 				ui.Row().Style(s.Wrap(true), s.Gap(8)).Children(func() {
-					ghostPillButton("Restart local server").Label(T("Restart local server and reconnect")).
+					settingsSecondaryButton("Restart local server").Label(T("Restart local server and reconnect")).
 						OnClick(func() {
 							if a.onRestartServer != nil {
 								a.onRestartServer()
 								a.adminNotice.Set(T("Local server restarted"))
 							}
 						})
-					ghostPillButton("Test local server").OnClick(func() {
+					settingsSecondaryButton("Test local server").OnClick(func() {
 						if a.localURL != "" {
 							a.testSavedHost(config.HostConfig{Name: localHostName, URL: a.localURL, Token: a.localToken})
 						}
 					})
-					ghostPillButton("Copy amated command").OnClick(a.copyAmatedLANCommand)
+					settingsSecondaryButton("Copy amated command").OnClick(a.copyAmatedLANCommand)
 				})
 			})
 			ui.Show(func() bool { return a.adminNotice.Get() != "" }, func() {

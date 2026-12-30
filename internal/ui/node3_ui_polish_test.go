@@ -43,8 +43,28 @@ func TestNode3PhoneWorkspaceActionsAndSingleCreationEntry(t *testing.T) {
 			t.Fatalf("phone workspace action %q below 32 DIP: %+v", label, r)
 		}
 	}
+	click(t, tt, "Workspace: amate")
+	waitUI(t, tt, func() bool {
+		return !textsHave(tt, "Pin workspace amate") &&
+			!textsHave(tt, "Open workspace amate in external app") &&
+			!textsHave(tt, "Rename workspace amate")
+	})
+	click(t, tt, "Workspace: amate")
+	waitUI(t, tt, func() bool {
+		return textsHave(tt, "Pin workspace amate") &&
+			textsHave(tt, "Open workspace amate in external app") &&
+			textsHave(tt, "Rename workspace amate")
+	})
 	if a.narrowViewport() != true {
 		t.Fatalf("expected narrow viewport at 390 DIP")
+	}
+}
+
+func TestNeedsYouCountIsDisplayedOnce(t *testing.T) {
+	_, _, tt := seedShotApp(t, 1280, 800, false)
+	waitUI(t, tt, func() bool { return textsHave(tt, "Needs you (2)") })
+	if countExactText(tt, "2") != 0 {
+		t.Fatalf("Needs You count is duplicated outside the heading: %v", tt.Texts())
 	}
 }
 

@@ -103,16 +103,17 @@ func (a *App) saveAutoLock() {
 	a.cfgSave(func(store *config.Store) error { return store.SetAutoLockMinutes(n) })
 }
 
-func settingsSecondaryButton(label string) ui.Element {
+func secondaryPillButton(label string) ui.Element {
 	label = T(label)
-	return ui.ButtonBase().Label(label).Style(s.Of(ghostStyle,
-		s.MinHeight(32), s.Padding(5, 12), s.Radius(8),
-		s.AlignSelf(s.Start), s.TextColor(s.Palette.Text),
-		s.Background(chromeColor), s.BorderWidth(1), s.BorderColor(borderColor),
-		s.Hover(s.Background(hoverColor), s.BorderColor(s.Palette.Accent)),
+	return ui.ButtonBase().Label(label).Style(s.Of(
+		borderedPillStyle(), s.TextColor(s.Palette.Text),
 	)).Children(func() {
 		ui.Text(label).Style(s.SingleLine(true))
 	})
+}
+
+func settingsSecondaryButton(label string) ui.Element {
+	return secondaryPillButton(label).Style(s.AlignSelf(s.Start))
 }
 
 func (a *App) settingsProxy() {

@@ -142,12 +142,20 @@ func (a *App) chatBody() {
 							ui.Show(func() bool {
 								return len(tv.VisibleRows.Get()) == 0 && !a.threadRunning(id)
 							}, func() {
-								ui.Text(func() string {
-									if a.activeReadOnly() {
-										return T("No messages recorded in this conversation.")
-									}
-									return T("No messages yet.")
-								}).Style(muted)
+								ui.Column().Style(s.Width(s.Fill), s.MinHeight(s.Percent(100)),
+									s.Align(s.Center), s.Justify(s.Center), s.Gap(8), s.Padding(48, 16)).Children(func() {
+									ui.Show(a.activeReadOnly, func() {
+										iconTile(iconHistory, s.Palette.TextMuted, 40, 18)
+									}, func() {
+										iconTile(iconSend, s.Palette.TextMuted, 40, 18)
+									})
+									ui.Text(func() string {
+										if a.activeReadOnly() {
+											return T("No messages recorded in this conversation.")
+										}
+										return T("No messages yet.")
+									}).Style(muted, s.FontSize(14), s.SingleLine(true), s.Ellipsis("…"))
+								})
 							}, func() {
 								ui.For(tv.VisibleRows, func(r *ChatRow) string { return r.ID }, func(r *ChatRow) {
 									a.chatRow(r, id)
@@ -170,7 +178,7 @@ func (a *App) chatBody() {
 				sc := tv.ChatScroll
 				return sc.MaxY()-sc.Y() > 12
 			}, func() {
-				ui.Column().Style(s.Align(s.Center), s.Width(s.Fill), s.Padding(4, 10, 0, 10), s.Gap(4)).Children(func() {
+				ui.Column().Style(s.Align(s.Center), s.Width(s.Fill), s.Padding(6, 16, 8, 16), s.Gap(4)).Children(func() {
 					ui.Show(func() bool { return tv.NewBelow.Get() > 0 }, func() {
 						ui.ButtonBase().Label(Tf("%d new messages", tv.NewBelow.Get())).Style(s.Of(ghostPillStyle,
 							s.Background(accentSoftColor), s.BorderWidth(1), s.BorderColor(s.Palette.Accent),
@@ -194,7 +202,7 @@ func (a *App) chatBody() {
 			ui.Show(func() bool { return len(tv.Pending.Get()) > 0 }, func() {
 				ui.ScrollView().Label(T("Pending approvals")).Style(s.Width(s.Fill),
 					s.Dynamic(func() s.Attr { return s.MaxHeight(approvalStackMaxHeight()) })).Children(func() {
-					ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 						ui.For(tv.Pending, func(req *protocol.ApprovalRequest) string { return req.ID }, func(req *protocol.ApprovalRequest) {
 							a.approvalBar(req)
 						})
@@ -231,6 +239,78 @@ func (a *App) chatFindBar(id string) {
 
 // chatRow wraps one row so its laid-out element can be scrolled into
 // view by find, unread jump, and restored reading positions.
+func (a *App) markdownCodeBlock(b *markdown.CodeBlockView) {
+	sc := a.activeScheme()
+	a.renderMarkdownCodeBlock(b, sc.Raised, sc.Border, sc.Muted)
+}
+
+func (a *App) renderMarkdownCodeBlock(b *markdown.CodeBlockView, background, border, muted s.Color) {
+	label := "Code"
+	if b.Language != "" {
+		label += ", " + b.Language
+	}
+	ui.Column().Style(s.Background(background), s.BorderWidth(1), s.BorderColor(border),
+		s.Radius(8), s.Overflow(s.Clip)).Role(ui.RoleGroup).Label(label).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.MinHeight(36), s.Gap(8), s.Align(s.Center), s.Padding(2, 8, 2, 12),
+			s.BorderWidth(s.Pad(0, 0, 1, 0)), s.BorderColor(border)).Children(func() {
+			if b.Language == "" {
+				ui.Text(T("Code")).Unselectable().Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(muted))
+			} else {
+				ui.Text(b.Language).Unselectable().Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(muted))
+			}
+			ui.Spacer()
+			b.CopyButton().Style(s.MinHeight(32), s.Padding(4, 10), s.Radius(6))
+		})
+		b.Body().Style(s.Padding(4, 0, 0, 0))
+	})
+}
+
+func (a *App) chatThinkingCard(r *ChatRow) {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+		ui.ButtonBase().Label(func() string {
+			if r.Streaming.Get() {
+				return T("Thinking…")
+			}
+			return T("Thinking")
+		}).Style(s.Of(ghostPillStyle, s.Width(s.Fill), s.Justify(s.Start),
+			s.Dynamic(func() s.Attr {
+				if a.narrowViewport() {
+					return s.MinHeight(32)
+				}
+				return s.MinHeight(28)
+			}), s.Padding(4, 6))).
+			OnClick(func() { r.Expanded.Set(!r.Expanded.Get()) }).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.Dynamic(func() {
+					if r.Expanded.Get() {
+						ui.Icon(iconChevronDown).Style(s.Width(11), s.Height(11), s.TextColor(s.Palette.TextMuted))
+						return
+					}
+					ui.Icon(iconChevronRight).Style(s.Width(11), s.Height(11), s.TextColor(s.Palette.TextMuted))
+				})
+				ui.Show(r.Streaming.Get, func() {
+					breathingDot(6, s.Palette.Accent)
+				})
+				ui.Text(func() string {
+					if r.Streaming.Get() {
+						return T("Thinking…")
+					}
+					return T("Thinking")
+				}).Style(s.FontSize(12), s.FontWeight(s.Medium), muted)
+			})
+		})
+		ui.Show(r.Expanded, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(2, 0, 2, 10),
+				s.BorderWidth(s.Pad(0, 0, 0, 2)), s.BorderColor(borderColor)).Children(func() {
+				ui.ScrollView().Label(T("Thinking details")).Style(s.Width(s.Fill), s.MaxHeight(220)).Children(func() {
+					ui.Text(r.Text).Selectable().Style(s.FontSize(12), s.LineHeight(1.45),
+						s.TextColor(s.Palette.TextMuted), s.Width(s.Fill), s.Wrap(true))
+				})
+			})
+		})
+	})
+}
+
 func (a *App) chatRow(r *ChatRow, sid string) {
 	tv := a.views[sid]
 	el := ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.NoShrink(true)).Children(func() {
@@ -260,7 +340,7 @@ func (a *App) chatRowBody(r *ChatRow, sid string) {
 			ui.Column().Style(s.Align(s.End), s.Gap(6), bubble).Children(func() {
 				ui.Show(func() bool { return r.Text.Get() != "" }, func() {
 					ui.Text(r.Text).Selectable().Style(s.Padding(8, 13), s.Radius(10),
-						s.Background(raisedColor))
+						s.Background(raisedColor), s.BorderWidth(1), s.BorderColor(borderColor))
 				})
 				ui.Dynamic(func() {
 					imgs := r.Images.Get()
@@ -292,7 +372,7 @@ func (a *App) chatRowBody(r *ChatRow, sid string) {
 				markdown.Stream(text, done, &a.md)
 			})
 			ui.Show(func() bool { return !r.Streaming.Get() && text.Get() != "" }, func() {
-				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.Start)).Children(func() {
 					ui.ButtonBase().Label(func() string {
 						if r.Copied.Get() {
 							return T("Copied")
@@ -322,162 +402,9 @@ func (a *App) chatRowBody(r *ChatRow, sid string) {
 			})
 		})
 	case KindThinking:
-		// A quiet inline step line that expands in place.
-		ui.Column().Style(s.Gap(3), s.Padding(2, 4), s.Radius(6),
-			s.Hover(s.Background(hoverColor)), microMotion()).
-			OnClick(func() { r.Expanded.Set(!r.Expanded.Get()) }).Children(func() {
-			ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
-				ui.Dynamic(func() {
-					if r.Expanded.Get() {
-						ui.Icon(iconChevronDown).Style(s.Width(10), s.Height(10), s.TextColor(s.Palette.TextMuted))
-						return
-					}
-					ui.Icon(iconChevronRight).Style(s.Width(10), s.Height(10), s.TextColor(s.Palette.TextMuted))
-				})
-				ui.Show(r.Streaming.Get, func() {
-					breathingDot(6, s.Palette.Accent)
-				})
-				ui.Text(func() string {
-					if r.Streaming.Get() {
-						return T("Thinking…")
-					}
-					return T("Thinking")
-				}).Style(s.FontSize(13), muted)
-			})
-			ui.Show(r.Expanded, func() {
-				ui.Text(r.Text).Style(s.FontSize(12), muted)
-			})
-		})
+		a.chatThinkingCard(r)
 	case KindTool:
-		// Compact step line: a hairline frame only while its details show.
-		ui.Column().Style(s.Dynamic(func() s.Attr {
-			base := s.Of(s.Gap(4), s.Padding(4, 4), s.Radius(6),
-				s.Hover(s.Background(hoverColor)), microMotion())
-			if r.Expanded.Get() {
-				return s.Of(base, s.Padding(6, 10), s.Radius(8),
-					s.Background(chromeColor), s.BorderWidth(1), s.BorderColor(borderColor))
-			}
-			return base
-		})).Children(func() {
-			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Grow(1), s.MinWidth(0),
-					microMotion()).OnClick(func() { r.Expanded.Set(!r.Expanded.Get()) }).Children(func() {
-					ui.Icon(func() *ui.SVG {
-						if r.IsError.Get() {
-							return iconAlert
-						}
-						if r.Done.Get() {
-							return iconCheck
-						}
-						return iconDot
-					}).Style(s.Width(12), s.Height(12), s.Dynamic(func() s.Attr {
-						if r.IsError.Get() {
-							return s.TextColor(dangerColor)
-						}
-						if r.Done.Get() {
-							return s.TextColor(successColor)
-						}
-						return s.TextColor(warningColor)
-					}))
-					ui.Text(func() string {
-						if n := r.ToolName.Get(); n != "" {
-							return n
-						}
-						return "tool"
-					}).Style(s.Font("monospace"), s.FontSize(12), s.FontWeight(s.Semibold))
-					ui.Text(func() string {
-						return toolArgPreview(r.ToolName.Get(), r.ToolArgs.Get())
-					}).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted),
-						s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
-				})
-				ui.ButtonBase().Label(func() string {
-					if r.Expanded.Get() {
-						return T("Hide")
-					}
-					return T("Show")
-				}).Style(ghostPillStyle).OnClick(func() { r.Expanded.Set(!r.Expanded.Get()) }).Children(func() {
-					ui.Text(func() string {
-						if r.Expanded.Get() {
-							return T("Hide")
-						}
-						return T("Show")
-					}).Style(s.SingleLine(true))
-				})
-			})
-			ui.Show(r.Expanded, func() {
-				ui.ScrollView().Label(T("Tool arguments")).Style(s.Width(s.Fill), s.MaxHeight(120),
-					s.Background(deepTerminalBg), s.Radius(6)).Children(func() {
-					ui.Text(func() string { return prettyToolArgs(r.ToolArgs.Get()) }).Selectable().Style(
-						s.Font("monospace"), s.FontSize(11), s.Padding(8),
-						s.TextColor(terminalFg), s.Width(s.Fill))
-				})
-				ui.Show(r.ShowRaw, func() {
-					ui.ScrollView().Label(T("Tool output")).Style(s.Width(s.Fill), s.MaxHeight(240)).Children(func() {
-						ui.Text(func() string {
-							if r.Raw.Get() == "" {
-								return "(no raw record)"
-							}
-							return r.Raw.Get()
-						}).Selectable().Style(toolOutStyle, s.Width(s.Fill))
-					})
-				}, func() {
-					ui.ScrollView().Label(T("Tool output")).Style(s.Width(s.Fill), s.MaxHeight(240)).Children(func() {
-						ui.Text(func() string {
-							if r.ToolResult.Get() == "" {
-								return "(no output)"
-							}
-							return r.ToolResult.Get()
-						}).Selectable().Style(toolOutStyle, s.Width(s.Fill))
-					})
-				})
-				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-					ui.ButtonBase().Label(func() string {
-						if r.ShowRaw.Get() {
-							return T("Pretty")
-						}
-						return T("Raw")
-					}).Style(ghostPillStyle).OnClick(func() { r.ShowRaw.Set(!r.ShowRaw.Get()) }).Children(func() {
-						ui.Text(func() string {
-							if r.ShowRaw.Get() {
-								return T("Pretty")
-							}
-							return T("Raw")
-						}).Style(s.SingleLine(true))
-					})
-					ui.ButtonBase().Label(func() string {
-						if r.Copied.Get() {
-							return T("Copied")
-						}
-						return T("Copy tool output")
-					}).Style(s.Dynamic(func() s.Attr {
-						if r.Copied.Get() {
-							return s.Of(ghostPillStyle, s.TextColor(successColor))
-						}
-						return ghostPillStyle
-					})).Tooltip(T("Copy tool output")).OnClick(func() {
-						text := r.ToolResult.Peek()
-						if r.ShowRaw.Peek() && r.Raw.Peek() != "" {
-							text = r.Raw.Peek()
-						}
-						a.copyRowText(r, text)
-					}).Children(func() {
-						ui.Dynamic(func() {
-							if r.Copied.Get() {
-								ui.Icon(iconCheck).Style(s.Width(11), s.Height(11))
-								return
-							}
-							ui.Icon(iconCopy).Style(s.Width(11), s.Height(11))
-						})
-						ui.Text(func() string {
-							if r.Copied.Get() {
-								return T("Copied")
-							}
-							return T("Copy")
-						}).Style(s.SingleLine(true))
-					})
-				})
-			})
-		})
+		a.chatToolCard(r)
 	case KindDecision:
 		rec := r.Decision.Get()
 		ui.Column().Style(s.Width(s.Fill), s.Padding(8, 10), s.Radius(8), s.Gap(4),
@@ -500,6 +427,166 @@ func (a *App) chatRowBody(r *ChatRow, sid string) {
 	default:
 		ui.Text(r.Text).Style(smallMuted)
 	}
+}
+
+func (a *App) chatToolCard(r *ChatRow) {
+	ui.Column().Style(s.Dynamic(func() s.Attr {
+		if r.Expanded.Get() {
+			return s.Of(s.Width(s.Fill), s.Gap(6), s.Padding(8, 10), s.Radius(8),
+				s.Background(raisedColor), s.BorderWidth(1), s.BorderColor(borderColor), microMotion())
+		}
+		return s.Of(s.Width(s.Fill), s.Gap(4), s.Padding(2, 4), s.Radius(6),
+			s.Hover(s.Background(hoverColor)), microMotion())
+	})).Children(func() {
+		a.chatToolSummary(r)
+		ui.Show(r.Expanded, func() { a.chatToolDetails(r) })
+	})
+}
+
+func (a *App) chatToolSummary(r *ChatRow) {
+	ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+		ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Grow(1), s.MinWidth(0),
+			microMotion()).OnClick(func() { r.Expanded.Set(!r.Expanded.Get()) }).Children(func() {
+			ui.Icon(func() *ui.SVG {
+				if r.IsError.Get() {
+					return iconAlert
+				}
+				if r.Done.Get() {
+					return iconCheck
+				}
+				return iconDot
+			}).Style(s.Width(12), s.Height(12), s.Dynamic(func() s.Attr {
+				if r.IsError.Get() {
+					return s.TextColor(dangerColor)
+				}
+				if r.Done.Get() {
+					return s.TextColor(successColor)
+				}
+				return s.TextColor(warningColor)
+			}))
+			ui.Text(func() string {
+				if n := r.ToolName.Get(); n != "" {
+					return n
+				}
+				return "tool"
+			}).Style(s.Font("monospace"), s.FontSize(12), s.FontWeight(s.Semibold))
+			ui.Text(func() string {
+				return toolArgPreview(r.ToolName.Get(), r.ToolArgs.Get())
+			}).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted),
+				s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
+		})
+		ui.ButtonBase().Label(func() string {
+			if r.Expanded.Get() {
+				return T("Hide")
+			}
+			return T("Show")
+		}).Style(s.Of(ghostPillStyle, s.TextColor(s.Palette.TextMuted),
+			s.Dynamic(func() s.Attr {
+				if a.narrowViewport() {
+					return s.Of(s.MinWidth(32), s.MinHeight(32))
+				}
+				return s.Of(s.MinWidth(28), s.MinHeight(28))
+			}), s.Padding(4))).
+			Tooltip(func() string {
+				if r.Expanded.Get() {
+					return T("Hide")
+				}
+				return T("Show")
+			}).OnClick(func() { r.Expanded.Set(!r.Expanded.Get()) }).Children(func() {
+			ui.Dynamic(func() {
+				if r.Expanded.Get() {
+					ui.Icon(iconChevronDown).Style(s.Width(12), s.Height(12))
+					return
+				}
+				ui.Icon(iconChevronRight).Style(s.Width(12), s.Height(12))
+			})
+		})
+	})
+}
+
+func (a *App) chatToolDetails(r *ChatRow) {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Padding(8, 10)).Children(func() {
+		ui.Text(T("Arguments")).Style(s.FontSize(10), s.FontWeight(s.Semibold),
+			s.TextColor(s.Palette.TextMuted))
+		ui.ScrollView().Label(T("Tool arguments")).Style(s.Width(s.Fill), s.MaxHeight(120)).Children(func() {
+			ui.Text(func() string { return prettyToolArgs(r.ToolArgs.Get()) }).Selectable().Style(
+				s.Font("monospace"), s.FontSize(11), s.LineHeight(1.4), s.TextColor(s.Palette.Text),
+				s.Width(s.Fill), s.Wrap(true))
+		})
+		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(borderColor))
+		ui.Text(T("Output")).Style(s.FontSize(10), s.FontWeight(s.Semibold),
+			s.TextColor(s.Palette.TextMuted))
+		ui.Show(r.ShowRaw, func() { a.chatToolOutput(r, true) }, func() { a.chatToolOutput(r, false) })
+		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Padding(6, 0, 0, 0),
+			s.BorderWidth(s.Pad(1, 0, 0, 0)), s.BorderColor(borderColor)).Children(func() {
+			a.chatToolFooter(r)
+		})
+	})
+}
+
+func (a *App) chatToolOutput(r *ChatRow, raw bool) {
+	ui.ScrollView().Label(T("Tool output")).Style(s.Width(s.Fill), s.MaxHeight(240)).Children(func() {
+		ui.Text(func() string {
+			if raw {
+				if r.Raw.Get() == "" {
+					return "(no raw record)"
+				}
+				return r.Raw.Get()
+			}
+			if r.ToolResult.Get() == "" {
+				return "(no output)"
+			}
+			return r.ToolResult.Get()
+		}).Selectable().Style(toolOutStyle, s.Width(s.Fill), s.Wrap(true))
+	})
+}
+
+func (a *App) chatToolFooter(r *ChatRow) {
+	ui.ButtonBase().Label(func() string {
+		if r.ShowRaw.Get() {
+			return T("Pretty")
+		}
+		return T("Raw")
+	}).Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(4, 8))).
+		OnClick(func() { r.ShowRaw.Set(!r.ShowRaw.Get()) }).Children(func() {
+		ui.Text(func() string {
+			if r.ShowRaw.Get() {
+				return T("Pretty")
+			}
+			return T("Raw")
+		}).Style(s.SingleLine(true))
+	})
+	ui.ButtonBase().Label(func() string {
+		if r.Copied.Get() {
+			return T("Copied")
+		}
+		return T("Copy tool output")
+	}).Style(s.Dynamic(func() s.Attr {
+		if r.Copied.Get() {
+			return s.Of(ghostPillStyle, s.MinHeight(32), s.TextColor(successColor))
+		}
+		return s.Of(ghostPillStyle, s.MinHeight(32))
+	})).Tooltip(T("Copy tool output")).OnClick(func() {
+		text := r.ToolResult.Peek()
+		if r.ShowRaw.Peek() && r.Raw.Peek() != "" {
+			text = r.Raw.Peek()
+		}
+		a.copyRowText(r, text)
+	}).Children(func() {
+		ui.Dynamic(func() {
+			if r.Copied.Get() {
+				ui.Icon(iconCheck).Style(s.Width(11), s.Height(11))
+				return
+			}
+			ui.Icon(iconCopy).Style(s.Width(11), s.Height(11))
+		})
+		ui.Text(func() string {
+			if r.Copied.Get() {
+				return T("Copied")
+			}
+			return T("Copy")
+		}).Style(s.SingleLine(true))
+	})
 }
 
 // chatErrorCard renders a turn failure with retry and terminal actions
@@ -532,14 +619,14 @@ func (a *App) chatErrorCard(r *ChatRow, sid string) {
 		}, func() {
 			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 				ui.Show(func() bool { return a.lastUserPrompt(sid) != "" }, func() {
-					ghostPillButton("Retry").OnClick(func() { a.retryLastPrompt(sid) })
+					ghostPillButton("Retry").Style(borderedPillStyle()).OnClick(func() { a.retryLastPrompt(sid) })
 				})
 				ui.Show(func() bool {
 					a.threadsVer.Get()
 					th := a.threads[sid]
 					return th != nil && th.Info.Agent == protocol.AgentAgy
 				}, func() {
-					ghostPillButton("Open Terminal").OnClick(func() { a.SetTerminalMode(sid, 1) })
+					ghostPillButton("Open Terminal").Style(borderedPillStyle()).OnClick(func() { a.SetTerminalMode(sid, 1) })
 				})
 			})
 		})
@@ -550,7 +637,7 @@ func approvalGhostButton(label string) ui.Element {
 	label = T(label)
 	return ui.ButtonBase().Label(label).Style(s.Of(ghostStyle,
 		s.MinHeight(32), s.Padding(5, 12), s.Radius(8),
-		s.TextColor(s.Palette.Text), s.Background(chromeColor),
+		s.TextColor(s.Palette.Text),
 		s.BorderWidth(1), s.BorderColor(borderColor),
 		s.Hover(s.Background(hoverColor), s.BorderColor(s.Palette.Accent)),
 	)).Children(func() {
@@ -627,7 +714,7 @@ func (a *App) approvalBar(req *protocol.ApprovalRequest) {
 	}
 	// Centered with the reading column; accent marks questions, amber
 	// marks tool permissions, and the outer padding aligns with composer.
-	ui.Column().Style(s.Align(s.Center), s.Width(s.Fill), s.Padding(0, 10, 4, 10)).Children(func() {
+	ui.Column().Style(s.Align(s.Center), s.Width(s.Fill), s.Padding(0, 16, 6, 16)).Children(func() {
 		ui.Row().Style(s.MaxWidth(752), s.Width(s.Fill), s.Radius(10),
 			s.Background(popoverColor),
 			s.BorderWidth(1), s.BorderColor(borderColor),
@@ -635,8 +722,8 @@ func (a *App) approvalBar(req *protocol.ApprovalRequest) {
 			ui.Box().Style(s.Width(3), s.Height(s.Fill), s.Background(stripe))
 			ui.Column().Style(s.Padding(12, 14), s.Gap(8), s.Grow(1), s.MinWidth(0)).Children(func() {
 				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-					ui.Icon(icon).Style(s.Width(13), s.Height(13), s.TextColor(stripe))
-					ui.Text(eyebrow).Style(s.FontSize(10), s.FontWeight(s.Semibold),
+					ui.Icon(icon).Style(s.Width(14), s.Height(14), s.TextColor(stripe))
+					ui.Text(eyebrow).Style(s.FontSize(11), s.FontWeight(s.Semibold),
 						s.LetterSpacing(0.3), s.TextColor(stripe), s.Grow(1))
 				})
 				inlineCodeText(approvalQuestionSummary(req),
@@ -1091,7 +1178,7 @@ func (a *App) openSummaryNewSession() {
 // conversations so they never look sendable.
 func (a *App) historyComposerFooter() {
 	ui.Column().Style(s.Align(s.Center), s.Width(s.Fill),
-		s.Padding(8, 10, 10, 10)).Children(func() {
+		s.Padding(8, 16, 14, 16)).Children(func() {
 		ui.Column().Style(s.MaxWidth(752), s.Width(s.Fill),
 			s.Padding(10, 12), s.Gap(8), s.Radius(10),
 			s.Background(popoverColor), s.BorderWidth(1), s.BorderColor(borderColor)).Label(T("Read-only history")).Children(func() {
@@ -1130,7 +1217,7 @@ func (a *App) historyComposerFooter() {
 					th := a.activeThread()
 					return th != nil && th.Info.Archived
 				}, func() {
-					ghostPillButton("Restore to sidebar").Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(5, 12))).
+					ghostPillButton("Restore to sidebar").Style(borderedPillStyle()).
 						OnClick(a.restoreActive)
 				})
 				ui.Show(func() bool {
@@ -1150,11 +1237,11 @@ func (a *App) historyComposerFooter() {
 							return
 						}
 						ghostPillButton("New conversation with summary").
-							Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(5, 12))).
+							Style(borderedPillStyle()).
 							OnClick(a.openSummaryNewSession)
 					})
 				})
-				ghostPillButton("New session here").Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(5, 12))).
+				ghostPillButton("New session here").Style(borderedPillStyle()).
 					OnClick(func() {
 						cwd := ""
 						if th := a.activeThread(); th != nil {
@@ -1239,7 +1326,7 @@ func (a *App) composerActive() {
 	// fill, input border, FocusWithin focus ring, icon buttons. The
 	// outer padding matches the approval bar so both edges align.
 	ui.Column().Style(s.Align(s.Center), s.Width(s.Fill),
-		s.Padding(8, 10, 10, 10), s.Gap(6)).Children(func() {
+		s.Padding(8, 16, 14, 16), s.Gap(6)).Children(func() {
 		a.queueBar()
 		a.handoffBar()
 		a.forkEditBar()
@@ -1251,8 +1338,8 @@ func (a *App) composerActive() {
 			})
 		})
 		ui.Row().Style(s.MaxWidth(752), s.Width(s.Fill),
-			s.Padding(4, 6), s.Gap(4), s.Align(s.Center), s.Radius(22),
-			s.Background(s.Palette.Background),
+			s.Padding(6, 10, 6, 12), s.Gap(4), s.Align(s.Center), s.Radius(16),
+			s.Background(raisedColor),
 			s.BorderWidth(1), s.BorderColor(borderColor),
 			s.FocusWithin(s.BorderColor(s.Palette.Focus))).Children(func() {
 			a.attachImageButton()

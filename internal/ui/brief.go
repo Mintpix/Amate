@@ -83,7 +83,7 @@ func (a *App) briefInspector() {
 func (a *App) briefReadView(tv *ThreadView) {
 	bv := tv.BriefUI
 	ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
-		ui.Text(T("Brief")).Style(s.FontSize(14), s.FontWeight(s.Semibold), s.Grow(1))
+		ui.Text(T("Brief")).Style(inspectorSectionTitleStyle(), s.Grow(1))
 		ghostPillButton("New brief").OnClick(func() { a.openBriefEditor(tv, nil) })
 		ui.Show(func() bool { return tv.Brief.Get() != nil }, func() {
 			ghostPillButton("Edit").OnClick(func() { a.openBriefEditor(tv, tv.Brief.Get()) })
@@ -97,7 +97,7 @@ func (a *App) briefReadView(tv *ThreadView) {
 			if b == nil {
 				return
 			}
-			ui.Column().Style(surfaceCard(12, 12), s.Width(s.Fill), s.Gap(8)).Children(func() {
+			ui.Column().Style(inspectorCard(), s.Width(s.Fill), s.Gap(8)).Children(func() {
 				ui.Text(b.Title).Style(s.FontSize(15), s.FontWeight(s.Semibold), s.Wrap(true))
 				if b.Goal != "" {
 					ui.Text(b.Goal).Style(smallMuted, s.Wrap(true))
@@ -121,7 +121,7 @@ func (a *App) briefReadView(tv *ThreadView) {
 	ui.Show(func() bool { return len(bv.List.Get()) > 0 }, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Gap(4), s.Padding(8, 0, 0, 0),
 			s.BorderWidth(s.Pad(1, 0, 0, 0)), s.BorderColor(borderColor)).Children(func() {
-			ui.Text(T("Saved briefs")).Style(gitSectionStyle)
+			ui.Text(T("Saved briefs")).Style(inspectorSectionTitleStyle())
 			ui.For(bv.List, func(b protocol.Brief) string { return b.ID }, func(b protocol.Brief) {
 				bb := b
 				selected := func() bool {
@@ -157,10 +157,18 @@ func (a *App) briefReadView(tv *ThreadView) {
 // headings so a Brief reads as one calm document rather than a full
 // Markdown article.
 func (a *App) briefMarkdownOptions() *markdown.Options {
-	opts := &markdown.Options{WrapCode: a.md.WrapCode}
+	sc := a.activeScheme()
+	opts := &markdown.Options{
+		WrapCode: a.md.WrapCode,
+		CodeBlock: func(b *markdown.CodeBlockView) {
+			a.renderMarkdownCodeBlock(b, sc.Bg, sc.Border, sc.Muted)
+		},
+	}
 	if a.md.Theme != nil {
 		th := *a.md.Theme
 		th.FontSize = 12
+		th.CodeBlockBackground = sc.Bg
+		th.CodeBlockBorder = sc.Border
 		for i := range th.Headings {
 			th.Headings[i].Size = 1.12
 			th.Headings[i].Weight = s.Semibold

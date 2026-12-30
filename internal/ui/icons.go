@@ -32,6 +32,7 @@ var (
 	iconMenu           = iconSVG(`<line x1="2.5" y1="4.5" x2="13.5" y2="4.5"/><line x1="2.5" y1="8" x2="13.5" y2="8"/><line x1="2.5" y1="11.5" x2="13.5" y2="11.5"/>`)
 	iconSend           = iconSVG(`<path d="M9.7 14.5a.4.4 0 0 0 .63 0l4.35-12.7a.34.34 0 0 0-.42-.42L1.5 5.7a.4.4 0 0 0 0 .63l5.3 2.1a1.3 1.3 0 0 1 .74.74Z"/><path d="m14.6 1.4-7.3 7.3"/>`)
 	iconArrowUp        = iconSVG(`<path d="M8 13V3"/><path d="m3.5 7.5 4.5-4.5 4.5 4.5"/>`)
+	iconDownload       = iconSVG(`<path d="M8 2.5v8"/><path d="m4.5 7 3.5 3.5L11.5 7"/><path d="M2.5 13.5h11"/>`)
 
 	// Git change marks: a square with a plus, a dot or a minus,
 	// colored by status at use.
@@ -44,6 +45,9 @@ var (
 	iconDot   = iconSVG(`<circle cx="8" cy="8" r="7" fill="currentColor" stroke="none"/>`)
 	iconCheck = iconSVG(`<path d="M13 4 6 11l-3-3"/>`)
 	iconPty   = iconSVG(`<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="m4 6 2 2-2 2"/><path d="M8 10h4"/>`)
+	// iconTerminal reuses the prompt glyph for terminal handoff controls.
+	iconTerminal = iconPty
+	iconLock     = iconSVG(`<rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5 7V5a3 3 0 0 1 6 0v2"/>`)
 	// Lucide sliders-horizontal: two rails with offset knobs, clearly
 	// distinct from iconSun's radial rays.
 	iconSettings    = iconSVG(`<path d="M2.5 4.5h11M2.5 11.5h11"/><path d="M5.5 2.5v4M10.5 9.5v4"/>`)

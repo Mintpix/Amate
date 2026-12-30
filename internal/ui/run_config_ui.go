@@ -156,12 +156,11 @@ func (a *App) runConfigsPanel(tv *ThreadView) {
 			len(tv.RunConfigs.Get()) > 0 || tv.RunConfigRunningKey.Get() != "" ||
 			tv.RunConfigResult.Get() != nil || tv.RunConfigNotice.Get() != ""
 	}, func() {
-		ui.Column().Style(surfaceCard(9, 11), s.Width(s.Fill), s.Gap(6)).Children(func() {
+		ui.Column().Style(inspectorCard(), s.Width(s.Fill), s.Gap(6)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
-				ui.Text(T("Run configurations")).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.Grow(1), s.MinWidth(0))
+				ui.Text(T("Run configurations")).Style(inspectorSectionTitleStyle(), s.Grow(1), s.MinWidth(0))
 				ui.Text(func() string { return strconv.Itoa(len(tv.RunConfigs.Get())) }).Style(neutralBadge())
 			})
-			ui.Text(T("Repository commands run only after approval.")).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Wrap(true))
 			ui.Show(func() bool { return tv.RunConfigLoading.Get() }, func() {
 				ui.Text(T("Loading run configurations…")).Style(smallMuted)
 			}, nil)
@@ -176,8 +175,11 @@ func (a *App) runConfigsPanel(tv *ThreadView) {
 				if len(configs) == 0 {
 					return
 				}
-				ui.Column().Style(s.Gap(8), s.Width(s.Fill), s.MinWidth(0)).Children(func() {
-					for _, cfg := range configs {
+				ui.Column().Style(s.Gap(6), s.Width(s.Fill), s.MinWidth(0)).Children(func() {
+					for i, cfg := range configs {
+						if i > 0 {
+							ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(borderColor))
+						}
 						a.runConfigRow(tv, cfg)
 					}
 				})
@@ -209,19 +211,17 @@ func (a *App) runConfigRow(tv *ThreadView, cfg protocol.RunConfig) {
 				ui.Text(T("Unapproved")).Style(softBadge(warningColor))
 			}
 			if tv.RunConfigRunningKey.Get() == key {
-				ghostPillButton("Cancel run").Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(4, 8))).
+				ghostPillButton("Cancel run").Style(borderedPillStyle()).
 					OnClick(func() { a.cancelRunConfig(true) })
 			} else {
-				ghostPillButton(Tf("Run %s", label)).Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(4, 8))).Disabled(func() bool {
+				ghostPillButton(Tf("Run %s", label)).Style(borderedPillStyle()).Disabled(func() bool {
 					return tv.RunConfigRunningKey.Get() != ""
 				}).OnClick(func() { a.openRunConfigConfirm(tv, cfg) })
 			}
 		})
-		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
-			ui.Text(cfg.Command).Style(s.Font("monospace"), s.FontSize(11), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
-			ui.Text(Tf("Working directory: %s · Timeout: %ds", cfg.Cwd, cfg.TimeoutSeconds)).Style(
-				s.FontSize(10), s.TextColor(s.Palette.TextMuted), s.Shrink(0))
-		})
+		ui.Text(cfg.Command).Style(s.Font("monospace"), s.FontSize(11), s.Width(s.Fill), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
+		ui.Text(Tf("Working directory: %s · Timeout: %ds", cfg.Cwd, cfg.TimeoutSeconds)).Style(
+			s.FontSize(10), s.TextColor(s.Palette.TextMuted), s.Width(s.Fill), s.Wrap(true))
 		ui.Show(func() bool { return tv.RunConfigConfirmKey.Get() == key }, func() {
 			a.runConfigConfirmPanel(tv, cfg)
 		})

@@ -59,8 +59,7 @@ func (a *App) SetOnQuit(fn func()) {
 func (a *App) quitDialog() {
 	ui.Dialog(a.quitPrompt, func(panel ui.Element) {
 		panel.Label(T("Quit Amate?")).Style(s.Dynamic(func() s.Attr {
-			return s.Of(s.Background(popoverColor), dialogWidthAttrs(420),
-				s.Shadow(shadowFloating))
+			return popoverDialogStyle(420)
 		}))
 		dialogHeader("Quit Amate?", "Close quit dialog", func() {
 			a.quitPrompt.Set(false)
@@ -85,8 +84,7 @@ func (a *App) quitDialog() {
 func (a *App) stopAgentDialog() {
 	ui.Dialog(a.stopConfirm, func(panel ui.Element) {
 		panel.Label(T("Stop agent?")).Style(s.Dynamic(func() s.Attr {
-			return s.Of(s.Background(popoverColor), dialogWidthAttrs(420),
-				s.Shadow(shadowFloating))
+			return popoverDialogStyle(420)
 		}))
 		dialogHeader("Stop agent?", "Close stop dialog", func() {
 			a.stopConfirm.Set(false)

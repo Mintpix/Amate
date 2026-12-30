@@ -229,7 +229,7 @@ func (a *App) fillHostFromSSH(rec config.SSHHostRecord) {
 	a.hostFormToken.Set("")
 	a.hostFormErr.Set("")
 	a.pendingSSH = &rec
-	a.hostTest.Set(T("SSH metadata filled"))
+	a.setHostTest(T("SSH metadata filled"), false)
 }
 
 func sshMetaText(rec *config.SSHHostRecord) string {
@@ -453,14 +453,16 @@ func (a *App) privacyCurtain() {
 			s.Background(s.Palette.Background), s.Align(s.Center), s.Justify(s.Center), s.Padding(20)))
 		panel.Style(s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center),
 			s.Justify(s.Center), s.Gap(12), s.Padding(20), s.Background(s.Palette.Background)))
-		iconTile(iconPty, s.Palette.Accent, 48, 24)
+		iconTile(iconLock, s.Palette.Accent, 52, 24)
 		ui.Text("Amate").Style(s.FontSize(20), s.FontWeight(s.Bold))
 		ui.Show(a.appLocked.Get, func() {
-			ui.Text(T("Amate is locked")).Style(s.FontSize(15), s.FontWeight(s.Medium))
+			ui.Text(T("Amate is locked")).Style(s.FontSize(14), s.FontWeight(s.Medium),
+				s.TextColor(s.Palette.TextMuted))
 			ui.Show(func() bool { return a.appLockErr.Get() != "" }, func() {
 				ui.Text(a.appLockErr).Style(s.FontSize(12), s.TextColor(s.Palette.Warning))
 			})
-			primaryButton("Unlock").Disabled(a.appLockBusy.Get).OnClick(a.requestUnlock)
+			primaryButton("Unlock").Style(s.MinHeight(36), s.Padding(8, 20), s.Radius(10)).
+				Disabled(a.appLockBusy.Get).OnClick(a.requestUnlock)
 		}, func() {
 			ui.Text(T("Content hidden while the app is in the background")).Style(smallMuted)
 		})

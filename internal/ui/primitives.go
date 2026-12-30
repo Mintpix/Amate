@@ -126,6 +126,22 @@ func primaryButton(label string) ui.Element {
 	return ui.PrimaryButton(T(label))
 }
 
+// dangerButton reserves the destructive fill for explicit confirmations.
+func dangerButton(label string) ui.Element {
+	label = T(label)
+	return ui.ButtonBase().Label(label).Style(s.Of(
+		s.MinHeight(32), s.Padding(6, 12), s.Radius(8),
+		s.Align(s.Center), s.Justify(s.Center),
+		s.FontSize(13), s.FontWeight(s.Medium),
+		s.Background(s.Palette.Danger), s.TextColor(s.Palette.AccentText),
+		s.Hover(s.Opacity(0.9)),
+		s.Pressed(s.Opacity(0.82)),
+		microMotion(),
+	)).Children(func() {
+		ui.Text(label).Style(s.SingleLine(true))
+	})
+}
+
 // ghostPillButton is the tighter inline variant for one-word row
 // actions and confirm/cancel pairs.
 func ghostPillButton(label string) ui.Element {
@@ -133,6 +149,17 @@ func ghostPillButton(label string) ui.Element {
 	return ui.ButtonBase().Label(label).Style(ghostPillStyle).Children(func() {
 		ui.Text(label).Style(s.SingleLine(true))
 	})
+}
+
+// borderedPillStyle is the restrained secondary control used when a
+// text action needs a clearer affordance than the borderless ghost
+// pill, such as file-tree tools, transfer actions and run controls.
+func borderedPillStyle() s.Attr {
+	return s.Of(ghostPillStyle,
+		s.MinHeight(32), s.Padding(4, 10), s.Radius(8),
+		s.BorderWidth(1), s.BorderColor(borderColor),
+		s.Hover(s.Background(hoverColor), s.BorderColor(inputBorderColor), s.TextColor(s.Palette.Text)),
+	)
 }
 
 // ghostPillButtonNamed keeps a short visible label while giving the
@@ -238,6 +265,21 @@ func surfaceCard(py, px float32) s.Attr {
 	)
 }
 
+// inspectorCard gives Files, Git, Brief, RunConfigs and Transfers one
+// shared compact inset rhythm.
+func inspectorCard() s.Attr { return surfaceCard(10, 12) }
+
+func inspectorSectionTitleStyle() s.Attr {
+	return s.Of(s.FontSize(12), s.FontWeight(s.Semibold))
+}
+
+// popoverDialogStyle gives every floating dialog the same crisp edge and
+// quiet elevation while leaving its width to the caller.
+func popoverDialogStyle(width float32) s.Attr {
+	return s.Of(s.Background(popoverColor), dialogWidthAttrs(width),
+		s.BorderWidth(1), s.BorderColor(borderColor), s.Shadow(shadowFloating))
+}
+
 // softBadge styles a compact semantic pill using a tinted wash of its
 // own hue, keeping the label readable without a loud solid block.
 func softBadge(c s.Color) s.Attr {
@@ -292,39 +334,52 @@ func iconTile(ic *ui.SVG, color s.Color, box, glyph float32) ui.Element {
 	})
 }
 
+// segmentTrackStyle is shared by all segmented controls, including the
+// wrapped preference groups.
+func segmentTrackStyle(fill, wrap bool) s.Attr {
+	track := s.Of(s.Gap(2), s.Padding(3), s.Radius(10), s.Align(s.Center),
+		s.Background(segmentTrackColor), s.BorderWidth(1), s.BorderColor(borderColor))
+	if fill {
+		track = s.Of(track, s.Width(s.Fill))
+	} else {
+		track = s.Of(track, s.AlignSelf(s.Start))
+	}
+	if wrap {
+		track = s.Of(track, s.Wrap(true))
+	}
+	return track
+}
+
+func segmentOptionStyle(fill bool) s.Attr {
+	item := s.Of(
+		s.MinHeight(32), s.Padding(4, 12), s.Radius(6), s.FontSize(12),
+		s.Align(s.Center), s.Justify(s.Center),
+		s.TextColor(s.Palette.TextMuted), s.BorderWidth(1), s.BorderColor(s.Transparent),
+		s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)),
+		s.Pressed(s.Background(selectedColor), s.TextColor(s.Palette.Text)),
+		s.Checked(s.Background(popoverColor), s.BorderColor(s.Palette.Accent),
+			s.TextColor(s.Palette.Text), s.FontWeight(s.Medium)),
+		microMotion(),
+	)
+	if fill {
+		item = s.Of(item, s.Grow(1), s.MinWidth(0))
+	}
+	return item
+}
+
 // segmentControl is the shared recessed-track segmented control: a
 // quiet inset track with a lifted active pill. visible are the labels
 // shown in the UI, accessible the spoken choice names (defaults to
 // visible when nil), and fill stretches every segment across the row.
 func segmentControl(selected *ui.Signal[int], visible, accessible []string, group string, fill bool) ui.Element {
 	parts := ui.SegmentedBase(selected)
-	track := s.Of(s.Gap(2), s.Padding(3), s.Radius(10), s.Align(s.Center),
-		s.Background(chromeColor), s.BorderWidth(1), s.BorderColor(borderColor))
-	if fill {
-		track = s.Of(track, s.Width(s.Fill))
-	} else {
-		track = s.Of(track, s.AlignSelf(s.Start))
-	}
-	parts.Group.Label(group).Style(track).Children(func() {
+	parts.Group.Label(group).Style(segmentTrackStyle(fill, false)).Children(func() {
 		for i, label := range visible {
 			name := label
 			if i < len(accessible) && accessible[i] != "" {
 				name = accessible[i]
 			}
-			itemStyle := s.Of(
-				s.MinHeight(32), s.Padding(4, 12), s.Radius(6), s.FontSize(12),
-				s.Align(s.Center), s.Justify(s.Center),
-				s.TextColor(s.Palette.TextMuted),
-				s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)),
-				s.Pressed(s.Background(selectedColor), s.TextColor(s.Palette.Text)),
-				s.Checked(s.Background(selectedColor), s.TextColor(s.Palette.Text),
-					s.FontWeight(s.Medium)),
-				microMotion(),
-			)
-			if fill {
-				itemStyle = s.Of(itemStyle, s.Grow(1), s.MinWidth(0))
-			}
-			item := parts.Segment().Label(name).Style(itemStyle)
+			item := parts.Segment().Label(name).Style(segmentOptionStyle(fill))
 			item.Children(func() {
 				ui.Text(label).Style(s.SingleLine(true))
 			})

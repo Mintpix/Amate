@@ -181,6 +181,35 @@ func TestSettingsAboutAndSavedHostTest(t *testing.T) {
 	if got := a.hostTest.Peek(); !strings.Contains(got, "ms") {
 		t.Fatalf("saved-host test result missing latency: %q", got)
 	}
+	if a.hostTestErr.Peek() {
+		t.Fatal("successful host test was marked as an error")
+	}
+}
+
+func TestSavedHostFailureFeedbackMarksErrorWithoutSecrets(t *testing.T) {
+	a, _, store, _, tt := seedSettingsApp(t, nil)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	h, err := store.UpsertHost(config.HostConfig{Name: "offline-box", URL: srv.URL, Token: "secret-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.reloadHosts()
+	click(t, tt, "Settings")
+	waitUI(t, tt, func() bool { return textsHave(tt, "Test offline-box") })
+	click(t, tt, "Test offline-box")
+	waitUI(t, tt, func() bool {
+		return a.hostTestErr.Peek() && strings.Contains(a.hostTest.Peek(), "offline-box: cannot reach")
+	})
+	got := a.hostTest.Peek()
+	if strings.Contains(got, h.URL) || strings.Contains(got, h.Token) {
+		t.Fatalf("host feedback leaked URL or token: %q", got)
+	}
+	if !textsHave(tt, got) {
+		t.Fatalf("semantic host error feedback is not visible: %q", tt.Texts())
+	}
 }
 
 // New-session Agent/approval choices are dialog-local drafts: temporary
@@ -720,19 +749,79 @@ func TestPhoneNeedsYouToggleHidesTopBarAlertAndSidebarSection(t *testing.T) {
 	waitUI(t, tt, func() bool { return textsHave(tt, "Needs you (") })
 }
 
+func TestSettingsShortcutRowsStayInsideDesktopAndPhone(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		width  float32
+		height float32
+		phone  bool
+	}{
+		{name: "desktop", width: 1280, height: 800},
+		{name: "phone", width: 390, height: 600, phone: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, tt := seedShotApp(t, tc.width, tc.height, tc.phone)
+			if tc.phone {
+				openPhoneSettings(t, tt)
+			} else {
+				click(t, tt, "Settings")
+			}
+			click(t, tt, "Shortcuts")
+			waitUI(t, tt, func() bool { return textsHave(tt, "Rebind shortcuts") })
+			scrollSettingsToLabel(t, tt, "Rebind shortcuts")
+			scrollSettingsToLabel(t, tt, "Reset shortcut")
+			tt.Frame()
+			reset := findRect(t, tt, "Reset shortcut")
+			if !insideWindow(reset, tc.width, tc.height) || reset.H < 32 {
+				t.Fatalf("shortcut reset out of bounds or below 32 DIP: %+v", reset)
+			}
+			var recorder ui.AccessInfo
+			foundRecorder := false
+			for _, item := range tt.AccessAll() {
+				if item.Name == "Open Settings" && item.Focusable {
+					recorder = item
+					foundRecorder = true
+					break
+				}
+			}
+			if !foundRecorder || !insideWindow(recorder.Bounds, tc.width, tc.height) || recorder.Bounds.H < 32 {
+				t.Fatalf("shortcut recorder out of bounds or below 32 DIP: %+v found=%v", recorder, foundRecorder)
+			}
+		})
+	}
+}
+
+func assertPhoneSettingsNavTargets(t *testing.T, tt *ui.Tester, width, height float32) {
+	t.Helper()
+	for _, sec := range settingsSections {
+		r, ok := tt.Find(sec.title)
+		if !ok || !insideWindow(r, width, height) || r.H < 32 {
+			t.Fatalf("settings nav %q is missing, clipped or below 32 DIP: %+v ok=%v", sec.title, r, ok)
+		}
+	}
+}
+
+func TestPhoneSettingsNavTouchTargetsAt390x600(t *testing.T) {
+	_, _, tt := seedShotApp(t, 390, 600, true)
+	openPhoneSettings(t, tt)
+	assertPhoneSettingsNavTargets(t, tt, 390, 600)
+}
+
 func TestPhoneSettingsNavTouchTargetsAtFont18Spacious(t *testing.T) {
-	a, _, tt := seedShotApp(t, 390, 844, true)
+	a, _, tt := seedShotApp(t, 390, 600, true)
 	openPhoneSettings(t, tt)
 	click(t, tt, "Appearance")
 	waitUI(t, tt, func() bool {
 		tt.Frame()
 		return a.settingsTab.Peek() == 1 && textsHave(tt, "Theme: Graphite")
 	})
+	scrollSettingsToLabel(t, tt, "Spacious")
 	click(t, tt, "Spacious")
 	waitUI(t, tt, func() bool {
 		return a.densitySel.Peek() == 2 && a.density == "spacious" &&
 			a.cfg().Density() == "spacious"
 	})
+	scrollSettingsToLabel(t, tt, "18")
 	click(t, tt, "18")
 	waitUI(t, tt, func() bool {
 		return a.fontSel.Peek() == 6 && a.fontSizeSel.Peek() == 18 &&
@@ -741,19 +830,11 @@ func TestPhoneSettingsNavTouchTargetsAtFont18Spacious(t *testing.T) {
 	for range 3 {
 		tt.Frame()
 	}
-	for _, sec := range settingsSections {
-		r, ok := tt.Find(sec.title)
-		if !ok {
-			t.Fatalf("settings nav %q missing at font18/spacious: %v", sec.title, tt.Texts())
-		}
-		if r.W <= 0 || r.H < 30 || r.X < -0.5 || r.X+r.W > 391 {
-			t.Fatalf("settings nav %q clipped or too small at 390: %+v", sec.title, r)
-		}
-	}
+	assertPhoneSettingsNavTargets(t, tt, 390, 600)
 	scrollSettingsToLabel(t, tt, "18")
 	for _, size := range []string{"12", "13", "14", "15", "16", "17", "18"} {
 		r, ok := tt.Find(size)
-		if !ok || r.W <= 0 || r.H < 30 || r.X < -0.5 || r.X+r.W > 391 || r.Y+r.H > 845 {
+		if !ok || r.W <= 0 || r.H < 32 || r.X < -0.5 || r.X+r.W > 391 || r.Y+r.H > 601 {
 			t.Fatalf("font choice %q clipped or too small at 18/spacious: %+v ok=%v", size, r, ok)
 		}
 	}
@@ -763,14 +844,16 @@ func TestPhoneSettingsNavTouchTargetsAtFont18Spacious(t *testing.T) {
 	}
 	for _, name := range []string{"Compact", "Comfortable", "Spacious"} {
 		r, ok := tt.Find(name)
-		if !ok || r.W <= 0 || r.H < 30 {
+		if !ok || r.W <= 0 || r.H < 32 {
 			t.Fatalf("density choice %q too small: %+v ok=%v", name, r, ok)
 		}
 	}
+	scrollSettingsToLabel(t, tt, "Comfortable")
 	click(t, tt, "Comfortable")
 	waitUI(t, tt, func() bool {
 		return a.densitySel.Peek() == 1 && a.cfg().Density() == "comfortable"
 	})
+	scrollSettingsToLabel(t, tt, "Spacious")
 	click(t, tt, "Spacious")
 	waitUI(t, tt, func() bool {
 		return a.densitySel.Peek() == 2 && a.cfg().Density() == "spacious"
@@ -778,7 +861,7 @@ func TestPhoneSettingsNavTouchTargetsAtFont18Spacious(t *testing.T) {
 	scrollSettingsToLabel(t, tt, "Increase code font")
 	for _, name := range []string{"Decrease code font", "Increase code font"} {
 		r, ok := tt.Find(name)
-		if !ok || r.W < 30 || r.H < 30 {
+		if !ok || r.W < 30 || r.H < 32 {
 			t.Fatalf("code font button %q too small: %+v ok=%v", name, r, ok)
 		}
 	}

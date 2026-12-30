@@ -116,12 +116,11 @@ func (a *App) openConnectDialog() {
 func (a *App) connectDialog() {
 	ui.Dialog(a.connectDlg, func(panel ui.Element) {
 		panel.Label(T("Connect")).Style(s.Dynamic(func() s.Attr {
-			return s.Of(s.Background(popoverColor), dialogWidthAttrs(360),
-				s.Shadow(shadowFloating))
+			return popoverDialogStyle(360)
 		}))
 		dialogHeader("Connect to amated", "Close Connect dialog", func() { a.connectDlg.Set(false) })
 		ui.Row().Style(s.Width(s.Fill), s.Wrap(true)).Children(func() {
-			ghostButton("Paste connection details").OnClick(a.pasteConnectionDetailsFields)
+			settingsSecondaryButton("Paste connection details").OnClick(a.pasteConnectionDetailsFields)
 		})
 		fieldLabel("Daemon URL")
 		ui.TextInput(a.daemonURLIn).Placeholder("http://host:7777").Label(T("Daemon URL field"))
@@ -237,8 +236,7 @@ func (a *App) newSessionError() {
 func (a *App) newSessionDialog() {
 	ui.Dialog(a.newSessDlg, func(panel ui.Element) {
 		panel.Label(T("New session")).Style(s.Dynamic(func() s.Attr {
-			return s.Of(s.Background(popoverColor), dialogWidthAttrs(400),
-				s.MaxHeight(dialogMaxHeight()), s.Shadow(shadowFloating))
+			return s.Of(popoverDialogStyle(400), s.MaxHeight(dialogMaxHeight()))
 		}))
 		dialogHeader("New session", "Close New session dialog", func() { a.newSessDlg.Set(false) })
 		ui.ScrollView().Label(T("New session fields")).
@@ -281,7 +279,7 @@ func mobileSheet(a *App) {
 						}
 						return ghostIconNarrow
 					})).Tooltip(paneLabel(pane)).OnClick(func() { a.openSheet(pane) }).Children(func() {
-						ui.Icon(paneIcon(pane)).Style(s.Width(16), s.Height(16))
+						ui.Icon(paneIcon(pane)).Style(s.Width(15), s.Height(15))
 					})
 				}
 				ui.Dynamic(func() {
@@ -297,14 +295,14 @@ func mobileSheet(a *App) {
 						}
 						return ghostIconNarrow
 					})).Tooltip(T("PTY")).OnClick(func() { a.openSheet(panePTY) }).Children(func() {
-						ui.Icon(iconPty).Style(s.Width(16), s.Height(16))
+						ui.Icon(iconPty).Style(s.Width(15), s.Height(15))
 					})
 				})
-				a.inspectorHeaderMeta(a.sheetPane.Get, true)
+				a.inspectorHeaderMeta(a.sheetPane.Get, true).Style(s.Padding(0, 4))
 				// Shared reload entry, as the wide viewer header's.
-				iconButton(iconRefresh, "Reload pane").Style(s.Width(32), s.Height(32)).
+				ghostIconButtonNarrow(iconRefresh, "Reload pane").
 					Tooltip(T("Reload")).OnClick(func() { a.loadPane(a.sheetPane.Peek()) })
-				iconButton(iconClose, "Close").Style(s.Width(32), s.Height(32)).
+				ghostIconButtonNarrow(iconClose, "Close").
 					Tooltip(T("Close")).OnClick(func() { a.sheetOpen.Set(false) })
 			})
 			ui.ScrollView().Label(T("Inspector content")).Style(s.Grow(1), s.Padding(10)).Children(func() {

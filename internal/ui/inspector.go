@@ -205,20 +205,15 @@ func (a *App) diffInspector() {
 				for _, f := range d.Files {
 					file := f
 					open := ui.NewSignal(false)
-					ui.Column().Style(cardStyle, s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
-						ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-							ui.Icon(gitMark(file.Status)).Style(s.Width(13), s.Height(13),
-								gitMarkColor(file.Status))
-							ui.Text(file.Path).Style(s.FontSize(12), s.Grow(1), s.MinWidth(0),
-								s.SingleLine(true), s.Ellipsis("…"))
-							ui.Text(diffCounts(file.Added, file.Removed)).Style(s.FontSize(11),
-								s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+					ui.Column().Style(inspectorCard(), s.Width(s.Fill), s.Gap(6)).Children(func() {
+						diffFileHeader(file.Status, file.Path, file.Added, file.Removed, func() {
 							ui.ButtonBase().Label(func() string {
 								if open.Get() {
 									return "Hide"
 								}
 								return "Show"
-							}).Style(ghostPillStyle).OnClick(func() { open.Set(!open.Get()) }).Children(func() {
+							}).Style(s.Of(ghostPillStyle, s.FontSize(11), s.MinHeight(28), s.Padding(3, 7))).
+								OnClick(func() { open.Set(!open.Get()) }).Children(func() {
 								ui.Text(func() string {
 									if open.Get() {
 										return "Hide"
@@ -228,7 +223,7 @@ func (a *App) diffInspector() {
 							})
 						})
 						ui.Show(open, func() {
-							a.patchView(file.Patch, 240)
+							a.patchViewBody(file.Patch, 240)
 						})
 					})
 				}

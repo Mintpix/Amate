@@ -339,3 +339,14 @@ func TestDiffInspectorShowsCombinedStagedWorktreeHint(t *testing.T) {
 		t.Fatalf("combined diff hint missing, texts %q", tt.Texts())
 	}
 }
+
+func TestGitDiffEditorThemeUsesActiveScheme(t *testing.T) {
+	for _, sc := range themeSchemeList() {
+		theme := gitDiffEditorTheme(sc)
+		if theme.Background != sc.Bg || theme.Text != sc.Text ||
+			theme.LineNumber != sc.Muted || theme.GutterBorder != sc.Border ||
+			theme.Added != sc.Success || theme.Deleted != sc.Danger || theme.Modified != sc.Accent {
+			t.Errorf("%s diff theme did not use active scheme: %+v", sc.Key, theme)
+		}
+	}
+}

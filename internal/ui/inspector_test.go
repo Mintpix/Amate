@@ -393,7 +393,7 @@ func TestWide720BothPanesReachable(t *testing.T) {
 
 func TestNarrowBarControlsReachable(t *testing.T) {
 	a, _ := seedApp(t)
-	tt := newTester(t, a.View, 390, 844)
+	tt := newTester(t, a.View, 390, 600)
 	tt.Frame()
 	selectSession(t, tt, a, "s-2")
 	for _, label := range []string{"☰", "Chat", "Terminal", "Inspector", "Daemon connection", "✕"} {
@@ -401,8 +401,8 @@ func TestNarrowBarControlsReachable(t *testing.T) {
 		if !ok {
 			t.Fatalf("390 DIP: %q missing, texts %q", label, tt.Texts())
 		}
-		if r.X < 0 || r.X+r.W > 390 {
-			t.Fatalf("390 DIP: %q outside window %+v", label, r)
+		if r.X < 0 || r.X+r.W > 390 || r.Y < 0 || r.Y+r.H > 600 {
+			t.Fatalf("390×600: %q outside window %+v", label, r)
 		}
 	}
 	click(t, tt, "Inspector")
@@ -410,6 +410,22 @@ func TestNarrowBarControlsReachable(t *testing.T) {
 		tt.Advance(100 * time.Millisecond)
 		return a.sheetOpen.Peek()
 	})
+}
+
+func TestNarrowTopBarKeepsSessionTitleWidth(t *testing.T) {
+	a, _, tt := seedShotApp(t, 390, 600, true)
+	nodeShotOpenPhoneSession(t, tt, "Session: pi @ amate — UI polish", "s-1", a)
+	waitUI(t, tt, func() bool { return a.activeID.Peek() == "s-1" })
+	for _, label := range []string{"☰", "Needs you", "Chat", "Terminal", "Daemon connection", "Find in conversation", "Inspector", "✕"} {
+		r, ok := tt.Find(label)
+		if !ok || r.X < 0 || r.X+r.W > 390 || r.Y < 0 || r.Y+r.H > 600 {
+			t.Fatalf("390×600 top bar control %q is missing or clipped: %+v; texts %v", label, r, tt.Texts())
+		}
+	}
+	title := findRect(t, tt, a.activeTitle())
+	if title.W < 76 {
+		t.Fatalf("active phone title width = %.1f DIP, want at least 76", title.W)
+	}
 }
 
 func TestPaneSelectionPrunedAcrossSessions(t *testing.T) {

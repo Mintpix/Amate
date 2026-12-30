@@ -143,7 +143,7 @@ func (a *App) hostExecRow(name, path string, found, isShim, resolved bool) {
 // settingsAgents renders the Agents section: live host detection,
 // persisted path overrides, and default agent/approval choices.
 func (a *App) settingsAgents() {
-	ui.Column().Style(s.Gap(12), s.MaxWidth(620), s.Width(s.Fill)).Children(func() {
+	ui.Column().Style(s.Gap(12), s.MaxWidth(640), s.Width(s.Fill)).Children(func() {
 		ui.Text(T("Detected executables")).Style(s.FontSize(14), s.FontWeight(s.Semibold))
 		ui.Show(func() bool { return a.hostInfoErr.Get() != "" }, func() {
 			ui.Text(a.hostInfoErr).Style(s.FontSize(12), s.TextColor(s.Palette.Warning))
@@ -265,6 +265,11 @@ func (a *App) settingsAgentPaths() {
 	})
 }
 
+func (a *App) setHostTest(msg string, isErr bool) {
+	a.hostTestErr.Set(isErr)
+	a.hostTest.Set(msg)
+}
+
 // testSavedHost checks a saved host's Health endpoint without changing
 // the active connection or writing config. Only a safe status word is
 // shown — never a raw error or token.
@@ -273,7 +278,7 @@ func (a *App) testSavedHost(h config.HostConfig) {
 	gen := a.connGen
 	baseCtx := a.workCtxOrBG()
 	ctx, cancel := context.WithTimeout(baseCtx, 4*time.Second)
-	a.hostTest.Set("")
+	a.setHostTest("", false)
 	a.hostTesting.Set("Testing " + label + "…")
 	var ok bool
 	var err error
@@ -297,16 +302,16 @@ func (a *App) testSavedHost(h config.HostConfig) {
 		a.hostTesting.Set("")
 		if ok {
 			if elapsed < time.Millisecond {
-				a.hostTest.Set(label + ": Connected · <1 ms")
+				a.setHostTest(label+": Connected · <1 ms", false)
 				return
 			}
-			a.hostTest.Set(fmt.Sprintf("%s: Connected · %d ms", label, max(1, elapsed.Milliseconds())))
+			a.setHostTest(fmt.Sprintf("%s: Connected · %d ms", label, max(1, elapsed.Milliseconds())), false)
 			return
 		}
 		if errors.Is(err, context.DeadlineExceeded) {
-			a.hostTest.Set(label + ": timed out after 4s")
+			a.setHostTest(label+": timed out after 4s", true)
 			return
 		}
-		a.hostTest.Set(label + ": cannot reach")
+		a.setHostTest(label+": cannot reach", true)
 	})
 }

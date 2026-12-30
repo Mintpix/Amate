@@ -287,6 +287,7 @@ type App struct {
 	editHostID    *ui.Signal[string]
 	hostFormErr   *ui.Signal[string]
 	hostTest      *ui.Signal[string]
+	hostTestErr   *ui.Signal[bool]
 	themeSel      *ui.Signal[int]
 	themeName     *ui.Signal[string]
 	themeKey      *ui.Signal[int]
@@ -592,6 +593,7 @@ func NewApp() *App {
 		densitySel:           ui.NewSignal(0),
 		fontSel:              ui.NewSignal(2),
 		hostTest:             ui.NewSignal(""),
+		hostTestErr:          ui.NewSignal(false),
 		hostInfo:             ui.NewSignal(&protocol.HostInfo{}),
 		hostInfoErr:          ui.NewSignal(""),
 		piPathIn:             ui.NewSignal(""),
@@ -628,6 +630,8 @@ func NewApp() *App {
 	a.initSkillSignals()
 	a.initUpdateSignals()
 	a.initNode5Signals()
+	a.md.Theme = a.buildMarkdownTheme()
+	a.md.CodeBlock = a.markdownCodeBlock
 	return a
 }
 
@@ -709,6 +713,7 @@ func (a *App) applyTheme(storeKey, canonical string) {
 	a.themeName.Set(sc.Key)
 	a.themeSel.Set(themeSchemeIndex(sc.Key))
 	a.darkMode.Set(sc.Dark)
+	a.md.Theme = a.buildMarkdownTheme()
 	if a.ctx != nil {
 		a.ctx.SetTheme(themeForScheme(sc, a.density))
 	}

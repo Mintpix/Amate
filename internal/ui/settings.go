@@ -88,8 +88,8 @@ func (a *App) firstRunCard() {
 						a.onboardErr.Set("")
 						a.Connect()
 					})
-					ghostButton("Paste connection details").OnClick(a.pasteConnectionDetailsFields)
-					ghostButton("Use local daemon").OnClick(func() {
+					secondaryPillButton("Paste connection details").OnClick(a.pasteConnectionDetailsFields)
+					secondaryPillButton("Use local daemon").OnClick(func() {
 						a.daemonURLIn.Set("http://127.0.0.1:7777")
 						a.onboardErr.Set("")
 						a.Connect()
@@ -170,7 +170,7 @@ func (a *App) settingsNav(horizontal bool) {
 		ui.ButtonBase().Label(title).Style(s.Dynamic(func() s.Attr {
 			base := s.Of(ghostStyle, s.Justify(s.Start), s.MinWidth(0), microMotion())
 			if horizontal {
-				base = s.Of(base, s.Padding(5, 4), s.MinHeight(30), s.NoShrink(true))
+				base = s.Of(base, s.Padding(5, 8), s.MinHeight(32), s.NoShrink(true))
 			} else {
 				base = s.Of(base, s.Width(s.Fill))
 			}
@@ -184,7 +184,7 @@ func (a *App) settingsNav(horizontal bool) {
 		})
 	}
 	if horizontal {
-		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.GapX(2), s.GapY(3), s.Padding(4), s.Radius(12),
+		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.GapX(4), s.GapY(4), s.Padding(4), s.Radius(12),
 			s.Background(raisedColor), s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
 			for _, sec := range settingsSections {
 				btn(sec.title, sec.tab)
@@ -192,7 +192,7 @@ func (a *App) settingsNav(horizontal bool) {
 		})
 		return
 	}
-	ui.Column().Style(s.Width(168), s.Gap(2), s.Padding(6), s.Radius(12),
+	ui.Column().Style(s.Width(168), s.AlignSelf(s.Start), s.Gap(2), s.Padding(6), s.Radius(12),
 		s.Background(raisedColor), s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
 		for _, sec := range settingsSections {
 			btn(sec.title, sec.tab)
@@ -205,7 +205,8 @@ func (a *App) settingsNav(horizontal bool) {
 // section body. Wide layouts use a left nav; phones use a wrapped
 // top nav.
 func (a *App) settingsView() {
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8), s.Padding(10)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MaxWidth(860), s.AlignSelf(s.Center),
+		s.Gap(8), s.Padding(10)).Children(func() {
 		headerBtn := func(ic *ui.SVG, label, tip string) ui.Element {
 			if a.narrowViewport() {
 				return ghostIconButtonNarrow(ic, label).Tooltip(tip)
@@ -230,24 +231,27 @@ func (a *App) settingsView() {
 				wide := sz.Width >= 720
 				body := func() {
 					ui.ScrollView().Label(T("Settings content")).Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-						ui.DynamicOn(a.settingsTab.Get, func(tab int) {
-							a.settingsFocusLabel.Get()
-							switch tab {
-							case 1:
-								a.settingsAppearance()
-							case 2:
-								a.settingsAgents()
-							case 3:
-								a.settingsChatComposer()
-							case 4:
-								a.settingsSidebar()
-							case 5:
-								a.settingsShortcuts()
-							case 6:
-								a.settingsAbout()
-							default:
-								a.settingsConnections()
-							}
+						ui.Column().Style(s.Width(s.Fill), s.MaxWidth(640),
+							s.Gap(14), s.Padding(2, 4, 24, 4)).Children(func() {
+							ui.DynamicOn(a.settingsTab.Get, func(tab int) {
+								a.settingsFocusLabel.Get()
+								switch tab {
+								case 1:
+									a.settingsAppearance()
+								case 2:
+									a.settingsAgents()
+								case 3:
+									a.settingsChatComposer()
+								case 4:
+									a.settingsSidebar()
+								case 5:
+									a.settingsShortcuts()
+								case 6:
+									a.settingsAbout()
+								default:
+									a.settingsConnections()
+								}
+							})
 						})
 					})
 				}
@@ -278,7 +282,7 @@ func (a *App) settingsView() {
 // add/edit form below.
 func (a *App) settingsConnections() {
 	a.anchorBlock("connections", func() {
-		ui.Column().Style(s.Gap(8), s.MaxWidth(560), s.Width(s.Fill)).Children(func() {
+		ui.Column().Style(s.Gap(8), s.MaxWidth(640), s.Width(s.Fill)).Children(func() {
 			ui.Text(T("Saved hosts")).Style(s.FontWeight(s.Semibold))
 			// The built-in desktop host pins to the top — read-only, no
 			// delete, always present when the local daemon booted.
@@ -371,10 +375,28 @@ func (a *App) settingsConnections() {
 				}
 			})
 			ui.Show(func() bool { return a.hostTesting.Get() != "" }, func() {
-				ui.Text(a.hostTesting).Style(smallMuted)
+				ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center),
+					s.Padding(6, 10), s.Radius(8), s.Background(raisedColor)).Children(func() {
+					ui.Icon(iconDot).Style(s.Width(8), s.Height(8), s.TextColor(s.Palette.TextMuted))
+					ui.Text(a.hostTesting).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted),
+						s.Grow(1), s.MinWidth(0), s.Wrap(true))
+				})
 			})
 			ui.Show(func() bool { return a.hostTest.Get() != "" }, func() {
-				ui.Text(a.hostTest).Style(smallMuted)
+				ui.Dynamic(func() {
+					message := a.hostTest.Get()
+					isErr := a.hostTestErr.Get()
+					ic, bg, color := iconCheck, successSoftColor, successColor
+					if isErr {
+						ic, bg, color = iconAlert, dangerSoftColor, s.Palette.Danger
+					}
+					ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center),
+						s.Padding(6, 10), s.Radius(8), s.Background(bg)).Children(func() {
+						ui.Icon(ic).Style(s.Width(12), s.Height(12), s.TextColor(color))
+						ui.Text(message).Style(s.FontSize(12), s.TextColor(color),
+							s.Grow(1), s.MinWidth(0), s.Wrap(true))
+					})
+				})
 			})
 			ui.Column().Style(surfaceCard(12, 14), s.Width(s.Fill), s.Gap(7)).Children(func() {
 				ui.Text(func() string {
@@ -398,7 +420,7 @@ func (a *App) settingsConnections() {
 					})
 				})
 				ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Wrap(true), s.Align(s.Center), s.Justify(s.Start)).Children(func() {
-					ghostButton("Paste connection details").Style(s.MinHeight(32), s.Padding(5, 10)).
+					settingsSecondaryButton("Paste connection details").
 						OnClick(a.pasteConnectionDetailsHostForm)
 					ui.PrimaryButton(func() string {
 						if a.editHostID.Get() != "" {
@@ -407,13 +429,13 @@ func (a *App) settingsConnections() {
 						return T("Add host")
 					}).Style(s.MinHeight(32)).OnClick(a.saveHostForm)
 					ui.Show(func() bool { return a.editHostID.Get() != "" }, func() {
-						ghostButton("Cancel edit").Style(s.MinHeight(32), s.Padding(5, 10)).OnClick(a.clearHostForm)
+						secondaryPillButton("Cancel edit").OnClick(a.clearHostForm)
 					})
 				})
 			})
 		})
 	})
-	ui.Column().Style(s.Width(s.Fill), s.MaxWidth(560), s.Gap(8)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.MaxWidth(640), s.Gap(14)).Children(func() {
 		a.settingsProxy()
 		a.settingsSSHDiscovery()
 		a.settingsDeviceProtection()
@@ -503,7 +525,7 @@ func (a *App) saveHostForm() {
 // settingsSidebar renders sidebar grouping / Needs you toggles and
 // split-width reset for the current host.
 func (a *App) settingsSidebar() {
-	ui.Column().Style(s.Gap(12), s.MaxWidth(620), s.Width(s.Fill)).Children(func() {
+	ui.Column().Style(s.Gap(12), s.MaxWidth(640), s.Width(s.Fill)).Children(func() {
 		ui.Text(T("Sidebar")).Style(s.FontSize(14), s.FontWeight(s.Semibold))
 		ui.Column().Style(surfaceCard(14, 14), s.Width(s.Fill), s.Gap(10)).Children(func() {
 			a.anchorBlock("sidebar-grouped", func() {
@@ -519,7 +541,7 @@ func (a *App) settingsSidebar() {
 		ui.Box().Style(s.Height(1), s.Background(borderColor))
 		ui.Text(T("Split widths")).Style(s.FontSize(14), s.FontWeight(s.Semibold))
 		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-			ghostButton("Reset split widths").OnClick(func() {
+			settingsSecondaryButton("Reset split widths").OnClick(func() {
 				a.sidebarWidth.Set(config.DefaultSidebarWidth)
 				a.inspWidth.Set(config.DefaultInspectorWidth)
 				a.resetPaneLayout()
@@ -539,19 +561,10 @@ func (a *App) settingsChoices(selected *ui.Signal[int], group string, labels []s
 func (a *App) settingsChoiceElements(selected *ui.Signal[int], group string, labels []string) (ui.Element, []ui.Element) {
 	seg := ui.SegmentedBase(selected)
 	items := make([]ui.Element, 0, len(labels))
-	seg.Group.Label(group).Style(s.Width(s.Fill), s.Gap(4), s.Wrap(true), s.Align(s.Center)).Children(func() {
+	seg.Group.Label(group).Style(segmentTrackStyle(true, true)).Children(func() {
 		for _, label := range labels {
 			name := label
-			item := seg.Segment().Label(name).Style(s.Of(
-				s.MinHeight(32), s.Padding(5, 10), s.Radius(8), s.FontSize(13),
-				s.Background(chromeColor), s.TextColor(s.Palette.TextMuted),
-				s.BorderWidth(1), s.BorderColor(s.Transparent),
-				s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)),
-				s.Pressed(s.Background(selectedColor), s.TextColor(s.Palette.Text)),
-				s.Checked(s.Background(popoverColor), s.TextColor(s.Palette.Text),
-					s.FontWeight(s.Medium), s.BorderColor(s.Palette.Accent)),
-				microMotion(),
-			))
+			item := seg.Segment().Label(name).Style(segmentOptionStyle(false))
 			item.Children(func() {
 				ui.Text(name).Style(s.SingleLine(true))
 			})
@@ -577,7 +590,7 @@ func (a *App) selectThemeIndex(idx int) {
 // settingsAppearance renders the five color schemes, font size and
 // density controls.
 func (a *App) settingsAppearance() {
-	ui.Column().Style(s.Gap(12), s.MaxWidth(620), s.Width(s.Fill)).Children(func() {
+	ui.Column().Style(s.Gap(12), s.MaxWidth(640), s.Width(s.Fill)).Children(func() {
 		a.anchorBlock("theme", func() {
 			ui.Text(T("Theme")).Style(s.FontSize(14), s.FontWeight(s.Semibold))
 			for i, sc := range themeSchemeList() {
@@ -598,6 +611,10 @@ func (a *App) settingsAppearance() {
 							for _, c := range []s.Color{scheme.Bg, scheme.Chrome, scheme.Accent, scheme.Text} {
 								ui.Box().Style(s.Width(13), s.Height(26), s.Background(c))
 							}
+							ui.Box().Style(s.Width(32), s.Height(26), s.Align(s.Center), s.Justify(s.Center),
+								s.Background(scheme.Bg)).Children(func() {
+								ui.Text("Aa").Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(scheme.Text))
+							})
 						})
 						ui.Text(scheme.Label).Style(s.FontWeight(s.Semibold), s.SingleLine(true),
 							s.Grow(1), s.MinWidth(0))
@@ -615,6 +632,12 @@ func (a *App) settingsAppearance() {
 		a.anchorBlock("ui-font", func() {
 			ui.Text(T("Interface font size")).Style(s.FontSize(14), s.FontWeight(s.Semibold))
 			a.settingsChoices(a.fontSel, "Font size", []string{"12", "13", "14", "15", "16", "17", "18"})
+			ui.Row().Style(s.Width(s.Fill), s.Padding(6, 10), s.Radius(6),
+				s.Background(raisedColor), s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
+				ui.DynamicOn(a.fontSizeSel.Get, func(size float32) {
+					ui.Text("Aa 0123").Style(s.FontSize(size), s.FontWeight(s.Medium))
+				})
+			})
 		})
 		a.anchorBlock("density", func() {
 			ui.Text(T("Interface density")).Style(s.FontSize(14), s.FontWeight(s.Semibold))
@@ -635,8 +658,8 @@ func (a *App) settingsAppearance() {
 			ui.Text(T("Terminal & code font size")).Style(s.FontSize(14), s.FontWeight(s.Semibold))
 			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 				codeStep := func(symbol, label string, delta float32) ui.Element {
-					return ui.ButtonBase().Label(label).Style(s.Of(ghostPillStyle,
-						s.Width(32), s.Height(32), s.MinHeight(32),
+					return ui.ButtonBase().Label(label).Style(s.Of(borderedPillStyle(),
+						s.Width(32), s.Height(32), s.MinHeight(32), s.Padding(0),
 						s.Align(s.Center), s.Justify(s.Center),
 					)).OnClick(func() { a.adjustCodeFont(delta) }).Children(func() {
 						ui.Text(symbol).Style(s.SingleLine(true), s.FontSize(14))
@@ -648,18 +671,34 @@ func (a *App) settingsAppearance() {
 				codeStep("+", "Increase code font", 1)
 				ui.Text(T("10–22 px")).Style(smallMuted)
 			})
+			ui.Row().Style(s.Width(s.Fill), s.Padding(6, 10), s.Radius(6),
+				s.Background(raisedColor), s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
+				ui.Dynamic(func() {
+					a.codeFontSel.Get()
+					a.fontSizeSel.Get()
+					font := strings.TrimSpace(a.termFontIn.Get())
+					if font == "" {
+						font = "monospace"
+					}
+					ui.Text("0123 · amate --port 7777").Style(s.Font(font),
+						s.FontSize(a.codeFontDIP()), s.SingleLine(true), s.TextColor(s.Palette.TextMuted))
+				})
+			})
 		})
 		a.anchorBlock("reduce-motion", func() {
 			ui.Switch(a.reduceMotion, T("Reduce motion"))
 		})
 		a.anchorBlock("terminal-prefs", func() {
-			ui.Text(T("Terminal")).Style(s.FontSize(14), s.FontWeight(s.Semibold))
-			ui.TextInput(a.termShellIn).Placeholder(T("Shell executable (leave empty for system default)")).
-				Label(T("Terminal shell")).Style(s.Width(s.Fill))
-			ui.TextInput(a.termFontIn).Placeholder(T("Terminal font family (for example JetBrains Mono)")).
-				Label(T("Terminal font family")).Style(s.Width(s.Fill))
-			ui.Switch(a.optionAsMeta, T("Option key acts as Meta"))
-			ui.Switch(a.copyOnSelect, T("Copy selection to clipboard on select"))
+			ui.Column().Style(surfaceCard(14, 14), s.Width(s.Fill), s.Gap(8)).Children(func() {
+				ui.Text(T("Terminal")).Style(s.FontSize(14), s.FontWeight(s.Semibold))
+				ui.TextInput(a.termShellIn).Placeholder(T("Terminal shell")).
+					Label(T("Terminal shell")).Style(s.Width(s.Fill))
+				ui.TextInput(a.termFontIn).Placeholder(T("Terminal font family")).
+					Label(T("Terminal font family")).Style(s.Width(s.Fill))
+				ui.Box().Style(s.Height(1), s.Background(borderColor))
+				ui.Switch(a.optionAsMeta, T("Option key acts as Meta"))
+				ui.Switch(a.copyOnSelect, T("Copy selection to clipboard on select"))
+			})
 		})
 	})
 }
@@ -667,7 +706,7 @@ func (a *App) settingsAppearance() {
 // settingsAbout renders version, host OS/arch, daemon status and the
 // project URL (never raw credentials).
 func (a *App) settingsAbout() {
-	ui.Column().Style(s.Gap(12), s.MaxWidth(620), s.Width(s.Fill)).Children(func() {
+	ui.Column().Style(s.Gap(12), s.MaxWidth(640), s.Width(s.Fill)).Children(func() {
 		ui.Row().Style(s.Gap(12), s.Align(s.Center)).Children(func() {
 			iconTile(iconPty, s.Palette.Accent, 42, 22)
 			ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {

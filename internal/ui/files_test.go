@@ -249,3 +249,27 @@ func TestFilesFilterCopyPathMarkdownPreviewAndRetry(t *testing.T) {
 		t.Fatalf("retry did not mount editor, texts %q", tt.Texts())
 	}
 }
+
+func TestFilesTreeActionsMeetPhoneTouchSize(t *testing.T) {
+	a, _ := seedApp(t)
+	tt := newTester(t, a.View, 390, 600)
+	tt.Frame()
+	selectSession(t, tt, a, "s-1")
+	click(t, tt, "Inspector")
+	waitUI(t, tt, func() bool {
+		tt.Advance(100 * time.Millisecond)
+		return a.sheetOpen.Peek()
+	})
+	click(t, tt, "Files")
+	waitUI(t, tt, func() bool { return textsHave(tt, "main.go") })
+
+	for _, label := range []string{"Copy path main.go", "Rename main.go", "Delete main.go"} {
+		r, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("phone action %q missing, texts %q", label, tt.Texts())
+		}
+		if r.H < 32 || r.X < 0 || r.Y < 0 || r.X+r.W > 390 || r.Y+r.H > 600 {
+			t.Errorf("phone action %q has unsafe bounds: %+v", label, r)
+		}
+	}
+}

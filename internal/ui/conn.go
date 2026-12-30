@@ -277,7 +277,7 @@ func (a *App) beginWith(b Backend, req connectReq) {
 	a.skillInstalling.Set(false)
 	a.skillErr.Set("")
 	a.skillNotice.Set("")
-	a.hostTest.Set("")
+	a.setHostTest("", false)
 	a.connGen++
 	gen := a.connGen
 	a.backend = b

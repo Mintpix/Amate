@@ -40,8 +40,9 @@ green `#116329`、yellow `#4d2d00`、cyan `#1b7c83`、magenta `#8250df`。
 | 令牌 | 公式（暗） | 计算结果 |
 | --- | --- | --- |
 | chrome（侧栏/标题栏/底栏） | `mix(bg, #000000, 0.32)` | `#090c10` |
-| popover（菜单/弹窗） | `mix(bg, #ffffff, 0.10)` | `#25292e` |
-| raised（按钮/次要面） | `mix(bg, #ffffff, 0.13)` | `#2c3035` |
+| raised（卡片/按钮面） | 显式调低的卡片阶 | `#161b22` |
+| popover（菜单/弹窗） | 显式调高的浮层阶 | `#1f242c` |
+| segmented track | 与 chrome 同阶 | `#090c10` |
 | hover | 常量 `#ffffff0e` | `#ffffff0e` |
 | selected | 常量 `#ffffff17` | `#ffffff17` |
 | border | 常量 `#ffffff18` | `#ffffff18` |
@@ -61,6 +62,7 @@ green `#116329`、yellow `#4d2d00`、cyan `#1b7c83`、magenta `#8250df`。
 | chrome | = background | `#ffffff` |
 | popover | = background | `#ffffff` |
 | raised | `mix(bg, #000000, 0.035)` | `#f6f6f6` |
+| segmented track | recessed below raised | `#ededed` |
 | hover | `#0000000c` | 同 |
 | selected | `#00000012` | 同 |
 | border | `#00000017` | 同 |
@@ -78,7 +80,7 @@ green `#116329`、yellow `#4d2d00`、cyan `#1b7c83`、magenta `#8250df`。
 | Theme 字段 | 暗色取值 | 亮色取值 |
 | --- | --- | --- |
 | Background | `#0d1117` | `#ffffff` |
-| Surface（raised） | `#2c3035` | `#f6f6f6` |
+| Surface（raised） | `#161b22` | `#f6f6f6` |
 | SurfaceHover | `#ffffff0e` | `#0000000c` |
 | SurfacePressed | `#ffffff17` | `#00000012` |
 | Border | `#ffffff18` | `#00000017` |
@@ -98,8 +100,12 @@ green `#116329`、yellow `#4d2d00`、cyan `#1b7c83`、magenta `#8250df`。
 | Radius | 6 DIP | 同 |
 | ScrollbarWidth | 5 DIP | 同 |
 
-popover 与 chrome 不在 20 色槽位中：chrome 由 `internal/ui/theme.go`
-的 `chromeColor` 令牌驱动，popover 用于 Dialog 面板底色。
+popover、segment track 与 chrome 不在 20 色槽位中：它们由
+`internal/ui/theme.go` 的专用令牌驱动。Graphite 保持 chrome → background
+→ raised → popover 的单调表面层级；Paper 的 track 使用 `#ededed`，让
+白色激活 pill 在 raised 卡片中仍有清楚的内凹/抬起关系。所有 Dialog
+面板使用统一 1 DIP `borderColor` 边线与浮层阴影。Inspector 卡统一
+10×12 DIP 内边距和 12 DIP 半粗分区标题，1 DIP 分隔线不叠加额外卡框。
 
 ## 3. 几何与间距
 
@@ -111,12 +117,13 @@ popover 与 chrome 不在 20 色槽位中：chrome 由 `internal/ui/theme.go`
 | 右侧检查器宽 | 初始 320，范围 220–480 |
 | 右侧图标轨道 | 40 DIP |
 | 侧栏行高 | 单行 32、双行 44；分区标题 36；行间 gap 4 |
-| 树/列表行（Files、Changes） | 28 DIP |
+| Files 树行 | 桌面 28 DIP；手机最小 36 DIP |
+| Changes 列表行 | 28 DIP |
 | 检查器/Pane 头 | 28 DIP，底部 1px border，bg=background |
 | 圆角 | 6 DIP |
 | 字号 | 正文 13–14，副行/元信息 11–12，分区标题 11 semibold |
 | 状态徽章圆点 | 6–8 DIP |
-| 行内图标 | 14–16 DIP；Workspace 折叠 chevron 12×12 DIP |
+| 行内图标 | 14–16 DIP；手机检查器头图标 15 DIP；Files 手机动作图标 15 DIP、目标 32 DIP；Workspace 折叠 chevron 12×12 DIP |
 | 手机顶栏 | 48 DIP；抽屉 / Inspector Sheet 响应式呈现 |
 
 720 DIP 布局：右侧轨道固定 40 DIP；外层 `Split.Second()` 使用
@@ -126,29 +133,48 @@ popover 与 chrome 不在 20 色槽位中：chrome 由 `internal/ui/theme.go`
 
 ## 4. 组件实现映射
 
-- **顶栏（38 DIP）**：chrome 底 + 底边 1px border；左段与侧栏同宽
-  （折叠图标、会话标题/分支与更新胶囊）；中段 `Chat|Terminal` 分段
-  切换；右段 `+`、检查器折叠与关闭会话；连接状态只显示在侧栏。
-  顶栏通过 `c.TitleBar()` 避让系统窗口控件，并用 `DragWindow()` 支持拖动。
-- **左侧栏（chrome 底）**：分区标题 xs semibold、muted 色并带
-  trailing 动作；`Needs you` 仅在非空且启用时渲染；Workspace 分组
-  头部使用 12×12 居中 chevron + 文件夹图标 + 名称/摘要 + hover
-  操作按钮；会话行包含状态点/头像、标题、副行、Agent 徽章和
-  hover/触屏可见的关闭按钮。分组开启且无未分组会话时不渲染
-  `Sessions` 标题；平铺模式或存在未分组会话时才显示。
+- **顶栏**：桌面 36 DIP、手机 48 DIP，均使用 chrome 底和 1 DIP 底边；左段与侧栏同宽
+  （折叠图标、会话标题/分支与更新胶囊）；中段 `Chat|Terminal` 分段切换；右段保留
+  32 DIP 手机操作目标。手机分段控件高度 34 DIP、缩小横向留白，390 DIP 下活动标题至少
+  保留 76 DIP；手机连接状态为可点击状态点。顶栏通过 `c.TitleBar()` 避让系统窗口控件，
+  并用 `DragWindow()` 支持拖动。
+- **左侧栏（chrome 底）**：分区标题 12 DIP semibold、使用未降透明度的
+  muted 色并带 trailing 动作；`Needs you` 仅在非空且启用时渲染，数量只显示在标题，
+  条目用 warning tint 图标块、活动会话选中态和代理短标签。Workspace 分组头部为
+  12×12 leading chevron、文件夹图标、名称/摘要与常驻新建/移除动作；分组间隔 4 DIP，
+  组内会话左缩进 18 DIP。会话行用 8 DIP 状态点、13 DIP 标题、11 DIP 元信息与
+  紧凑 Agent 标签；桌面关闭按钮悬停时覆盖在行尾而不预占宽度，触屏保持可见。
+  窄屏折叠组隐藏 Pin/Open in/Rename 操作行，展开后显示 32 DIP 触控目标。
+  分组开启且无未分组会话时不渲染 `Sessions` 标题；平铺模式或存在未分组会话时才显示。
+- **命令面板**：ScrollView 按 Actions、Settings、Sessions 显示轻量分组标题，标题不参与结果索引；单行结果最小 36 DIP、带副行结果 48 DIP，分区头高度计入列表适配。结果保留真实全局快捷键提示，去掉通用 Settings 重复副标题/类别；选中态使用柔和 accent 填充与左侧色条，底部键盘提示由 1 DIP 分隔线独立。
 - **Git**：顺序 Conflicts → Tracked → Untracked；文件行含状态
   glyph（SquarePlus=success、SquareDot=warning、SquareMinus=danger、
   TriangleAlert=danger 冲突）、文件名、`+N −N`（零值省略、大数
   k/M 压缩）；只读冲突行；两段式删除确认。
 - **Files**：目录 chevron + 文件夹/文件图标 + 文件名 + muted 大小；
-  保留面包屑、Up、Refresh 与只读代码查看器。
+  桌面树行 28 DIP，手机行最小 36 DIP 以容纳 32 DIP 行操作；保留面包屑、Up、Refresh 与只读代码查看器。
 - **viewer header**：所有检查器统一 28 DIP 头部，左侧路径/标题，
   右侧刷新与模式切换。
-- **终端标签条**：28 DIP，`agy` PTY / `Shell #N` + 活跃绿点 +
-  关闭 + `+ Shell`。
+- **终端条带**：tab strip 与上下文 strip 分别为 36 DIP chrome 行；活动
+  tab 用 raised 芯片、绿点和中等字重，非活动 tab 降低字重。模式、cwd 与
+  More 在同一上下文行，cwd 单行省略并可收缩，More 保持 ≥32 DIP 且贴右。
+- **Terminal actions**：按 Copy/Paste/Find、handoff/Split、Clear/Restart
+  三组排列，桌面组间使用低对比 hairline，窄屏省略分隔并自然换行；当前
+  Find/Split 用柔和 accent 填充表达状态。每个动作保持 ≥32 DIP 触控高度，
+  Find controls 在窄屏可换行。
+- **软键与输入状态**：软键用 chrome 底、单条顶边、4×6 DIP 行内留白与
+  ≥32 DIP 控件，横向滚动覆盖完整键集；粘滞 Ctrl 用 accent 填充。IME
+  Composition 外层只画顶边，预编辑文本用无边框 accent 芯片和高对比文字，
+  取消按钮 ≥32 DIP。
+- **分屏与交接**：Split 两 pane 之间用 1 DIP borderColor 细线；聊天侧
+  handoff 使用带终端图标的无边框 ghost 控件，negotiating/failed 条采用
+  语义色背景、leading 图标和一条细边，窄屏可换行。
+- **内嵌图形**：终端缩略图以圆角、单像素主题边框裁切，保持横向滚动与
+  Clear images 操作。
 - **图标**：16×16、`stroke-width=1.5` 的 Lucide 风格 SVG，经由
   `ui.MustParseSVG` + `ui.Icon` 继承文字颜色；Git 状态图标注入状态
   色。Workspace chevron 使用独立 12×12 viewBox 与居中路径。
+- **Settings**：手机分区导航按钮最小高 32 DIP，横向内边距 8 DIP、行列间距 4 DIP；界面字号和代码字号各有响应式预览，Terminal 偏好共用一张卡。快捷键重绑定用单张卡片容纳 36 DIP 录制器，行间以 1 DIP hairline 分隔，Reset 保持至少 32 DIP。主机检测中状态使用 muted raised 条，完成态使用无边框 success/danger tint 条；更新操作只突出当前唯一主操作，回滚与错误分别使用 warning/danger tint，默认值确认采用次级 Restore、Danger Confirm 和描边 Cancel。
 
 ## 5. MyGo v1 API 兼容性结论
 
@@ -177,18 +203,30 @@ popover 与 chrome 不在 20 色槽位中：chrome 由 `internal/ui/theme.go`
   引入字体下载，保证无头与 Android 可测。
 - 正文约 Theme.FontSize 14；`text_sm` 约 13–14，`text_xs` 约 11–12。
   侧栏副行/徽章/计数均 xs。`+N −N` 使用 `−`（U+2212）。
+- Markdown 正文使用活动主题的文字、弱文字、链接与语义色；正文行高 1.55，
+  标题和块间距保持长读节奏，行内代码使用约 94% 字号和轻量底色，引用使用
+  2.5 DIP 强调色竖线。聊天代码块为主题 raised 表面、8 DIP 圆角和细边，
+  36 DIP 头部放语言名及 MyGo 内置 Copy；Brief 使用基础表面底色。`WrapCode`
+  保持 true，代码体与表格在手机视口内换行。
 
 ## 7. 像素明细
 
-- 会话行：h=32（单行）/ h=44（双行），px=4，gap=4，radius 6；
-  图标 16；状态点 6。
+- 会话行：h=32（单行）/ h=44（双行），compact 为 28/36；未分组 px=8、
+  分组子行左缩进 18，gap=6，radius 6；状态点 8 DIP，Needs You 铃铛 13 DIP；
+  标题 13 DIP，副行 11 DIP，Agent 用 neutralBadge。
 - 标题栏：h 36，chrome 底，border-b 1；按钮 24–32 触控区。
 - 检查器头：h 28，bg=background，border-b，px=8，gap=8。
-- 图标轨道：w 40，居中对齐，gap=4，首个按钮顶部 padding 2。
-- 用户气泡：raised 底 + border + radius 10；最大宽 820 阅读列居中。
-- Composer：raised 底 + input border 1px + radius 10 +
-  `s.FocusWithin` 焦点环；内联图标按钮。
-- 审批条：卡片底 + 左侧 1px warning 竖条。
+- 图标轨道：w 40，居中对齐，gap=4，首个按钮顶部 padding 2；轨道按钮
+  32×32 DIP 并居中。
+- 用户气泡：raised 底 + 1 DIP border + radius 10；最大宽 820 阅读列居中。
+- Composer：raised 底 + input border 1px + radius 16 + 6×10/12 DIP
+  内边距 + `s.FocusWithin` 焦点环；内联图标按钮。
+- 审批条：卡片底 + 左侧 1px warning 竖条；分类图标 14 DIP、眉题 11 DIP semibold。
+- 空消息态：聊天区垂直/水平居中，使用 40 DIP muted icon tile 与 14 DIP 文案，不加外框。
+- Thinking/工具卡：桌面折叠摘要 28 DIP、窄屏 32 DIP，摘要是唯一切换入口；工具 Show/Hide 保留无障碍名，视觉只显示 chevron。展开工具卡只保留一层 raised 边界；Arguments/Output 使用独立标题与限高滚动区（参数 120 DIP、输出 240 DIP），Thinking details 滚动区上限 220 DIP；工具输出仍提供 Raw 和 Copy。
+- Git Diff：文件头以 11 DIP semibold 等宽路径占据弹性宽度，状态图标与增删数字不收缩；DiffView 使用活动主题背景、文本、行号、边线及语义增删色，经典行标记、代码字号、1.42 行高和换行。DiffView 与主题化 raw fallback 均在 6 DIP 圆角边界内裁切；Fallback 可选中，按红/绿/强调色区分行并在窄屏换行。
+- 危险确认：共享 `dangerButton` 使用主题 `Danger` 填充与 `AccentText` 前景；五套主题均保持 ≥4.5:1，Cancel 使用描边胶囊。
+- Settings：重绑定列表仅有一层 surface card 与 1 DIP 行分隔；ShortcutRecorder 为 170×36 DIP，Reset 最小 32 DIP。Phone section segment 最小 32 DIP。主机测试状态以语义色条呈现，进度与结果分开。存在可执行更新时，仅 contextual update CTA 为主按钮；Restore defaults 为次级，确认态用单层 warning tint。
 - 窄屏（<720）：顶栏 h 48，`mobile.Drawer`/`mobile.Sheet` 保持
   响应式布局并随主题换色。
 
@@ -204,8 +242,9 @@ popover 与 chrome 不在 20 色槽位中：chrome 由 `internal/ui/theme.go`
 - 五套方案：`graphite`（默认）、`midnight`、`dusk`、`amber`、
   `paper`；所有文字/弱化文字在四个主表面上对比度 ≥4.5:1，由
   `theme_test.go` 断言。
-- `editor.DiffView` 在无 hunks、二进制或解析失败时回退红/绿/蓝分色
-  等宽文本；已接入 Git Patch 与 Diff 检查器。
+- `editor.DiffView` 在无 hunks、二进制或解析失败时回退活动主题适配的
+  红/绿/强调色等宽文本；正常 Patch 使用主题化 DiffView 与窄屏换行，已接入
+  Git Changes、提交详情和 Diff 检查器。
 - Shell 标签命名 `Shell` / `Shell #N`（首个不带编号）。
 - 工作区 240 DIP 下限为取定值，与 `FirstMin:421` 配套，720 DIP
   双栏下实测可用。
@@ -230,8 +269,12 @@ popover 与 chrome 不在 20 色槽位中：chrome 由 `internal/ui/theme.go`
 落地结果：不引入 glass 插件或 shader，全部保持原生 Go 视图；在
 `theme.go` 增加暗/亮表面阶梯、语义 soft tint 与三级阴影；在
 `primitives.go` 增加 `surfaceCard`、`softBadge`、`neutralBadge`、
-`iconTile`、`segmentControl`；在 `chrome.go`/`sidebar.go`/
+`iconTile`、`segmentControl` 与按主题保证文字对比度的 `dangerButton`；在 `chrome.go`/`sidebar.go`/
 `chat.go`/`settings*.go`/`agents.go`/`dialogs.go`/`brief.go`/
 `files.go` 应用统一层级与排版，并修复 Files 元信息按钮在窄检查器
-被挤出可点击区域的问题。全部仍为 MyGo v1 原生 Go 视图，无新增
-运行时依赖。
+被挤出可点击区域的问题。后续 polish 将 Settings 外壳限制为 860 DIP、
+搜索横跨外壳并让分区内容以最大 640 DIP 对齐导航后的主列，区块间距提升到 14 DIP；Composer
+改为 16 DIP raised 表面，Files 桌面行动作保留无障碍名并收为 28 DIP 图标，
+手机行提升到 36 DIP 且动作目标为 32 DIP；History/空消息态居中，隐私幕使用锁图标，
+危险确认使用统一语义色。Git 提交图 gutter 随 lane 数收紧至 16–40 DIP。
+全部仍为 MyGo v1 原生 Go 视图，无新增运行时依赖。

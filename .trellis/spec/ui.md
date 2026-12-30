@@ -56,20 +56,25 @@ Local 显式传入带平台引号的 agy hook 命令。
   Appearance。旧持久化键（`dark`/`light` 及早期品牌键）在
   `internal/config` 与 `findThemeScheme` 中静默归一化为上述规范键，
   已有配置无需迁移。
-- 表面阶梯：暗色画布 `#0d1117`、chrome `#090c10`、raised
-  `#2c3035`、popover `#25292e`；亮色画布与 chrome 为白色、raised
-  `#f6f6f6`、popover 白色。标题栏、侧栏、图标轨、检查器外壳用
-  chrome；工作区画布用背景色；用户气泡、激活设置卡等内联面用
-  raised；弹窗/浮层/审批容器用 popover 并仅用 `shadowFloating`
-  投影，行内卡片与控件不挂阴影。
+- 表面阶梯：暗色方案保持 `chrome < background < raised < popover`；
+  Graphite 画布 `#0d1117`、chrome `#090c10`、raised `#161b22`、
+  popover `#1f242c`。Paper 画布/chrome/popover 为白色，raised
+  `#f6f6f6`，分段轨道 `#ededed`；其余主题使用各自的同阶表面。
+  标题栏、侧栏、图标轨、检查器外壳用 chrome；工作区画布用背景色；
+  用户气泡、卡片与激活设置面用 raised；弹窗/浮层/确认框用 popover、
+  1 DIP `borderColor` 边线和 `shadowFloating`，行内卡片与控件不挂阴影。
   `accentSoftColor`、`successSoftColor`、`warningSoftColor`、
   `dangerSoftColor` 由当前方案语义色派生，用于徽章、运行条、错误
   卡、成功反馈和选中态，避免整块高饱和色块。共享圆角基数为 6 DIP，
-  输入条为 22 DIP 胶囊框，浮层卡片为 12 DIP。外壳几何：标题栏
-  36 DIP、手机顶栏 48 DIP、图标轨 40 DIP、检查器头 28 DIP。
+  composer 为 raised 单层输入面、16 DIP 圆角与 1 DIP 细边；浮层
+  卡片为 12 DIP。外壳几何：标题栏 36 DIP、手机顶栏 48 DIP、
+  图标轨 40 DIP、检查器头 28 DIP。Files/Git/Brief/RunConfigs/
+  Transfers 共用 `inspectorCard`（10×12 DIP 内边距）和 12 DIP 半粗
+  分区标题，分隔线统一为 1 DIP。
 - 密度 `comfortable|compact` 除主题 `Spacing`（4/3）外，还真实改变
-  会话行高（有副标题 44→36 DIP、单行 32→28 DIP），切换后立即可见；
-  工作区组头固定 44 DIP，分区头固定 36 DIP；字号 12–18 通过
+会话行高（有副标题 44→36 DIP、单行 32→28 DIP），切换后立即可见；
+分组子会话左缩进 18 DIP，标题 13 DIP、元信息 11 DIP，状态圆点 8 DIP；
+工作区组头固定 44 DIP，分区头固定 36 DIP；字号 12–18 通过
   `SetZoom(fs/14)` 生效并持久化。
 - 语义色：chrome（侧栏/标题栏）、raised（气泡/卡片/芯片）、
   popover（弹窗）、hover/selected 淡色层、`inputBorderColor`、
@@ -87,15 +92,16 @@ Local 显式传入带平台引号的 agy hook 命令。
   容器内嵌输入用 `borderlessInputStyle()` 去自身边框/背景，
   由容器 `FocusWithin` 画焦点环。分段控件统一使用
   `segmentControl`（`ui.SegmentedBase` 原生 radio 语义 + 内凹
-  chrome 轨道 + popover 激活 pill + 小阴影，保留方向键/Home/End
+  `SegmentTrack` 轨道 + popover 激活 pill + accent 细边，保留方向键/Home/End；
+  Chat/Terminal 复用相同 pill 样式并保留 `SetTerminalMode` 副作用
   与无障碍标签；长度按内容收紧，填满模式只用于 Git 视图切换）。
   共享视觉原语还有 `surfaceCard`（raised 底 + 细边，无 elevated
   阴影）、`softBadge`/`neutralBadge`（语义 tint 胶囊标签）、
   `iconTile`（柔和色底图标块）与 `workspaceAvatar`（按名称种子
   选色的首字母方块）。Chat 用户气泡为右侧 raised 中性气泡（10 DIP
-  圆角、8×13 内边距）；Thinking 与折叠工具行为扁平内联步骤行，
+  圆角、1 DIP 细边、8×13 内边距）；Thinking 与折叠工具行为扁平内联步骤行，
   仅展开时出现 1 DIP 细框；审批卡用 popover/语义 tint 8 DIP 卡面；
-  composer 为 22 DIP 胶囊输入框与 32 DIP 圆形发送/停止按钮。
+  composer 为 16 DIP 圆角 raised 输入面与 32 DIP 圆形发送/停止按钮。
   Settings 七段导航、分组开关卡、主机/主题卡和弹窗统一走上述
   表面层级；Brief 阅读视图用
   紧凑统一的 Markdown 标题字号；Files 文件元信息行允许换行，
@@ -175,7 +181,8 @@ Local 显式传入带平台引号的 agy hook 命令。
   置顶只读 **Local (This Machine)** 切换入口（点击拨 Local，
   不可删，不落盘；Local 随机令牌绝不出现在 UI/表单/配置文件
   中）。**红色错误文本不进侧栏**。侧栏顶部为扁平快捷入口
-  （`Open command palette`、`Past conversations`）；底栏为连接
+  （`Open command palette`、`Past conversations`），字级 13 DIP、
+  默认弱化且悬停提升对比；会话行横向内边距 8 DIP；底栏为连接
   状态词（online 绿 / offline 琥珀 / 其余弱化）+ 主题切换 +
   设置入口。
 - **出站代理**：`ProxyMode` 持久化 `system`（默认）/`none`/`manual`，
@@ -199,8 +206,8 @@ Local 显式传入带平台引号的 agy hook 命令。
   释放；获取失败时立即回滚开关与持久化设置并显示提示。
   `Hide content when the app is in the background` 与移动端
   `AppLockEnabled` 在进入后台/失去活动/挂起/锁屏时立即显示顶层
-  不透明隐私幕并锁定，解除锁定需要离主线程的设备认证（`Unlock`
-  失败/取消保留遮罩并显示错误）；锁定期间阻断快捷键，但**不调用
+  不透明隐私幕并锁定，遮罩居中显示锁图标；`Unlock` 触控高度 ≥36 DIP。
+  解除锁定需要离主线程的设备认证（失败/取消保留遮罩并显示错误）；锁定期间阻断快捷键，但**不调用
   `stopWork`、不改变连接代次、不中断网络刷新/重连**。移动端首次
   启动默认开启应用锁与后台隐私幕且只应用一次，之后尊重用户设置；
   `Auto-lock after` 持久化 0–240 分钟并由宿主空闲时间驱动。
@@ -215,8 +222,8 @@ Local 显式传入带平台引号的 agy hook 命令。
 检查器折叠、停止会话）
 ＋三列 `ui.Split`：可拖拽/折叠左侧栏（150–360，默认 240）、
 中央工作区、可拖拽/折叠右侧检查器（200–480，默认 320）＋最右
-固定 40 DIP 图标轨道（Files/Git/Diff/Brief + agy PTY；点击已开
-项折叠，轨道保留；激活项柔和底+左侧 2 DIP 强调竖条）。**Host
+固定 40 DIP 图标轨道（Files/Git/Diff/Brief + agy PTY；每个图标
+目标 32 DIP 并在轨道居中；点击已开项折叠，轨道保留；激活项柔和底）。**Host
 区归属左侧栏**（状态点+主机名+Connect+Refresh 图标，桌面端
 Local 已连接时合并为单行、远程时置顶切换行），标题栏不重复；`+` 新建会话为顶栏唯一入口
 （宽屏 Sessions 分区头不重复，仅手机抽屉保留）；空工作区（在线
@@ -254,6 +261,8 @@ slot 重新加载可见 pane。
 
 ## Chatbox 呈现与 Q&A 契约（`chat.go`、`chat_format.go`、`state.go`）
 
+- **空消息态**：聊天内容区以居中的 40 DIP 弱化图标和 14 DIP 单行文案呈现，
+  不套外框；只读历史使用 History 图标，普通空会话使用 Send 图标。
 - **代理提问与工具权限分离**：`select`/`confirm`/`input`/`editor`
   统一标为蓝色 `Agent question`（副标题按 kind 显示），
   `tool_permission` 标为琥珀色 `Tool permission`；不得笼统显示
@@ -269,7 +278,8 @@ slot 重新加载可见 pane。
   composer 上方的 `Pending approvals` 限高滚动区，每条独立提交、
   互不覆盖，短视口（390×600、18 DIP 字号 + Spacious）下滚动审批区
   时 composer 仍固定在窗口内；审批提示中的反引号行内代码以不拉伸的等宽 chip 呈现，
-  次级操作按钮具备 ≥32 DIP 的边框触控目标。Abort、运行时错误、停止与守护进程关闭
+  次级操作按钮具备 ≥32 DIP 的边框触控目标；分类图标为 14 DIP、眉题为 11 DIP semibold。
+  错误卡的 `Retry` / `Open Terminal` 也使用 ≥32 DIP 描边次级按钮。Abort、运行时错误、停止与守护进程关闭
   都清理待处理审批与 Needs You 状态，延迟回合结果在最后一个审批解决后恢复；
   Agy 新工作区的 workspace-trust 提示只显示非阻塞的 Terminal 引导，绝不替用户自动接受。
 - **Tool Permission**：显式显示 `Tool` 名称与格式化后的等宽参数/
@@ -290,7 +300,8 @@ slot 重新加载可见 pane。
 - **有序队列 UI**：运行中发送保留 steer 语义；`Queue` 按钮（
   `Queue this message for after the current turn`）将当前输入与待发图片
   入队（走队列 API 而非 steer），队列区域显示等待数、暂停/恢复、每条消息的
-  编辑/删除与 `queue.changed` 快照；暂停时显示 `Paused` 与原因。入队失败恢复输入框文本并保留
+  编辑/删除与 `queue.changed` 快照；暂停时显示 `Paused` 与原因；暂停、Edit 与 Remove 使用 ≥32 DIP 描边按钮，
+  390 DIP 手机队列预览单行省略以留出操作区。入队失败恢复输入框文本并保留
   错误；编辑失败保留编辑器与已输入文本、原队列项不变；编辑/分叉
   失败均不关闭编辑器，成功后才清除。用户消息提供 `Edit & fork
   message` 打开编辑分叉对话框，失败保留文本与错误，成功选中新会话；
@@ -312,16 +323,22 @@ slot 重新加载可见 pane。
   pi 的 `message_end` 错误
   （`stopReason=error`/`errorMessage`）立即结束 `StatusRunning` 并
   展示完整错误卡片，`agent_end` 也立即落定并展示完整回复，绝不
-  无限停在 `waiting for the first token`。Thinking 卡片
-  流式时显示 `Thinking...`、结束后显示 `Thinking` 并可折叠。
-  折叠工具卡用人类可读摘要（命令/路径/pattern，不直接吐原始
-  JSON）；展开后的参数与输出在限高滚动容器内，保留 `Raw`
-  切换。
+  无限停在 `waiting for the first token`。Thinking 卡片流式时显示
+  `Thinking...`、结束后显示 `Thinking` 并可折叠；折叠摘要高度为桌面
+  28 DIP、窄屏 32 DIP，展开正文在带 `Thinking details` 标签的 220 DIP
+  限高滚动区内。折叠工具卡用人类可读摘要（命令/路径/pattern，不直接吐原始
+  JSON），摘要是唯一展开入口，Show/Hide 无障碍名保留、视觉仅显示 chevron；
+  展开态使用单一外层表面，参数/输出分别以 `Arguments`/`Output` 标题和
+  `Tool arguments`/`Tool output` 标签呈现，滚动区分别限高 120/240 DIP，
+  保留 `Raw` 与 Copy tool output。
 - **回复与错误**：Assistant 回复完成后提供 `Copy` 按钮与 `Copied`
-  反馈，过滤空占位行；Markdown 代码块使用 MyGo 内置复制按钮并
-  自动换行长行（`WrapCode`），不会在窄屏/检查器内裁切；错误
-  卡片显示可读原因（运行时错误含解析路径、argv、退出码与 stderr），
-  并在适用时提供 `Retry` 与 agy 的 `Open Terminal`。
+  反馈，过滤空占位行；Markdown 正文以 1.55 行高、分明的标题/段落/列表
+  间距呈现，行内代码用轻量主题底色，引用用强调色细竖线；代码块按活动主题
+  着色并裁切在单一圆角边界内，36 DIP 头部左侧显示语言、右侧保留 MyGo
+  内置且触控高度 ≥32 DIP 的 Copy，`WrapCode` 始终为 true，长行在窄屏内
+  换行而不裁切。Brief 沿用主题化代码块并使用基础表面底色。错误卡片显示可读原因
+  （运行时错误含解析路径、argv、退出码与 stderr），并在适用时提供 `Retry`
+  与 agy 的 `Open Terminal`。
 - **Composer 与发送失败**：Composer 为增长受限的多行 `TextArea`
   （`Lines(1,8)`、`MinHeight(0)`）：`Enter` 发送、`Shift+Enter`
   插入换行、Cmd/Ctrl+Enter 也提交；运行中发送保持 steer 语义并显示
@@ -365,8 +382,10 @@ slot 重新加载可见 pane。
   响应同批到达时的顺序、`message_end`/`agent_end`/仅错误/迟到
   settled、多 assistant 内容与空 `text_end`、stderr/秒退诊断、
   Windows `.cmd` shim RPC 与 agy 人工审批参数；
-  `TestRenderChatShotsV027` 与 `TestRenderFullShots`
-  （`AMATE_SCREENSHOT_DIR` 驱动）渲染桌面、平板与手机关键状态。
+  `TestRenderChatShotsV027`、`TestRenderFullShots` 与
+  `TestRenderRound4VisualShots`（`AMATE_SCREENSHOT_DIR` 驱动）渲染桌面、
+  平板与 390×600 手机关键状态；Round 4 覆盖 Graphite/Paper 的 Markdown、
+  Thinking/工具卡折叠与展开、Git Diff。
 
 ## 工作区侧栏与目录选择器（`sidebar.go`、`dirbrowser.go`）
 
@@ -381,10 +400,10 @@ slot 重新加载可见 pane。
   路径身份去重（同主机 Windows 忽略大小写/分隔符，Unix 区分大小写与
   尾随空格），保留首次记录原始路径字节供请求使用，每个会话最多归属
   第一个匹配组。
-  默认按工作区文件夹分组，44 DIP 组头显示工作区首字母色块、
-  名称、分支与状态摘要（会话数/running/needs you）及尾部折叠
-  chevron，右侧常驻新建/移除图标；Pin/Open in/Rename 在桌面悬停时
-  浮于组头右侧，窄屏则显示在组头下方的操作行；点击组头折叠并落盘；
+默认按工作区文件夹分组，44 DIP 组头按“折叠指示、首字母色块、名称/摘要”排列，
+摘要含分支与会话数/running/needs you，组间留 4 DIP；右侧常驻新建/移除图标。
+Pin/Open in/Rename 在桌面悬停时浮于组头右侧；窄屏仅展开组显示 32 DIP 操作行，
+折叠组隐藏次级操作；点击组头折叠并落盘；
   组头 `+` 以该路径预填 cwd 新建会话（请求保留原始字节），
   `×` 移除分组（会话回落到 Sessions 列表，不删除后端会话）。未匹配
   分组的会话列在常规 `Sessions (N)` 下；分组开启且没有未分组会话时
@@ -398,7 +417,8 @@ slot 重新加载可见 pane。
   大小写敏感；路径原始字节（包括尾随空格）不被 `TrimSpace` 改写。
   目录 API 仍拒绝 UNC/设备命名空间请求，UNC 仅作为本地词法工具兼容。
 - **Needs you 聚合**：`needsYouKey` 必须区分同一会话的多条待处理项
-  （不能只用 `SessionID`）；点击条目选中会话并切回 `Chat` 模式。
+  （不能只用 `SessionID`）；待处理数只显示在区块标题中，条目使用 warning tint 图标块，
+  当前会话有轻量选中态，并显示原因与代理短标签；点击条目选中会话并切回 `Chat` 模式。
   `refreshNeedsYou` 失败在侧栏显示 `Could not refresh Needs you: …`
   与 `Retry`，后续成功清除；审批解决/提示发送/中断成功及轮询后立即
   刷新列表。手机顶栏铃铛可点击打开抽屉。
@@ -460,19 +480,25 @@ slot 重新加载可见 pane。
   关闭模态框后保持抽屉/Sheet 关闭，不得叠加模态层或恢复旧返回位置。
 
 ## Settings 中心（`settings.go`、`settings_preferences.go`、
-`preferences.go`、`agents.go`、`theme.go`）
+`shortcuts_custom.go`、`host_node5_ui.go`、`updater.go`、
+`settings_admin.go`、`preferences.go`、`agents.go`、`theme.go`）
 
 - **七分区导航**：`Connections` / `Appearance` / `Agents` /
   `Chat & Composer` / `Sidebar` / `Shortcuts` / `About`；桌面/平板
-  为左侧导航 + 可滚内容两栏，窄屏为自动换行的分段导航（390 DIP
-  常规字号下两行、18 DIP 字号下三行，七个标签全部可见且不截断）；
+  为左侧导航 + 可滚内容两栏，导航按内容高度起始对齐，不拉伸填满视口；窄屏为自动换行的分段导航（390 DIP
+  常规字号下两行、18 DIP 字号下三行，七个标签全部可见且不截断；分区按钮最小高度 32 DIP、横向内边距 8 DIP、分段间距 4 DIP）；
   `← Back` 与右上角 `×` 均可关闭并清理编辑态/确认态；所有新增偏好字段持久化到
   `internal/config`（`config.json`），重启后完整恢复。
-- **Connections**：置顶只读 `Local (This Machine)`，已保存 LAN
+- **Connections**：Settings 在桌面宽屏使用最大 860 DIP 的居中外壳，
+  搜索横跨外壳可用宽度，分区内容最大 640 DIP 并与左侧导航右缘对齐；
+  各区块保持 14 DIP 纵向节奏，
+  窄屏保持可用宽度与滚动空间。置顶只读 `Local (This Machine)`，已保存 LAN
   主机支持添加/编辑/删除/连接（`Active` 仅由 `connectedURL` 判
   定）与 `Test` 健康检查；Connect/Test、复制/编辑/删除图标按钮均
-  为 ≥32 DIP，动作组空间不足时整体换行而不挤压主机名；测试结果按主机名回显 `Connected · N ms`
-  （附真实延迟）或失败详情，不暴露令牌；删除主机会清理该端点的
+  为 ≥32 DIP，动作组空间不足时整体换行而不挤压主机名；测试中状态以弱化 raised
+  条呈现，结果以无边框 success/danger 语义条和对应图标呈现；独立 `hostTestErr`
+  信号表达错误，不按翻译文案推断状态。结果按主机名回显 `Connected · N ms`（附真实延迟）、
+  `timed out after 4s` 或 `cannot reach`，不暴露令牌或原始错误；删除主机会清理该端点的
   上次工作目录记忆。其下依次是出站代理、SSH 主机元数据与设备
   保护卡片（见“连接状态机与 Local 模式”）；代理/发现/保护/关于等
   次级操作统一使用带边界的 ≥32 DIP 按钮；`Advanced` 折叠区
@@ -490,11 +516,16 @@ slot 重新加载可见 pane。
   单选组渲染为可换行分段（保留方向键/Home/End 与无障碍
   radio 语义，每项触控目标 ≥32 DIP，390 DIP 大字号下不裁切）、终端/代码字号 10–22
   （默认 13，实际驱动 Markdown 代码块、文件编辑器 `editor.Font`、
-  纯 Go 终端渲染与已打开桌面终端的 `SetFont`）；`Reduce motion`
+  纯 Go 终端渲染与已打开桌面终端的 `SetFont`）；界面字号与代码字号均显示响应式文字预览，
+  代码字号步进按钮为带边界的 32 DIP 控件；Terminal shell、字体族、Option as Meta 与
+  copy-on-select 收在同一设置卡中；`Reduce motion`
   持久化并调用 `Context.SetMotion(MotionReduced|MotionSystem)`，
   缩短/移除过渡、呼吸动画与平滑滚动。五套方案均满足正文/弱文案
-  在四类表面上的对比度门禁（正文 ≥4.5:1，状态色在页面底色
-  ≥3:1，终端 ≥4.5:1）。
+  在 background/chrome/raised/popover/SegmentTrack 上 ≥4.5:1，状态色在
+  background/raised/popover 上 ≥3:1；暗色表面按
+  `chrome < background < raised < popover` 排列（由 `theme_test.go` 门禁），
+  终端 ≥4.5:1；危险按钮用 `Danger` 填充与主题 `AccentText` 前景，
+  对比度 ≥4.5:1。
 - **Agents**：进入时刷新 `Backend.HostInfo`（`GET /api/v1/host/info`），
   显示 `pi`/`agy` 探测路径与 `found`/`not found`/`shim resolved`
   徽章（主机 OS/arch 显示在 About）；`info.Warnings` 全部作为独立警告文本展示（不
@@ -569,7 +600,7 @@ slot 重新加载可见 pane。
 - **Sidebar**：分组/平铺（`SidebarGrouped`）、显示分支与状态
   徽章（`ShowBranchStatus`，隐藏时侧栏元信息只保留会话计数）、
   显示 Needs You 区块/手机顶栏提醒（`ShowNeedsYou`）与
-  `Reset split widths`（恢复 240/320 并重置 `PaneLayout` 为单工作区、右检查器）
+  `Reset split widths`（恢复 240/320 并重置 `PaneLayout` 为单工作区、右检查器，按钮使用带边界的次级样式）
   均即时生效、落盘并更新几何；宽度记忆仍走原有 `PaneWidths`。
 - **历史会话、命令面板与通知**：侧栏顶部 `Past conversations` 或
   `Ctrl/Cmd+Shift+O` 打开全部持久会话列表（含 `archived`，由
@@ -591,7 +622,7 @@ slot 重新加载可见 pane。
   `ArchiveSession` 是可逆地从默认侧栏隐藏，仍可在 `Past conversations`
   搜索、打开并 `Restore to sidebar`；当前 API/UI 没有永久删除对话转录
   的操作，停止、关闭视图和归档都不得删除 `sessions/<id>` 数据。
-  只读历史页脚以独立卡片呈现说明与操作行（按钮均 ≥32 DIP）：打开
+  只读历史页脚以独立卡片呈现说明与操作行（按钮均 ≥32 DIP，次级操作为描边样式）：打开
   新建会话对话框并预填从已保存 User/Assistant 转录生成的可编辑摘要
   （最多最近 8 段，随当前界面语言生成），可修改摘要、名称、目录与
   agent；创建新会话时摘要只进入新会话的未发送 composer 草稿，绝不
@@ -606,14 +637,16 @@ slot 重新加载可见 pane。
   `New conversation with summary` 提升为主操作。历史对话框正在加载或加载失败时
   不显示“没有历史”空态，只呈现错误与 Retry。`Ctrl/Cmd+K` 与
   `Ctrl/Cmd+Shift+P` 打开命令面板，过滤并执行动作、设置分区/setting
-  跳转（打开对应设置页签）和会话跳转；从 Settings 执行非设置命令时
-  先关闭 Settings 再展示结果，`Ctrl/Cmd+,` 在 Settings 内不会重置当前
-  页签，`Ctrl/Cmd+B`/`Ctrl/Cmd+I` 在 Settings 内不改变背后工作区布局。
-  面板内 ↑/↓ 选择、Enter 执行、Esc 关闭；
-  键盘移动选中项时用 `ScrollIntoView` 保证列表超出视口后最后一项
-  不被裁剪（`TestCommandPaletteKeyboardSelectionScrollsLastMatch`）。
-  侧栏顶部 `Open command palette` 按钮（手机抽屉同样可达）是命令面板
-  的可见入口。
+  跳转（打开对应设置页签）和会话跳转；结果按 Actions、Settings、Sessions 分组，
+  分组标题不占用结果索引；设置分区移除重复的通用副标题与类别徽标，真实全局快捷键
+  显示当前绑定。从 Settings 执行非设置命令时先关闭 Settings 再展示结果，
+  `Ctrl/Cmd+,` 在 Settings 内不会重置当前页签，`Ctrl/Cmd+B`/`Ctrl/Cmd+I` 在
+  Settings 内不改变背后工作区布局。面板内 ↑/↓ 选择、Enter 执行、Esc 关闭；底部
+  快捷键提示与结果区以细分隔线分开，键盘移动选中项时用 `ScrollIntoView`
+  保证列表超出视口后最后一项不被裁剪（`TestCommandPaletteKeyboardSelectionScrollsLastMatch`）。
+  侧栏顶部 `Open command palette` 与 `Past conversations` 桌面入口显示当前快捷键，
+  手机抽屉隐藏快捷键文字。手机顶栏保留 32 DIP 操作热区，`Chat|Terminal` 压缩留白，
+  390 DIP 下活动会话标题至少保留 76 DIP 宽度。
   Sidebar 设置中的 `Desktop notifications for background sessions`
   （默认开启，持久化 `hide_notifications`，重置恢复）在后台会话进入
   needs_you / done / error 时调用宿主通知回调（桌面端异步等待系统
@@ -630,7 +663,8 @@ slot 重新加载可见 pane。
   初始加载和当前活动会话不通知。停止会话的 Git 窗格显示
   `Managed worktree` 卡片与 `Remove worktree` 预览（`GET /api/v1/sessions/{id}/worktree`）：
   预览显示未提交文件列表、分支名与未合并提交数；脏工作树把确认按钮改为
-  `Remove anyway (discard changes)` 并在确认后以 `force=1` 移除；分支删除开关
+  `Remove anyway (discard changes)` 并以 Danger + AccentText 主按钮、描边 Cancel 确认，
+  在确认后以 `force=1` 移除；分支删除开关
   仅在无未合并提交时默认开启，未合并时禁用并说明分支保留；移除请求为
   `DELETE /api/v1/sessions/{id}/worktree?force=…&delete_branch=…`，成功后更新
   会话 cwd/路径并重载窗格，失败可读并可重试；重载 Git 窗格会清除旧的 scoped
@@ -665,24 +699,27 @@ slot 重新加载可见 pane。
   重启；长发布说明按 UTF-8 rune 边界截断且不拆分多字节字符；
   native `Check` 在清单缺失时返回错误（触发回退），清单存在但版本
   不高于当前版本时返回 nil, nil（不再回退）；检查到的更新版本、说明与已回滚
-  版本在 About 展示。`Check for updates automatically on
-  launch` 默认开启，关闭后写入 `disable_auto_update_check` 并在
-  下次启动跳过自动检查；自动检查失败保持静默，手动检查失败
-  显示错误并允许重试。
+  版本在 About 展示。About → Updates 在同时存在更新操作时把 `Check for updates`
+  降为次级按钮，仅将下载/打开发布页/重启作为主操作；状态文字分别使用
+  accent/success/muted，回滚提示用 warning tint，检查错误用无边框 danger tint。
+  `Check for updates automatically on launch` 默认开启，关闭后写入
+  `disable_auto_update_check` 并在下次启动跳过自动检查；自动检查失败保持静默，
+  手动检查失败显示错误并允许重试。
 - **About**：显示 `Amate 0.2.18`（与 CLI/MCP 共享
   `internal/version.Number` 常量）、主机 OS/arch、经 `connHost` 脱敏的
   `Daemon: host:port — healthy` 状态、精简的连接模式（`Connection:
   Local`/`Connection: LAN`）与当前偏好摘要；不展示 home 目录、daemon
   workspace root、外部品牌链接、任何令牌或完整 URL。
-  `Restore defaults` 为二次确认（先出现 `Confirm reset` / `Cancel`
-  警告条），确认后调用 `Store.ResetPreferences` 重置主题、密度、
-  字体、聊天/侧栏/代理偏好与路径覆写并显示 `Defaults restored`，
+  `Restore defaults` 为二次确认（先出现单层 warning tint 确认面，`Confirm reset` 使用
+  Danger 主按钮、`Cancel` 使用描边次级按钮），确认后调用 `Store.ResetPreferences`
+  重置主题、密度、字体、聊天/侧栏/代理偏好与路径覆写并显示 `Defaults restored`，
   保留已保存主机、工作区、当前激活主机、`LastSessions`（上次选中会话）
   与 `LastCwds`；未发送草稿与 `ReadSeqs` 阅读位置也在重置时保留。
 - **真实交互截图**：`AMATE_SCREENSHOT_DIR` 驱动
   `TestRenderScreenshots`、`TestRenderChatShotsV027`、
-	`TestRenderFullShots`、`TestRenderNode1To5Shots`、`TestRenderSettingsV0210Shots` 与
-  `TestRenderFeatureGapShots`，全部经真实
+	`TestRenderFullShots`、`TestRenderNode1To5Shots`、`TestRenderSettingsV0210Shots`、
+	`TestRenderFeatureGapShots`、`TestRenderThemeMatrixShots` 与
+  `TestRenderRound7SettingsShots`，全部经真实
   `NewApp`/`View→Start`/`SetBackend` 生命周期与真实点击生成
   （桌面 Local、目录浏览器、Settings 七分区桌面/平板/390 手机
   全量、主题 swatches、连接延迟、二次确认、运行状态/复制反馈、
@@ -693,7 +730,9 @@ slot 重新加载可见 pane。
   worktree 选项）、命令面板与 Past conversations、平板
   工作台/命令面板/worktree 表单与 390 手机抽屉/Chat/终端/
   Inspector/设置导航，移动端不注册 Local；目录选择器大字号/错误/短视口
-  错误与恢复、Settings 自定义目录与短视口 backend 错误见 58–64 号截图。
+  错误与恢复、Settings 自定义目录与短视口 backend 错误见 58–64 号截图；Round 7
+  覆盖桌面与 390×600 的 Appearance 预览/Terminal 选项、多主机健康成功与失败、
+  Proxy/SSH/设备保护/Advanced、快捷键待录制、更新与重置、应用锁隐私幕。
   48、55 号命令面板列表底部只显示当前视口可见的部分可滚动结果。
 
 ## 检查器契约
@@ -725,10 +764,12 @@ slot 重新加载可见 pane。
   成功的窗格重载或 Git 写入失败都会清除 patch 失败状态，不会重放
   旧 Patch。
 - **Diff**：`Workspace diff` 明确标注
-  `Combined staged + worktree changes`，逐文件卡片显示增减计数与
-  Show/Hide 补丁预览。
-- **Files**：Up 图标 + 横向可滚动可点击面包屑 + 文件过滤框
-  （无匹配显示 Clear filter）+ 目录/文件图标行；查看器头部提供
+  `Combined staged + worktree changes`；逐文件卡片共用状态图标、强调的等宽文件名、
+  增删计数与 Show/Hide 补丁预览，路径保留伸缩空间、状态和计数不收缩。
+- **Files**：Up 图标 + 横向可滚动可点击面包屑（根目录时只保留
+  查看器头部的 `/`，不重复渲染内容区根路径）+ 文件过滤框（无匹配显示
+  Clear filter）+ 目录/文件图标行；桌面树行保持 28 DIP，手机行最小高度 36 DIP，
+  行操作保留 tooltip 与唯一无障碍名，桌面图标目标 28 DIP、手机目标 32 DIP；文件名优先保留宽度；查看器头部提供
   `Copy path`/`Copied path` 反馈，Markdown 默认渲染预览并可
   `Show source`/`Preview Markdown` 切换；文本源可在 `Edit file` 模式编辑
   （`Save file` / `Cancel edit`，未保存状态实时显示 `Unsaved changes`），
@@ -748,9 +789,12 @@ slot 重新加载可见 pane。
   展开后显示 Loopback port forwards 面板：配置主机侧目标端口与本地回环端口，
   以卡片显示 probing/active/retrying/stopped 的本地化徽标、地址与非敏感错误，
   并以 ≥32 DIP 按钮停止或移除转发。上传入口位于文件树工具栏，无活动传输时不占位。
-- **Patch/Diff**：`patchView` 共用——`editor.ParsePatch` 逐文件
-  出 hunks 时挂 `editor.DiffView`（unified，多文件各自挂标题），
-  否则回退深色等宽文本。
+- **Patch/Diff**：`patchView` 共用——`editor.ParsePatch` 有 hunks 时挂
+  `editor.DiffView`（unified、classic 行标记、活动主题色、独立代码字号、1.42
+  行高并在视口内换行），多文件各自挂共享文件头；Diff inspector、Git Changes
+  与提交详情共用单文件卡片。DiffView 与可选中文本回退都裁切在圆角边界内；
+  二进制、无 hunks 或解析失败时用主题化红/绿/强调色等宽文本并换行，避免窄检查器
+  右缘截断。
 - **Brief**：管理持久化简报列表、选择与新建/编辑；`Backend.SaveBrief`
   走 `POST /api/v1/briefs`，本地校验标题必填，保存成功更新列表、
   选中项并显示 `Saved brief …`，失败保留草稿并显示带 `Retry` 的
@@ -769,8 +813,8 @@ slot 重新加载可见 pane。
   存档恢复；PTY 快照按 `SnapshotSeq` 排序、空事件不清理。
 - 编辑器契约：非空才可 Send；运行中 Send 文本 steer 当前轮，
   另有 Stop→Abort。终端模式切换走 `SetTerminalMode`（含终端
-  创建/恢复副作用），绝不直接写 `ws.Mode`。Composer 为单层 22 DIP
-  圆角胶囊容器（背景画布色 + 发丝边 + FocusWithin 焦点边），内层为
+  创建/恢复副作用），绝不直接写 `ws.Mode`。Composer 为单层 raised 输入面，
+  16 DIP 圆角、1 DIP 细边、6×10/12 DIP 内边距与 FocusWithin 焦点边，内层为
   无边框无背景的多行 `TextArea`（`Lines(1,8)`、`MinHeight(0)`）；
   用户气泡右对齐、10 DIP 圆角 raised 中性面；Thinking 用
   chevron SVG（不用 unicode ▸/▾）；工具/步骤卡折叠时扁平、展开时
@@ -787,18 +831,18 @@ slot 重新加载可见 pane。
   UI 先查 `ListTerminals` 复用同会话的活动 Pi/Shell 终端，`+ Shell`
   显式请求 `Kind=shell`，创建/重启均显式传入会话 `Cwd` 并保留标签
   的 Kind。
-- **上下文工具栏**：活动标签下只显示紧凑上下文条：模式徽标
-  （`agy session PTY`、`Pi`、`Workspace Shell`）、单行省略的等宽
-  cwd 与一个 ≥32 DIP 的 `More`/`Terminal actions` 溢出入口；不再
-  平铺 `Copy`/`Find`/`Paste`/`Clear`/交接/`Split`/`Restart`。点击溢出
-  入口按需展开操作区，包含 `Copy`/`Copied`、`Find`、`Paste`、
-  `Clear`、`Hand off to chat`、`Split` 与适用于非会话 PTY 的
-  `Restart`。纯 Go 渲染器下 Copy/Paste 通过 emulator 文本与剪贴板
-  工作，桌面渲染器调用 Terminal 插件 `Text()`/`Paste()`。
+- **上下文工具栏**：活动标签下显示独立 36 DIP chrome 行：模式徽标
+  （`agy session PTY`、`Pi`、`Workspace Shell`）、单行省略的等宽 cwd
+  与 ≥32 DIP 的 `More`/`Terminal actions`；cwd 可收缩，入口固定贴右且不
+  被横向滚动裁切。动作按 Copy/Paste/Find、Hand off to chat/Split、
+  Clear/Restart 分组；桌面用低对比细分隔线，窄屏隐藏分隔线并按组换行。
+  当前 Find 与 Split 用柔和 accent 状态填充。纯 Go 渲染器下 Copy/Paste
+  通过 emulator 文本与剪贴板工作，桌面渲染器调用 Terminal 插件
+  `Text()`/`Paste()`。
 - 标签条复用 `pane_header_bar` 样式并增高到 36 DIP 以容纳手机触控：
-  活跃标签 raised 芯片+绿点，`Pi`、`agy PTY`、`Shell`/`Shell #N` 命名，
-  标签按钮和 `×`（`Close <名>`，如 `Close Pi`）与 `+ Shell` 均为
-  ≥32 DIP 目标。
+  活跃标签使用 raised 芯片、绿点与中等字重，非活动标签降低字重；
+  `Pi`、`agy PTY`、`Shell`/`Shell #N` 命名，标签按钮和 `×`
+  （`Close <名>`，如 `Close Pi`）与 `+ Shell` 均为 ≥32 DIP 目标。
 - 纯 Go 渲染器（termemu）用于 Android/iOS/无头；桌面仅在
   `SetLiveWindow(true)` 且插件可用时挂 libghostty-vt，否则回退。
   桥接 Conn 带 `Resize`；输入 FIFO 单协程、尺寸最新值通道、
@@ -807,18 +851,20 @@ slot 重新加载可见 pane。
   类型操作成功才清除；关闭终端时丢弃所有排队回调。标签 `×` 删除
   终端失败通过带 Retry 的持久 `actionErr` 显示，不静默吞错。
   软键条（`Esc`/`Tab`/`Ctrl`/方向键/`Home`/`End`/`PgUp`/`PgDn`/`Ctrl-C`/
-  `Ctrl-D`/`Ctrl-L`/`Ctrl-U`/`Ctrl-W`/`Ctrl-Z`/`Enter`/`Backspace`）保持
-  ≥32 DIP 触控高度并支持横向滚动；`Ctrl` 为粘滞修饰键，输入单个字母后
-  发送对应控制字符并自动复位。纯 Go 终端支持有界 Kitty/OSC 1337 图形
-  （最多 8 张、单张 ≤512 KiB）并以解码缩略图显示，提供 Clear images；
+  `Ctrl-D`/`Ctrl-L`/`Ctrl-U`/`Ctrl-W`/`Ctrl-Z`/`Enter`/`Backspace`）使用
+  chrome 底与单条顶边，保持 ≥32 DIP 触控高度并支持横向滚动；`Ctrl` 粘滞
+  时使用 accent 填充，输入单个字母后发送对应控制字符并自动复位。纯 Go
+  终端支持有界 Kitty/OSC 1337 图形（最多 8 张、单张 ≤512 KiB），缩略图
+  以圆角细边裁切并提供 Clear images；
   支持 DEC 鼠标模式/上报编码与指针拖选单元格复制（`SelectionText`）；
   程序启用鼠标追踪时指针按下/抬起改为向 PTY 转发 `MouseReport`
   （SGR/legacy），关闭后恢复选择复制；查找/复制/焦点行为不回归。
 - **终端 IME 预编辑**：纯 Go 终端 composer 通过 `ObserveInput` 跟踪
-  `InputCompose`/`InputText`，组合文本只显示在 Composition 栏并可用
-  `Cancel composition` 或 Esc 取消，预编辑阶段绝不向 PTY 写入；提交后
-  由聚焦 `TextInput` 接收文本并在 Enter/Send 时发送，聊天 composer 的
-  应用级 IME 组合/提交行为保持不变。
+  `InputCompose`/`InputText`，组合文本只显示在 Composition 栏的 borderless
+  accent 芯片中；外层仅保留一条顶边，`Cancel composition` 为 ≥32 DIP
+  触控目标。Esc 可取消，预编辑阶段绝不向 PTY 写入；提交后由聚焦
+  `TextInput` 接收文本并在 Enter/Send 时发送，聊天 composer 的应用级
+  IME 组合/提交行为保持不变。
 - **终端↔聊天交接**：聊天 composer 与终端上下文条提供交接入口，
   客户端先保存快照（模式、活动标签/会话、composer 草稿、待发图片）
   进入 negotiating；聊天与终端模式均显示 negotiating 的 Cancel handoff
@@ -828,26 +874,33 @@ slot 重新加载可见 pane。
   不自动发送且不关闭终端；chat→terminal 复用已有终端、为 Pi 创建/
   复用 Pi 终端、为其它会话创建 workspace shell 或为 agy 挂载会话 PTY
   后切到终端模式，成功后保留草稿与图片。
-  回归测试 `TestPhoneTerminalControlsHaveComfortableTargets` 与
-  `TestCodeSurfacesWrapLongLines` 覆盖手机终端目标与代码换行。
+  两种状态均显示语义色背景、leading 图标和单条细边；聊天侧的
+  `Hand off to terminal` 使用带终端图标的无边框 ghost 控件。回归测试
+  `TestPhoneTerminalControlsHaveComfortableTargets`、
+  `TestTerminalContextMoreAndActionTargetsAtWideAndNarrowWidths`、
+  `TestPhoneTerminalStickyCtrlAndComposerTargets` 与
+  `TestPhoneTerminalSoftKeyRowScrollsToTrailingKeys` 覆盖边界、状态和滚动；
+  `TestRenderRound6TerminalShots` 覆盖真实尺寸截图。
 
 ### 文件、Git、终端与工作区扩展
 
 - **Files 树操作**：New file / New folder / Rename / Delete / Copy path 走
   带认证的 `/files/write|mkdir|rename|delete`；写入带 BASE SHA-256 版本，
-  冲突时提供 Overwrite anyway 与 Reload from disk；未保存编辑计入退出保护。
+  冲突时提供 Overwrite anyway 与 Reload from disk；删除确认使用 Danger + AccentText 主按钮与描边 Cancel，
+  无重复内框；未保存编辑计入退出保护。
 - **Git 分支与提交详情**：检查器加载本地/远端分支并支持切换/创建，
   History 行可点击查看逐文件 patch 与增删计数；分支名与 hash 在 daemon
   侧校验并拒绝选项式参数。History 还显示纯 Go 计算的提交图（最多
   500 行、12 条 lane 的合并/分支连接符），支持按 subject/hash/ref、
   author 或 `YYYY-MM-DD` 日期过滤，以及从 30 条起按 30→500 增量加载并
   去重合并，选择提交仍打开详情与逐文件 patch。History 过滤框占位文案精简，
-  列表上方以弱化的 `Showing N commits` 与紧凑 `Load more commits` 行提供分页
-  （不再使用整宽主按钮），提交行采用 40 DIP 图列 + 单行主题省略号 +
-  弱化作者/日期元数据的扁平行。
+  列表上方以弱化的 `Showing N commits` 与紧凑描边 `Load more commits` 行提供分页
+  （不再使用整宽主按钮），提交图列按最大 lane 数收紧到 16–40 DIP，
+  提交行有独立纵向间距、单行主题省略号与弱化作者/日期元数据。
 - **运行配置**：Git 面板顶部以单一扁平卡片列出仓库声明与 Git 本地覆盖的运行配置
   （标题旁动态数量徽标），行内显示 Repo/Local 与 Unapproved/Trusted 徽标、
-  实际命令/cwd/超时以及 `Run <name>` 按钮，不把每条配置再套成嵌套卡片；
+  实际命令/cwd/超时以及带细边的 `Run <name>` 按钮，命令与元数据分行、
+  配置之间用 1 DIP 分隔线，不把每条配置再套成嵌套卡片；
   点击运行先显示确认面板（精确命令、cwd、来源与可选信任开关），绝不
   自动执行。执行结果面板显示退出码、超时/取消/截断标记与有界输出并
   可关闭；运行中可取消，`stopWork`/连接代次重置/`App.Close` 会取消活动
@@ -869,11 +922,15 @@ slot 重新加载可见 pane。
   `Cmd/Ctrl+F` 均打开活动终端标签的查找条（亦可从 `Terminal actions` 菜单进入
   `Find`），按行匹配 Previous/Next 并显示计数与 No matches，Esc 关闭并清空查找状态；
   切换到聊天或其它会话时清除隐藏的终端查找。
-  Split 并排显示前两个终端标签；Appearance 新增终端 shell、字体族、Option as Meta 与
-  copy-on-select，持久化到 `internal/config` 并传给新终端/已打开桌面终端。
+  Split 并排显示前两个终端标签，两 pane 之间保留 1 DIP `borderColor`
+  分隔线；查找行在窄屏自动换行且操作目标 ≥32 DIP。Appearance 新增终端
+  shell、字体族、Option as Meta 与 copy-on-select，持久化到
+  `internal/config` 并传给新终端/已打开桌面终端。
 - **可重绑定快捷键**：Shortcuts 页用 MyGo `ShortcutRecorder` 录制 8 个全局
   动作（含 `Cmd/Ctrl+F` 对话内查找），覆盖写入 `config.json` 的 `keybindings`
   （空字符串表示禁用）；启动时读取并注册，改动通过 `shortcutRev` 重建快捷键注册立即生效。
+  重绑定行收在单张 surface card 内并以 1 DIP 细线分隔；录制器宽 170 DIP、高 36 DIP，
+  Reset 为至少 32 DIP 的次级按钮。
 - **聊天图片**：pi 会话输入栏支持附加 PNG/JPEG/GIF/WebP（8 MiB 限制），
   待发送图片可移除；选图或剪贴板经 `NormalizePickedImage`/`StagePickedImage`
   校验真实魔数、声明 MIME、尺寸 ≤8192px 与 PNG 完整解码，并把扩展名

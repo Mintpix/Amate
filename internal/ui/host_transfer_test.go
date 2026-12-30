@@ -142,7 +142,42 @@ func TestSettingsHostFormPastesConnectionDetailsWithoutDialing(t *testing.T) {
 	}
 }
 
-func TestLocalCardShowsLANAddressesAndCopiesCommand(t *testing.T) {
+func TestFirstRunSecondaryActionsStayCentered(t *testing.T) {
+	for _, viewport := range []struct {
+		name string
+		w, h float32
+	}{
+		{name: "phone", w: 390, h: 600},
+		{name: "desktop", w: 1280, h: 800},
+	} {
+		t.Run(viewport.name, func(t *testing.T) {
+			a := NewApp()
+			a.SetConfigStore(config.OpenPath(filepath.Join(t.TempDir(), "config.json")))
+			a.SetAsync(true)
+			t.Cleanup(a.Close)
+			tt := newTester(t, a.View, viewport.w, viewport.h)
+			tt.Frame()
+
+			primary, ok := tt.Find("Connect & Save")
+			if !ok {
+				t.Fatalf("first-run primary button missing: %v", tt.Texts())
+			}
+			wantCenter := primary.X + primary.W/2
+			for _, label := range []string{"Paste connection details", "Use local daemon"} {
+				button, ok := tt.Find(label)
+				if !ok {
+					t.Fatalf("first-run secondary button %q missing: %v", label, tt.Texts())
+				}
+				center := button.X + button.W/2
+				if delta := center - wantCenter; delta < -1 || delta > 1 {
+					t.Errorf("%s center x=%0.1f, primary center x=%0.1f", label, center, wantCenter)
+				}
+			}
+		})
+	}
+}
+
+func TestLocalCardHidesLANAddressesAndCopiesCommandOnDemand(t *testing.T) {
 	url := "http://127.0.0.1:51234"
 	store := config.OpenPath(filepath.Join(t.TempDir(), "config.json"))
 	m := newMock()
@@ -199,6 +234,7 @@ func TestLocalCardShowsLANAddressesAndCopiesCommand(t *testing.T) {
 	if strings.Contains(strings.Join(tt.Texts(), "\n"), tok1) {
 		t.Fatal("generated token leaked into visible UI text")
 	}
+	scrollSettingsToLabel(t, tt, "Copy amated command")
 	click(t, tt, "Copy amated command")
 	second := tt.Clipboard()
 	if second == first || !strings.HasPrefix(second, prefix) {

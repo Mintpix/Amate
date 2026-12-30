@@ -203,13 +203,52 @@ func (a *App) codeFontDIP() float32 {
 	return a.codeFontSize() / z
 }
 
+// buildMarkdownTheme keeps long-form Markdown readable across the app's
+// five surfaces while leaving code size independent from interface size.
+func (a *App) buildMarkdownTheme() *markdown.Theme {
+	sc := a.activeScheme()
+	th := &markdown.Theme{
+		FontSize:            config.DefaultFontSize,
+		CodeSize:            a.codeFontSize() / a.uiFontSize(),
+		LineHeight:          1.55,
+		CodeLineHeight:      1.42,
+		Text:                sc.Text,
+		Muted:               sc.Muted,
+		Link:                sc.Accent,
+		Strong:              sc.Text,
+		StrongWeight:        s.Semibold,
+		Code:                sc.Text,
+		CodeBackground:      sc.Text.Alpha(0.08),
+		InlineCodeSize:      0.94,
+		InlineCodeMargin:    0.1,
+		InlineCodePadding:   0.16,
+		BlockSpacing:        0.72,
+		ItemSpacing:         0.3,
+		ListIndent:          1.5,
+		QuoteBar:            sc.Accent.Alpha(0.48),
+		QuoteText:           sc.Muted,
+		QuoteBarWidth:       2.5,
+		CodeBlockBackground: sc.Raised,
+		CodeBlockBorder:     sc.Border,
+		CodeBlockRadius:     8,
+		CodeBlockPadding:    0.82,
+		TableHeader:         sc.Raised,
+		TableBorder:         sc.Border,
+	}
+	for i, size := range [...]float32{1.42, 1.24, 1.12, 1.02, 0.96, 0.92} {
+		th.Headings[i] = markdown.HeadingStyle{
+			Size: size, Weight: s.Semibold, Color: sc.Text, Top: 0.9, Bottom: 0.38,
+		}
+	}
+	th.Headings[5].Color = sc.Muted
+	return th
+}
+
 // applyCodeFontSize pushes the terminal/code font size into Markdown
 // code blocks, the file editor and already-open desktop terminals while
 // keeping it independent from the interface font size.
 func (a *App) applyCodeFontSize() {
-	size := a.codeFontSize()
-	uiSize := a.uiFontSize()
-	a.md.Theme = &markdown.Theme{FontSize: config.DefaultFontSize, CodeSize: size / uiSize}
+	a.md.Theme = a.buildMarkdownTheme()
 	a.applyDesktopTerminalFont(a.codeFontDIP())
 }
 

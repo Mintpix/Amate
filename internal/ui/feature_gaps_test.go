@@ -106,6 +106,62 @@ func TestCommandPaletteKeyboardNavigation(t *testing.T) {
 	})
 }
 
+func TestCommandPaletteSettingsRowsUseCompactMetadata(t *testing.T) {
+	a, _, _, _, tt := seedSettingsApp(t, nil)
+	section := compactPaletteSection(t, a)
+	assertPaletteGroups(t, a, section)
+
+	tt.Key(ui.Cmd, ui.KeyK)
+	waitUI(t, tt, func() bool { return a.paletteOpen.Peek() })
+	focus(t, tt, "Search commands and settings")
+	tt.Type("settings")
+	waitUI(t, tt, func() bool { return textsHave(tt, section.title) })
+	if textsHave(tt, "Open this settings section") {
+		t.Fatal("settings section still repeats a generic subtitle")
+	}
+	hint := a.paletteShortcutHint(section)
+	if hint == "" || !textsHave(tt, hint) {
+		t.Fatalf("settings shortcut hint %q is missing: %v", hint, tt.Texts())
+	}
+	row := findRect(t, tt, "Run: "+section.title)
+	if row.H > 40 {
+		t.Fatalf("single-line settings result height = %.1f, want at most 40 DIP", row.H)
+	}
+}
+
+func compactPaletteSection(t *testing.T, a *App) paletteItem {
+	t.Helper()
+	var section, setting paletteItem
+	for _, item := range a.paletteSettings() {
+		if item.id == "settings-section-"+settingsSections[0].title {
+			section = item
+		}
+		if item.id == "setting-Auto-scroll to newest message" {
+			setting = item
+		}
+	}
+	if section.title == "" || section.sub != "" || section.category != "" {
+		t.Fatalf("settings section row has duplicate copy: %+v", section)
+	}
+	if setting.title == "" || setting.sub == "" || setting.category != "" {
+		t.Fatalf("individual setting metadata = %+v", setting)
+	}
+	return section
+}
+
+func assertPaletteGroups(t *testing.T, a *App, section paletteItem) {
+	t.Helper()
+	if got := paletteGroup(a.paletteActions()[0]); got != "Actions" {
+		t.Fatalf("action group = %q", got)
+	}
+	if got := paletteGroup(section); got != "Settings" {
+		t.Fatalf("settings group = %q", got)
+	}
+	if got := paletteGroup(paletteItem{id: "session-s-1"}); got != "Sessions" {
+		t.Fatalf("session group = %q", got)
+	}
+}
+
 // A failed history replay surfaces a persistent error with Retry that
 // replays through Events only, never subscribing to the live stream.
 func TestStoppedHistoryReplayFailureRetryAsync(t *testing.T) {

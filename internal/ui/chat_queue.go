@@ -322,8 +322,13 @@ func (a *App) queueBar() {
 		}
 		return len(tv.Queue.Get()) > 0 || tv.QueuePaused.Get()
 	}, func() {
-		ui.Column().Style(s.Align(s.Center), s.Width(s.Fill), s.Padding(0, 10, 0, 10)).Children(func() {
-			ui.Column().Style(s.MaxWidth(752), s.Width(s.Fill), s.Padding(8, 10), s.Gap(6),
+		ui.Column().Style(s.Align(s.Center), s.Width(s.Fill)).Children(func() {
+			ui.Column().Style(s.MaxWidth(752), s.Width(s.Fill), s.Dynamic(func() s.Attr {
+				if a.narrowViewport() {
+					return s.Padding(6, 10)
+				}
+				return s.Padding(8, 10)
+			}), s.Gap(6),
 				s.Radius(10), s.Background(popoverColor),
 				s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
 				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
@@ -349,7 +354,7 @@ func (a *App) queueBar() {
 							return T("Resume")
 						}
 						return T("Pause")
-					}).Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(4, 10))).OnClick(func() { a.toggleQueuePause() }).Children(func() {
+					}).Style(borderedPillStyle()).OnClick(func() { a.toggleQueuePause() }).Children(func() {
 						ui.Text(func() string {
 							id := a.activeID.Get()
 							if tv := a.views[id]; tv != nil && tv.QueuePaused.Get() {
@@ -393,13 +398,19 @@ func (a *App) queueBar() {
 							item := it
 							ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Align(s.Center), s.Wrap(true)).Children(func() {
 								ui.Text(truncateUTF8Runes(item.Message, 180)).Style(
-									s.FontSize(12), s.Grow(1), s.MinWidth(120), s.Wrap(true), s.MaxLines(2), s.Ellipsis("…"))
+									s.FontSize(12), s.Grow(1), s.MinWidth(120), s.Wrap(true),
+									s.Dynamic(func() s.Attr {
+										if a.narrowViewport() {
+											return s.MaxLines(1)
+										}
+										return s.MaxLines(2)
+									}), s.Ellipsis("…"))
 								ghostPillButtonNamed(Tf("Edit queued message %s", item.ID), T("Edit")).
-									Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(4, 10))).OnClick(func() {
+									Style(borderedPillStyle()).OnClick(func() {
 									a.startQueueEdit(id, item)
 								})
 								ghostPillButtonNamed(Tf("Remove queued message %s", item.ID), T("Remove")).
-									Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(4, 10))).OnClick(func() {
+									Style(borderedPillStyle()).OnClick(func() {
 									a.removeQueueItem(id, item.ID)
 								})
 							})

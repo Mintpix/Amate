@@ -265,7 +265,6 @@ func (a *App) paletteSettings() []paletteItem {
 		tab := sec.tab
 		out = append(out, paletteItem{
 			id: "settings-section-" + sec.title, title: "Settings: " + sec.title,
-			sub: "Open this settings section", category: "Settings",
 			keywords: "preferences configuration " + sec.title,
 			run:      func() { a.openSettings(tab) },
 		})
@@ -274,11 +273,64 @@ func (a *App) paletteSettings() []paletteItem {
 		e := entry
 		out = append(out, paletteItem{
 			id: "setting-" + e.title, title: e.title,
-			sub: "Settings → " + settingsTitle(e.tab), category: "Setting",
+			sub:      "Settings → " + settingsTitle(e.tab),
 			keywords: e.keywords, run: func() { a.openSettingsControl(e.tab, e.anchor) },
 		})
 	}
 	return out
+}
+
+func paletteGroup(item paletteItem) string {
+	switch {
+	case strings.HasPrefix(item.id, "settings-section-"), strings.HasPrefix(item.id, "setting-"):
+		return "Settings"
+	case strings.HasPrefix(item.id, "session-"):
+		return "Sessions"
+	default:
+		return "Actions"
+	}
+}
+
+func paletteRowCategory(item paletteItem) string {
+	switch item.category {
+	case "", "Action", "Session", "Setting", "Settings":
+		return ""
+	default:
+		return item.category
+	}
+}
+
+func (a *App) paletteShortcutHint(item paletteItem) string {
+	if strings.HasPrefix(item.id, "settings-section-") && strings.Contains(item.title, "Connections") {
+		return a.shortcutHint("open-settings")
+	}
+	return a.shortcutHint(item.id)
+}
+
+func paletteListFitHeight(items []paletteItem) float32 {
+	height := float32(8)
+	lastGroup := ""
+	elements := 0
+	add := func(rowHeight float32) {
+		if elements > 0 {
+			height += 4
+		}
+		height += rowHeight
+		elements++
+	}
+	for _, item := range items {
+		group := paletteGroup(item)
+		if group != lastGroup {
+			add(20)
+			lastGroup = group
+		}
+		rowHeight := float32(36)
+		if item.sub != "" {
+			rowHeight = 48
+		}
+		add(rowHeight)
+	}
+	return height + 8
 }
 
 func settingsTitle(tab int) string {
@@ -325,8 +377,7 @@ func (a *App) paletteDialog() {
 	})
 	ui.Dialog(a.paletteOpen, func(panel ui.Element) {
 		panel.Label(T("Command palette")).Style(s.Dynamic(func() s.Attr {
-			return s.Of(s.Background(popoverColor), dialogWidthAttrs(600),
-				s.Shadow(shadowFloating))
+			return popoverDialogStyle(600)
 		}))
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Icon(iconSearch).Style(s.Width(15), s.Height(15), s.TextColor(s.Palette.Accent))
@@ -353,8 +404,6 @@ func (a *App) paletteDialog() {
 			return false
 		})
 		in.Search().Label(T("Search commands and settings")).Style(s.Width(s.Fill))
-		ui.Text(T("↑↓ choose · Enter run · Esc close")).Style(s.FontSize(10),
-			s.TextColor(s.Palette.TextMuted))
 		ui.Dynamic(func() {
 			query := a.paletteQuery.Get()
 			idx := a.paletteIndex.Get()
@@ -367,14 +416,21 @@ func (a *App) paletteDialog() {
 				idx = 0
 			}
 			listH := dialogListHeight()
-			if fit := float32(len(items))*54 + 8; fit < listH {
+			if fit := paletteListFitHeight(items); fit < listH {
 				listH = fit
 			}
 			ui.ScrollView().Label(T("Command palette results")).Style(s.Height(listH), s.Width(s.Fill)).Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
 					var selected ui.Element
 					hasSelected := false
+					lastGroup := ""
 					for i, item := range items {
+						group := paletteGroup(item)
+						if group != lastGroup {
+							ui.Text(T(group)).Style(s.FontSize(10), s.FontWeight(s.Semibold),
+								s.TextColor(s.Palette.TextMuted), s.Padding(4, 8), s.SingleLine(true))
+							lastGroup = group
+						}
 						it := item
 						rowIdx := i
 						row := a.paletteRow(it, rowIdx == idx, func() { a.runPalette(rowIdx) })
@@ -389,17 +445,33 @@ func (a *App) paletteDialog() {
 				})
 			})
 		})
+		ui.Row().Style(s.Width(s.Fill), s.Height(24), s.Align(s.Center), s.Padding(5, 2, 0, 2),
+			s.BorderWidth(s.Pad(1, 0, 0, 0)), s.BorderColor(borderColor)).Children(func() {
+			ui.Text(T("↑↓ choose · Enter run · Esc close")).Style(s.FontSize(10),
+				s.TextColor(s.Palette.TextMuted))
+		})
 	})
 }
 
 func (a *App) paletteRow(item paletteItem, selected bool, run func()) ui.Element {
+	rowHeight := float32(36)
+	if item.sub != "" {
+		rowHeight = 48
+	}
 	row := ui.Row().Style(s.Dynamic(func() s.Attr {
-		base := s.Of(surfaceCard(7, 10), s.Width(s.Fill), s.Align(s.Center), s.Gap(8))
+		base := s.Of(s.Width(s.Fill), s.MinHeight(rowHeight), s.Align(s.Center), s.Gap(8),
+			s.Padding(6, 10), s.Radius(8))
 		if selected {
-			return s.Of(base, s.Background(accentSoftColor), s.BorderColor(s.Palette.Accent))
+			return s.Of(base, s.Background(accentSoftColor))
 		}
 		return s.Of(base, s.Hover(s.Background(hoverColor)))
 	})).Label(Tf("Run: %s", item.title)).OnClick(run).Children(func() {
+		ui.Row().Style(s.Width(2), s.Height(20), s.Radius(1), s.Dynamic(func() s.Attr {
+			if selected {
+				return s.Background(s.Palette.Accent)
+			}
+			return s.Background(s.Transparent)
+		}))
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
 			ui.Text(item.title).Style(s.FontSize(13), s.FontWeight(s.Medium),
 				s.SingleLine(true), s.Ellipsis("…"))
@@ -408,8 +480,18 @@ func (a *App) paletteRow(item paletteItem, selected bool, run func()) ui.Element
 					s.SingleLine(true), s.Ellipsis("…"))
 			}
 		})
-		if item.category != "" {
-			ui.Text(item.category).Style(neutralBadge())
+		category := paletteRowCategory(item)
+		shortcut := a.paletteShortcutHint(item)
+		if category != "" || shortcut != "" && !a.narrowViewport() {
+			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+				if category != "" {
+					ui.Text(category).Style(neutralBadge())
+				}
+				if shortcut != "" && !a.narrowViewport() {
+					ui.Text(shortcut).Style(s.Of(neutralBadge(), s.Font("monospace"),
+						s.FontSize(10), s.TextColor(s.Palette.TextMuted)))
+				}
+			})
 		}
 	})
 	return row

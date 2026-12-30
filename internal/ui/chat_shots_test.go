@@ -173,7 +173,9 @@ func TestRenderChatShotsV027(t *testing.T) {
 					Message: "Use a short semantic version without the leading v if you prefer.",
 				}},
 		)
-		waitUI(t, tt, func() bool { return textsHave(tt, "Type your answer, then press Enter or Submit.") })
+		waitUI(t, tt, func() bool {
+			return textsHave(tt, "Release tag name?") && textsHave(tt, "Submit")
+		})
 		saveShot(t, tt, dir, "04-desktop-input-qa.png", 1280, 720)
 	}
 
@@ -192,7 +194,9 @@ func TestRenderChatShotsV027(t *testing.T) {
 					Message: "Describe the Q&A rework and note that screenshots need review.",
 				}},
 		)
-		waitUI(t, tt, func() bool { return textsHave(tt, "Write your response, then press Cmd/Ctrl+Enter or Submit.") })
+		waitUI(t, tt, func() bool {
+			return textsHave(tt, "Edit release notes") && textsHave(tt, "Submit")
+		})
 		saveShot(t, tt, dir, "05-desktop-editor-qa.png", 1280, 720)
 	}
 

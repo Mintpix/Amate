@@ -411,7 +411,7 @@ func (a *App) worktreeCard(tv *ThreadView) {
 	if info.WorktreePath == "" {
 		return
 	}
-	ui.Column().Style(surfaceCard(10, 12), s.Width(s.Fill), s.Gap(8)).Children(func() {
+	ui.Column().Style(inspectorCard(), s.Width(s.Fill), s.Gap(8)).Children(func() {
 		ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
 			ui.Icon(iconGitCommit).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.Accent))
 			ui.Text(T("Managed worktree")).Style(s.FontSize(12), s.FontWeight(s.Semibold))
@@ -457,8 +457,8 @@ func (a *App) worktreeCard(tv *ThreadView) {
 // branch-deletion choice and the confirm button for worktree removal.
 func (a *App) worktreeRemovalPanel(tv *ThreadView) {
 	ui.DynamicOn(tv.WorktreePreview.Get, func(preview *protocol.WorktreeRemovalPreview) {
-		ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Padding(8), s.Radius(8),
-			s.Background(warningSoftColor), s.BorderWidth(1), s.BorderColor(warningColor)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.Padding(10, 12), s.Radius(8),
+			s.Background(dangerSoftColor)).Children(func() {
 			ui.Text(T("Remove this worktree?")).Style(s.FontSize(12), s.FontWeight(s.Semibold))
 			if preview == nil {
 				ui.Text(T("Checking changes and branch safety…")).Style(smallMuted)
@@ -466,14 +466,14 @@ func (a *App) worktreeRemovalPanel(tv *ThreadView) {
 				a.worktreeRemovalPreview(tv, preview)
 			}
 			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
-				primaryButton(worktreeRemoveLabel(preview)).Disabled(func() bool {
+				dangerButton(worktreeRemoveLabel(preview)).Disabled(func() bool {
 					return tv.WorktreeBusy.Get() || preview == nil || !preview.CanRemove
 				}).OnClick(func() { a.removeActiveWorktree(tv, false) })
 				ui.Show(tv.WorktreeTeardownFail, func() {
 					ghostPillButton("Remove without teardown").Disabled(tv.WorktreeBusy.Get).
 						OnClick(func() { a.removeActiveWorktree(tv, true) })
 				})
-				ghostButton("Cancel").OnClick(func() {
+				ghostPillButton("Cancel").Style(borderedPillStyle()).OnClick(func() {
 					tv.WorktreeConfirm.Set(false)
 					tv.WorktreePreview.Set(nil)
 					tv.WorktreeTeardownFail.Set(false)
@@ -685,8 +685,8 @@ func (a *App) gitChanges(tv *ThreadView, st *protocol.GitStatus) {
 					})
 					for _, f := range p.Files {
 						file := f
-						ui.Text(file.Path).Style(smallMuted)
-						a.patchView(file.Patch, 220)
+						a.patchViewFile(file.Status, file.Path, file.Added, file.Removed,
+							file.Patch, 220, nil)
 					}
 					if len(p.Files) == 0 {
 						ui.Text(T("No patch for this file")).Style(smallMuted)
@@ -795,10 +795,10 @@ func (a *App) gitFileRow(tv *ThreadView, f protocol.GitFileEntry, staged, confli
 	})
 }
 
-// gitSectionStyle is the shared look of the Staged/Changes/Untracked
-// and Conflicted headings: xs semibold at 70% opacity.
-var gitSectionStyle = s.Of(s.FontSize(11), s.FontWeight(s.Semibold),
-	s.TextColor(s.Palette.TextMuted), s.Opacity(0.7))
+// gitSectionStyle gives section labels the same readable 12 DIP weight
+// used by other inspector panels.
+var gitSectionStyle = s.Of(s.FontSize(12), s.FontWeight(s.Semibold),
+	s.TextColor(s.Palette.TextMuted))
 
 // gitMark picks the status glyph: added/untracked SquarePlus,
 // modified SquareDot, deleted SquareMinus, conflicted TriangleAlert.
@@ -828,24 +828,47 @@ func gitMarkColor(status string) s.Attr {
 	}
 }
 
-// diffCounts renders "+N −N", omitting a zero side.
-func diffCounts(added, removed int) string {
-	parts := make([]string, 0, 2)
-	if added > 0 {
-		parts = append(parts, fmt.Sprintf("+%d", added))
-	}
-	if removed > 0 {
-		parts = append(parts, fmt.Sprintf("−%d", removed))
-	}
-	return strings.Join(parts, " ")
+// patchView renders a unified diff inside one themed inspector card.
+func (a *App) patchView(patch string, h float32) {
+	a.patchViewFile("", "", 0, 0, patch, h, nil)
 }
 
-// patchView renders a unified diff: editor.DiffView per parsed file
-// when the patch contains hunks, else a readable mono fallback.
-func (a *App) patchView(patch string, h float32) {
+func (a *App) patchViewFile(status, path string, added, removed int, patch string, h float32, trailing func()) {
+	ui.Column().Style(inspectorCard(), s.Width(s.Fill), s.Gap(6)).Children(func() {
+		if path != "" || status != "" || trailing != nil {
+			diffFileHeader(status, path, added, removed, trailing)
+		}
+		a.patchViewBody(patch, h)
+	})
+}
+
+func diffFileHeader(status, path string, added, removed int, trailing func()) {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+		if status != "" {
+			ui.Icon(gitMark(status)).Style(s.Width(13), s.Height(13), s.NoShrink(true), gitMarkColor(status))
+		}
+		if path != "" {
+			ui.Text(path).Style(s.Font("monospace"), s.FontSize(11), s.FontWeight(s.Semibold),
+				s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
+		} else {
+			ui.Spacer()
+		}
+		if added > 0 {
+			ui.Text(fmt.Sprintf("+%d", added)).Style(s.FontSize(10), s.FontWeight(s.Semibold),
+				s.TextColor(successColor), s.SingleLine(true), s.NoShrink(true))
+		}
+		if removed > 0 {
+			ui.Text(fmt.Sprintf("−%d", removed)).Style(s.FontSize(10), s.FontWeight(s.Semibold),
+				s.TextColor(dangerColor), s.SingleLine(true), s.NoShrink(true))
+		}
+		if trailing != nil {
+			trailing()
+		}
+	})
+}
+
+func (a *App) patchViewBody(patch string, h float32) {
 	files, err := editor.ParsePatch(patch)
-	// Only a patch that actually contains unified-diff hunks may
-	// mount DiffView; binary notices and header-only text fall back.
 	if err == nil && strings.Contains(patch, "@@ ") {
 		ok := len(files) > 0
 		for _, f := range files {
@@ -854,17 +877,21 @@ func (a *App) patchView(patch string, h float32) {
 			}
 		}
 		if ok {
-			for i, f := range files {
+			for _, f := range files {
 				if len(files) > 1 {
 					name := f.NewName
 					if name == "" {
 						name = f.OldName
 					}
-					ui.Text(name).Style(smallMuted)
+					diffFileHeader("", name, 0, 0, nil)
 				}
-				d := &editor.DiffState{Layout: editor.DiffUnified}
-				d.SetPatch(files[i])
-				ui.Box().Style(s.Height(h), s.Width(s.Fill)).Children(func() {
+				d := &editor.DiffState{
+					Layout: editor.DiffUnified, Indicators: editor.DiffClassic, Wrap: true,
+					Font:       editor.Font{Family: "monospace", Size: a.codeFontDIP()},
+					LineHeight: 1.42, Theme: gitDiffEditorTheme(a.activeScheme()),
+				}
+				d.SetPatch(f)
+				ui.Box().Style(s.Height(h), s.Width(s.Fill), s.Radius(6), s.Overflow(s.Clip)).Children(func() {
 					// DiffView paints nothing unless it owns its own size.
 					editor.DiffView(d).Style(s.Width(s.Fill), s.Height(s.Fill))
 				})
@@ -872,23 +899,37 @@ func (a *App) patchView(patch string, h float32) {
 			return
 		}
 	}
-	// Fallback: the raw patch on the dark output surface, lines
-	// tinted by +/- as a plain readable diff.
-	ui.ScrollView().Style(s.Height(h)).Children(func() {
+	ui.ScrollView().Style(s.Width(s.Fill), s.Height(h), s.Radius(6), s.Overflow(s.Clip)).Children(func() {
 		for line := range strings.SplitSeq(strings.TrimRight(patch, "\n"), "\n") {
-			l := line
-			color := terminalFg
-			if strings.HasPrefix(l, "+") && !strings.HasPrefix(l, "+++") {
-				color = s.Hex("#56d364")
-			} else if strings.HasPrefix(l, "-") && !strings.HasPrefix(l, "---") {
-				color = s.Hex("#ffa198")
-			} else if strings.HasPrefix(l, "@@") {
-				color = s.Hex("#79c0ff")
-			}
-			ui.Text(l).Selectable().Style(s.Font("monospace"), s.FontSize(11),
-				s.TextColor(color), s.Background(deepTerminalBg), s.Width(s.Fill))
+			ui.Text(line).Selectable().Style(diffFallbackLineStyle(line, a.activeScheme()))
 		}
 	})
+}
+
+func gitDiffEditorTheme(sc themeScheme) *editor.Theme {
+	return &editor.Theme{
+		Background:   sc.Bg,
+		Text:         sc.Text,
+		LineNumber:   sc.Muted,
+		GutterBorder: sc.Border,
+		Added:        sc.Success,
+		Deleted:      sc.Danger,
+		Modified:     sc.Accent,
+	}
+}
+
+func diffFallbackLineStyle(line string, sc themeScheme) s.Attr {
+	color, background := sc.Text, sc.Bg
+	switch {
+	case strings.HasPrefix(line, "+") && !strings.HasPrefix(line, "+++"):
+		color, background = sc.Success, sc.Success.Alpha(0.1)
+	case strings.HasPrefix(line, "-") && !strings.HasPrefix(line, "---"):
+		color, background = sc.Danger, sc.Danger.Alpha(0.1)
+	case strings.HasPrefix(line, "@@"):
+		color, background = sc.Accent, sc.Accent.Alpha(0.1)
+	}
+	return s.Of(s.Font("monospace"), s.FontSize(11), s.LineHeight(1.4),
+		s.TextColor(color), s.Background(background), s.Padding(2, 8), s.Width(s.Fill), s.Wrap(true))
 }
 
 func (a *App) gitBranchBar(tv *ThreadView) {
@@ -898,9 +939,9 @@ func (a *App) gitBranchBar(tv *ThreadView) {
 			if brs == nil || !brs.IsRepo {
 				return
 			}
-			ui.Column().Style(surfaceCard(8, 10), s.Width(s.Fill), s.Gap(4)).Children(func() {
+			ui.Column().Style(inspectorCard(), s.Width(s.Fill), s.Gap(4)).Children(func() {
 				if len(brs.Local) > 0 {
-					ui.Text(T("Local branches")).Style(smallMuted)
+					ui.Text(T("Local branches")).Style(gitSectionStyle)
 					for _, name := range brs.Local {
 						branch := name
 						ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
@@ -916,7 +957,7 @@ func (a *App) gitBranchBar(tv *ThreadView) {
 					}
 				}
 				if len(brs.Remotes) > 0 {
-					ui.Text(T("Remote branches")).Style(smallMuted)
+					ui.Text(T("Remote branches")).Style(gitSectionStyle)
 					for _, name := range brs.Remotes[:min(len(brs.Remotes), 8)] {
 						branch := name
 						ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
@@ -961,6 +1002,7 @@ func (a *App) gitHistory(tv *ThreadView) {
 			}
 			filtered := filterGitLog(log.Commits, g.LogFilter.Get())
 			projected := projectGitGraph(log.Commits)
+			graphWidth := gitGraphGutterWidth(projected)
 			rows := make(map[string]gitGraphRow, len(projected))
 			for _, row := range projected {
 				rows[row.Commit.Hash] = row
@@ -982,14 +1024,15 @@ func (a *App) gitHistory(tv *ThreadView) {
 					})
 				}, nil)
 				if len(log.Commits) >= limit && limit < gitLogMaxRows {
-					ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Padding(0, 2)).Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Wrap(true), s.Padding(0, 2)).Children(func() {
 						ui.Text(func() string {
 							if g.LogPageLoading.Get() {
 								return T("Loading more history…")
 							}
 							return Tf("Showing %d commits", len(filtered))
-						}).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0))
-						ghostPillButton("Load more commits").Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(4, 10))).
+						}).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted), s.Padding(2, 6), s.Radius(6), s.Background(raisedColor), s.MinWidth(0))
+						ui.Spacer()
+						ghostPillButton("Load more commits").Style(borderedPillStyle()).
 							Disabled(func() bool { return g.LogPageLoading.Get() }).
 							OnClick(func() { a.loadMoreGitHistory(tv) })
 					})
@@ -997,13 +1040,13 @@ func (a *App) gitHistory(tv *ThreadView) {
 				if len(filtered) == 0 {
 					ui.Text(T("No commits match this filter")).Style(muted)
 				} else {
-					ui.Column().Style(s.Width(s.Fill), s.Gap(2), s.MinWidth(0)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(4), s.MinWidth(0)).Children(func() {
 						for _, commit := range filtered {
 							c := commit
 							row := rows[c.Hash]
-							ui.Row().Style(s.Width(s.Fill), s.Gap(5), s.Align(s.Start), s.MinWidth(0),
-								s.Padding(2, 4), s.Radius(6), s.Hover(s.Background(hoverColor))).Children(func() {
-								ui.Text(gitGraphGlyphs(row)).Style(s.Width(40), s.NoShrink(true),
+							ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Start), s.MinWidth(0),
+								s.Padding(5, 6), s.Radius(6), s.Hover(s.Background(hoverColor))).Children(func() {
+								ui.Text(gitGraphGlyphs(row)).Style(s.Width(graphWidth), s.NoShrink(true),
 									s.Font("monospace"), s.FontSize(10), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 								ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(0)).Children(func() {
 									ui.ButtonBase().Label(Tf("Open commit %s", c.ShortHash)).
@@ -1081,7 +1124,8 @@ func (a *App) finishGitLogPage(g *GitView, call gitLogPageCall, ctx context.Cont
 func (a *App) gitCommitDetail(tv *ThreadView) {
 	g := tv.Git
 	ui.DynamicOn(g.CommitDetail.Get, func(detail *protocol.GitCommitDetailResponse) {
-		ui.Column().Style(surfaceCard(8, 10), s.Width(s.Fill), s.Gap(6)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.BorderWidth(s.Pad(1, 0, 0, 0)),
+			s.BorderColor(borderColor), s.Padding(8, 0, 0, 0)).Children(func() {
 			if detail == nil {
 				ui.Text(T("Loading commit…")).Style(smallMuted)
 				return
@@ -1099,17 +1143,11 @@ func (a *App) gitCommitDetail(tv *ThreadView) {
 			}
 			for _, file := range detail.Files {
 				f := file
-				ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-					ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-						ui.Text(f.Path).Style(s.Font("monospace"), s.FontSize(11), s.Grow(1), s.MinWidth(0), s.Ellipsis("…"))
-						if f.Added > 0 || f.Removed > 0 {
-							ui.Text(Tf("+%d −%d", f.Added, f.Removed)).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted))
-						}
-					})
-					if f.Patch != "" {
-						a.patchView(f.Patch, 200)
-					}
-				})
+				if f.Patch != "" {
+					a.patchViewFile("", f.Path, f.Added, f.Removed, f.Patch, 200, nil)
+				} else {
+					diffFileHeader("", f.Path, f.Added, f.Removed, nil)
+				}
 			}
 			if len(detail.Files) == 0 && detail.Patch != "" {
 				a.patchView(detail.Patch, 240)

@@ -207,12 +207,13 @@ func (a *App) filesInspector() {
 	// Horizontally scrollable path strip with Up and clickable
 	// breadcrumb segments so deep paths stay reachable on phones.
 	ui.Dynamic(func() {
+		if f.Path.Get() == "" {
+			return
+		}
 		ui.Row().Style(s.Gap(4), s.Align(s.Center), s.Width(s.Fill),
 			s.Overflow(s.ScrollX), s.Padding(0, 0, 4, 0)).Children(func() {
-			if f.Path.Get() != "" {
-				iconButton(iconArrowUp, "Up").Tooltip(T("Up")).
-					OnClick(func() { a.filesUp(tv.Thread.Info.ID) })
-			}
+			iconButton(iconArrowUp, "Up").Tooltip(T("Up")).
+				OnClick(func() { a.filesUp(tv.Thread.Info.ID) })
 			a.filesBreadcrumb(tv)
 		})
 	})
@@ -265,8 +266,13 @@ func (a *App) filesInspector() {
 							continue
 						}
 						visible++
-						// A 28 DIP flat tree row: glyph + name, muted size on files.
-						ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Height(28), s.Radius(6),
+						// Desktop rows stay compact; phone rows clear the 32 DIP action targets.
+						ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Dynamic(func() s.Attr {
+							if a.narrowViewport() {
+								return s.MinHeight(36)
+							}
+							return s.Height(28)
+						}), s.Radius(6),
 							s.Padding(0, 6), s.Hover(s.Background(hoverColor))).Children(func() {
 							icon := iconFile
 							if e.IsDir {
@@ -290,7 +296,7 @@ func (a *App) filesInspector() {
 								ui.Text(label).Style(s.FontSize(14), s.SingleLine(true), s.Ellipsis("…"))
 							})
 							if !e.IsDir {
-								ui.Text(humanBytes(e.Size)).Style(smallMuted)
+								ui.Text(humanBytes(e.Size)).Style(smallMuted, s.NoShrink(true))
 							}
 							a.filesEntryActions(tv, e)
 						})

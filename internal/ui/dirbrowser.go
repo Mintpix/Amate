@@ -467,8 +467,7 @@ func (a *App) directoryBrowserError() {
 func (a *App) directoryBrowserDialog() {
 	ui.Dialog(a.dirOpen, func(panel ui.Element) {
 		panel.Label(T("Directory Browser")).Style(s.Dynamic(func() s.Attr {
-			return s.Of(s.Background(popoverColor), dialogWidthAttrs(560),
-				s.MaxHeight(dialogMaxHeight()), s.Shadow(shadowFloating))
+			return s.Of(popoverDialogStyle(560), s.MaxHeight(dialogMaxHeight()))
 		}))
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Icon(iconFolder).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.Accent))

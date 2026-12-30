@@ -35,7 +35,7 @@ func (a *App) scrollAnchor(id string, el ui.Element) ui.Element {
 
 // anchorBlock wraps a settings subtree so search can scroll to it.
 func (a *App) anchorBlock(id string, build func()) {
-	col := ui.Column().Style(s.Width(s.Fill), s.Gap(12))
+	col := ui.Column().Style(s.Width(s.Fill), s.Gap(14))
 	col.Children(build)
 	a.scrollAnchor(id, col)
 }
@@ -65,7 +65,7 @@ func (a *App) settingsSearchResults(query string) {
 	}
 	ui.ScrollView().Label(T("Settings search results")).
 		Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
-		ui.Column().Style(s.Width(s.Fill), s.MaxWidth(620), s.Gap(6)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.MaxWidth(640), s.AlignSelf(s.Center), s.Gap(8)).Children(func() {
 			for _, entry := range entries {
 				e := entry
 				ui.ButtonBase().Label(T(e.title)).

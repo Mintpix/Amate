@@ -119,11 +119,11 @@ func (a *App) writeClipboard(text string) bool {
 func (a *App) copyHostConnection(h config.HostConfig) {
 	line := encodeHostLine(h.Name, h.URL, h.Token)
 	if !a.writeClipboard(line) {
-		a.hostTest.Set(T("Could not copy connection details"))
+		a.setHostTest(T("Could not copy connection details"), true)
 		return
 	}
 	label := firstNonEmpty(h.Name, connHost(h.URL))
-	a.hostTest.Set(Tf("Connection details copied for %s", label))
+	a.setHostTest(Tf("Connection details copied for %s", label), false)
 }
 
 // pasteConnectionDetailsFirstRun fills the first-run (or connect
@@ -155,14 +155,14 @@ func (a *App) pasteConnectionDetailsHostForm() {
 	a.hostFormURL.Set(url)
 	a.hostFormToken.Set(token)
 	a.hostFormErr.Set("")
-	a.hostTest.Set(T("Connection details pasted — review and save"))
+	a.setHostTest(T("Connection details pasted — review and save"), false)
 }
 
 func (a *App) copyAmatedLANCommand() {
 	cmd, err := generateAmatedLANCommand()
 	if err != nil || !a.writeClipboard(cmd) {
-		a.hostTest.Set(T("Could not generate the LAN command"))
+		a.setHostTest(T("Could not generate the LAN command"), true)
 		return
 	}
-	a.hostTest.Set(T("LAN command copied"))
+	a.setHostTest(T("LAN command copied"), false)
 }

@@ -118,8 +118,7 @@ func (a *App) openHistorySession(info protocol.SessionInfo) {
 func (a *App) historyDialog() {
 	ui.Dialog(a.historyOpen, func(panel ui.Element) {
 		panel.Label(T("Past conversations")).Style(s.Dynamic(func() s.Attr {
-			return s.Of(s.Background(popoverColor), dialogWidthAttrs(580),
-				s.Shadow(shadowFloating))
+			return popoverDialogStyle(580)
 		}))
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Icon(iconHistory).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.Accent))
@@ -220,8 +219,8 @@ func (a *App) historyRow(info protocol.SessionInfo) {
 			sub = stamp
 		}
 	}
-	ui.Row().Style(s.Of(surfaceCard(8, 10), s.Width(s.Fill), s.Align(s.Center),
-		s.Gap(8), s.Hover(s.Background(hoverColor)))).
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8),
+		s.Padding(8, 10), s.Radius(8), s.Hover(s.Background(hoverColor))).
 		Label("Open conversation: " + title).
 		OnClick(func() { a.openHistorySession(info) }).Children(func() {
 		ui.Icon(iconHistory).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))

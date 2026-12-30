@@ -37,17 +37,17 @@ func (a *App) filesCancelTreeOp(tv *ThreadView) {
 func (a *App) filesTreeOps(tv *ThreadView) {
 	f := tv.Files
 	ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
-		ghostPillButton("New file").Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(4, 10))).Disabled(f.OpBusy.Get).
+		ghostPillButton("New file").Style(borderedPillStyle()).Disabled(f.OpBusy.Get).
 			OnClick(func() { a.filesStartTreeOp(tv, "file", "", "") })
-		ghostPillButton("New folder").Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(4, 10))).Disabled(f.OpBusy.Get).
+		ghostPillButton("New folder").Style(borderedPillStyle()).Disabled(f.OpBusy.Get).
 			OnClick(func() { a.filesStartTreeOp(tv, "folder", "", "") })
 		ui.Show(func() bool { return a.onPickUploadFile != nil }, func() {
-			ghostPillButton("Upload file").Style(s.Of(ghostPillStyle, s.MinHeight(32), s.Padding(4, 10))).
+			ghostPillButton("Upload file").Style(borderedPillStyle()).
 				OnClick(func() { a.startUploadTransfer(tv) })
 		})
 	})
 	ui.Show(func() bool { return f.OpMode.Get() != "" }, func() {
-		ui.Column().Style(surfaceCard(8, 10), s.Width(s.Fill), s.Gap(6)).Children(func() {
+		ui.Column().Style(inspectorCard(), s.Width(s.Fill), s.Gap(6)).Children(func() {
 			label := T("New file name")
 			switch f.OpMode.Get() {
 			case "folder":
@@ -65,13 +65,13 @@ func (a *App) filesTreeOps(tv *ThreadView) {
 		})
 	})
 	ui.Show(func() bool { return f.DeleteTarget.Get() != "" }, func() {
-		ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Padding(6, 8), s.Radius(8),
-			s.Background(dangerSoftColor), s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Padding(10, 12), s.Radius(8),
+			s.Background(dangerSoftColor)).Children(func() {
 			ui.Text(Tf("Delete %s?", f.DeleteTarget.Get())).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.Wrap(true))
 			ui.Text(T("This cannot be undone.")).Style(smallMuted)
 			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
-				primaryButton("Delete").Disabled(f.OpBusy.Get).OnClick(func() { a.filesConfirmDelete(tv) })
-				ghostButton("Cancel").OnClick(func() { f.DeleteTarget.Set("") })
+				dangerButton("Delete").Disabled(f.OpBusy.Get).OnClick(func() { a.filesConfirmDelete(tv) })
+				ghostPillButton("Cancel").Style(borderedPillStyle()).OnClick(func() { f.DeleteTarget.Set("") })
 			})
 		})
 	})
@@ -80,22 +80,44 @@ func (a *App) filesTreeOps(tv *ThreadView) {
 	})
 }
 
+func filesEntryIconButton(ic *ui.SVG, label, tip string, disabled, narrow func() bool, click func()) ui.Element {
+	style := s.Dynamic(func() s.Attr {
+		if narrow() {
+			return ghostIconNarrow
+		}
+		return ghostIconStyle
+	})
+	iconSize := s.Dynamic(func() s.Attr {
+		size := float32(14)
+		if narrow() {
+			size = 15
+		}
+		return s.Of(s.Width(size), s.Height(size))
+	})
+	btn := ui.ButtonBase().Label(label).Tooltip(tip).Style(style).OnClick(click).Children(func() {
+		ui.Icon(ic).Style(iconSize)
+	})
+	if disabled != nil {
+		return btn.Disabled(disabled)
+	}
+	return btn
+}
+
 func (a *App) filesEntryActions(tv *ThreadView, e protocol.FileEntry) {
-	ui.Row().Style(s.Gap(2), s.Align(s.Center), s.Wrap(true)).Children(func() {
-		ghostPillButton("Copy path").Label(Tf("Copy path %s", e.Path)).OnClick(func() {
+	ui.Row().Style(s.Gap(0), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+		filesEntryIconButton(iconCopy, Tf("Copy path %s", e.Path), T("Copy path"), nil, a.narrowViewport, func() {
 			if a.ctx != nil {
 				a.ctx.WriteClipboard(e.Path)
 			}
 		})
 		if !e.IsDir && a.onPickDownloadDest != nil {
-			ghostPillButton("Download file").Label(Tf("Download %s", e.Path)).OnClick(func() {
-				a.startDownloadTransfer(tv, e.Path)
-			})
+			filesEntryIconButton(iconDownload, Tf("Download %s", e.Path), T("Download file"), nil,
+				a.narrowViewport, func() { a.startDownloadTransfer(tv, e.Path) })
 		}
-		ghostPillButton("Rename").Label(Tf("Rename %s", e.Path)).Disabled(tv.Files.OpBusy.Get).
-			OnClick(func() { a.filesStartTreeOp(tv, "rename", e.Path, e.Path) })
-		ghostPillButton("Delete").Label(Tf("Delete %s", e.Path)).Disabled(tv.Files.OpBusy.Get).
-			OnClick(func() {
+		filesEntryIconButton(iconEdit, Tf("Rename %s", e.Path), T("Rename"), tv.Files.OpBusy.Get,
+			a.narrowViewport, func() { a.filesStartTreeOp(tv, "rename", e.Path, e.Path) })
+		filesEntryIconButton(iconClose, Tf("Delete %s", e.Path), T("Delete"), tv.Files.OpBusy.Get,
+			a.narrowViewport, func() {
 				tv.Files.OpMode.Set("")
 				tv.Files.OpErr.Set("")
 				tv.Files.DeleteTarget.Set(e.Path)

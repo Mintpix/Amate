@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	s "github.com/egoist/mygo/style"
+	mygoui "github.com/egoist/mygo/ui"
 )
 
 // relLum is WCAG relative luminance of an opaque sRGB color.
@@ -90,7 +91,8 @@ func TestAmateTokenContrast(t *testing.T) {
 func TestAllThemeSchemesContrast(t *testing.T) {
 	for _, sc := range themeSchemeList() {
 		for name, surface := range map[string]s.Color{
-			"bg": sc.Bg, "chrome": sc.Chrome, "popover": sc.Popover, "raised": sc.Raised,
+			"bg": sc.Bg, "chrome": sc.Chrome, "popover": sc.Popover,
+			"raised": sc.Raised, "segment track": sc.SegmentTrack,
 		} {
 			if c := contrast(sc.Text, surface); c < 4.5 {
 				t.Errorf("%s text on %s: %.2f:1", sc.Key, name, c)
@@ -99,12 +101,35 @@ func TestAllThemeSchemesContrast(t *testing.T) {
 				t.Errorf("%s muted on %s: %.2f:1", sc.Key, name, c)
 			}
 		}
-		for name, c := range map[string]s.Color{
-			"accent": sc.Accent, "danger": sc.Danger, "warning": sc.Warning, "success": sc.Success,
+		for surfaceName, surface := range map[string]s.Color{
+			"bg": sc.Bg, "raised": sc.Raised, "popover": sc.Popover,
 		} {
-			if x := contrast(c, sc.Bg); x < 3 {
-				t.Errorf("%s %s on bg: %.2f:1", sc.Key, name, x)
+			for name, c := range map[string]s.Color{
+				"accent": sc.Accent, "danger": sc.Danger, "warning": sc.Warning, "success": sc.Success,
+			} {
+				if x := contrast(c, surface); x < 3 {
+					t.Errorf("%s %s on %s: %.2f:1", sc.Key, name, surfaceName, x)
+				}
 			}
+		}
+		if sc.Dark {
+			surfaces := []struct {
+				name  string
+				color s.Color
+			}{
+				{"chrome", sc.Chrome}, {"background", sc.Bg},
+				{"raised", sc.Raised}, {"popover", sc.Popover},
+			}
+			for i := 1; i < len(surfaces); i++ {
+				if relLum(surfaces[i-1].color) >= relLum(surfaces[i].color) {
+					t.Errorf("%s surface ladder is not rising from %s to %s", sc.Key, surfaces[i-1].name, surfaces[i].name)
+				}
+			}
+		} else if relLum(sc.SegmentTrack) >= relLum(sc.Raised) {
+			t.Errorf("%s segment track should recede below raised surfaces", sc.Key)
+		}
+		if c := contrast(sc.AccentText, sc.Danger); c < 4.5 {
+			t.Errorf("%s danger button text on fill: %.2f:1 < 4.5:1", sc.Key, c)
 		}
 		if c := contrast(sc.TerminalFg, sc.TerminalBg); c < 4.5 {
 			t.Errorf("%s terminal fg on bg: %.2f:1", sc.Key, c)
@@ -124,6 +149,34 @@ func TestThemeNamesAndLegacyAliases(t *testing.T) {
 	for _, legacy := range []string{"dark", "light", "github-dark", "github-light"} {
 		if _, ok := findThemeScheme(legacy); !ok {
 			t.Fatalf("missing legacy alias %s", legacy)
+		}
+	}
+}
+
+func TestActiveSchemeResolution(t *testing.T) {
+	if got := (*App)(nil).activeScheme(); got.Key != "graphite" {
+		t.Fatalf("nil App scheme = %q, want graphite", got.Key)
+	}
+	a := &App{currentScheme: "paper", themeName: mygoui.NewSignal("amber")}
+	if got := a.activeScheme(); got.Key != "paper" {
+		t.Fatalf("current scheme = %q, want paper", got.Key)
+	}
+	a.currentScheme = ""
+	if got := a.activeScheme(); got.Key != "amber" {
+		t.Fatalf("signal scheme = %q, want amber", got.Key)
+	}
+	a.themeName.Set("unknown")
+	if got := a.activeScheme(); got.Key != "graphite" {
+		t.Fatalf("unknown scheme fallback = %q, want graphite", got.Key)
+	}
+}
+
+func TestMarkdownThemeUsesActiveScheme(t *testing.T) {
+	for _, sc := range themeSchemeList() {
+		th := (&App{currentScheme: sc.Key}).buildMarkdownTheme()
+		if th.Text != sc.Text || th.Muted != sc.Muted || th.Link != sc.Accent ||
+			th.CodeBlockBackground != sc.Raised || th.CodeBlockBorder != sc.Border {
+			t.Errorf("%s Markdown theme did not use active scheme: %+v", sc.Key, th)
 		}
 	}
 }

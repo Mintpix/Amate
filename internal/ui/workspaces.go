@@ -147,24 +147,25 @@ func (a *App) workspaceParentField(label string, parent *ui.Signal[string], plac
 func (a *App) workspaceDialog() {
 	ui.Dialog(a.wsDialogOpen, func(panel ui.Element) {
 		panel.Label(T("New workspace")).Style(s.Dynamic(func() s.Attr {
-			return s.Of(s.Background(popoverColor), dialogWidthAttrs(460),
-				s.MaxHeight(dialogMaxHeight()), s.Shadow(shadowFloating))
+			return s.Of(popoverDialogStyle(460), s.MaxHeight(dialogMaxHeight()))
 		}))
 		dialogHeader("New workspace", "Close new workspace dialog", a.closeWorkspaceDialog)
 		ui.ScrollView().Label(T("Workspace dialog body")).
 			Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
-				ui.Column().Style(surfaceCard(12, 12), s.Width(s.Fill), s.Gap(8)).Children(func() {
-					ui.Text(T("Open an existing project")).Style(s.FontWeight(s.Semibold))
-					ghostPillButton("Open folder…").Disabled(a.wsBusy.Get).OnClick(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+					ui.Text(T("Open an existing project")).Style(inspectorSectionTitleStyle())
+					ghostPillButton("Open folder…").Style(borderedPillStyle()).
+						Disabled(a.wsBusy.Get).OnClick(func() {
 						a.wsDialogOpen.Set(false)
 						a.dirReturnWS = false
 						a.dirStartOverride = ""
 						a.openDirBrowser(dirModeWorkspace, false)
 					})
 				})
-				ui.Column().Style(surfaceCard(12, 12), s.Width(s.Fill), s.Gap(8)).Children(func() {
-					ui.Text(T("Clone repository")).Style(s.FontWeight(s.Semibold))
+				ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(borderColor))
+				ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+					ui.Text(T("Clone repository")).Style(inspectorSectionTitleStyle())
 					ui.TextInput(a.wsCloneURL).Placeholder(T("https://host/org/repo.git")).
 						Label(T("Repository URL")).Style(s.Width(s.Fill))
 					a.workspaceParentField("Clone into (optional)", a.wsCloneParent,
@@ -175,8 +176,9 @@ func (a *App) workspaceDialog() {
 						}).OnClick(a.submitCloneWorkspace)
 					})
 				})
-				ui.Column().Style(surfaceCard(12, 12), s.Width(s.Fill), s.Gap(8)).Children(func() {
-					ui.Text(T("New directory")).Style(s.FontWeight(s.Semibold))
+				ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(borderColor))
+				ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+					ui.Text(T("New directory")).Style(inspectorSectionTitleStyle())
 					ui.TextInput(a.wsMkdirName).Placeholder(T("Folder name")).
 						Label(T("New folder name")).Style(s.Width(s.Fill))
 					a.workspaceParentField("Create in (optional)", a.wsMkdirParent,
@@ -244,8 +246,7 @@ func (a *App) saveRenameWorkspace() {
 func (a *App) workspaceRenameDialog() {
 	ui.Dialog(a.wsRenameOpen, func(panel ui.Element) {
 		panel.Label(T("Rename workspace")).Style(s.Dynamic(func() s.Attr {
-			return s.Of(s.Background(popoverColor), dialogWidthAttrs(380),
-				s.Shadow(shadowFloating))
+			return popoverDialogStyle(380)
 		}))
 		dialogHeader("Rename workspace", "Close rename workspace dialog",
 			func() { a.wsRenameOpen.Set(false) })
@@ -331,8 +332,7 @@ func (a *App) launchOpenIn(req protocol.OpenPathRequest) {
 func (a *App) workspaceOpenInDialog() {
 	ui.Dialog(a.wsOpenInOpen, func(panel ui.Element) {
 		panel.Label(T("Open in")).Style(s.Dynamic(func() s.Attr {
-			return s.Of(s.Background(popoverColor), dialogWidthAttrs(400),
-				s.MaxHeight(dialogMaxHeight()), s.Shadow(shadowFloating))
+			return s.Of(popoverDialogStyle(400), s.MaxHeight(dialogMaxHeight()))
 		}))
 		dialogHeader("Open in", "Close open-in dialog", func() { a.wsOpenInOpen.Set(false) })
 		ui.Text(a.wsOpenInTarget.Get().Path).Style(s.Font("monospace"), s.FontSize(11),

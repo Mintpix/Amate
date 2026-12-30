@@ -589,8 +589,8 @@ func TestPhoneTerminalControlsHaveComfortableTargets(t *testing.T) {
 		if !ok {
 			t.Fatalf("terminal control %q missing, texts %q", label, tt.Texts())
 		}
-		if el.H < 30 {
-			t.Fatalf("terminal control %q height %.1f < 30 DIP", label, el.H)
+		if el.H < 32 {
+			t.Fatalf("terminal control %q height %.1f < 32 DIP", label, el.H)
 		}
 	}
 }
@@ -606,4 +606,116 @@ func TestCodeSurfacesWrapLongLines(t *testing.T) {
 	if !st.SoftWrap {
 		t.Fatal("file viewer must soft-wrap long lines")
 	}
+}
+
+func TestTerminalContextMoreAndActionTargetsAtWideAndNarrowWidths(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		width  float32
+		height float32
+		mobile bool
+	}{
+		{name: "desktop", width: 1280, height: 800},
+		{name: "phone", width: 390, height: 600, mobile: true},
+	} {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			a, _, tt := fullShotSeed(t, tc.width, tc.height, tc.mobile, nil)
+			openTerminalChromeSession(t, a, tt, tc.mobile)
+			assertTerminalTargetBounds(t, tt, "Terminal actions", tc.width, tc.height, true)
+			click(t, tt, "+ Shell")
+			waitUI(t, tt, func() bool { return len(a.terminalWorkspace("s-1").Tabs.Peek()) == 2 })
+			ws := a.terminalWorkspace("s-1")
+			ws.MenuOpen.Set(true)
+			tt.Frame()
+			assertTerminalMenuTargets(t, tt, tc.width, tc.height)
+			assertTerminalMenuStateActions(t, tt, ws)
+		})
+	}
+}
+
+func openTerminalChromeSession(t *testing.T, a *App, tt *ui.Tester, mobile bool) {
+	t.Helper()
+	if mobile {
+		nodeShotOpenPhoneSession(t, tt, "Session: pi @ amate — UI polish", "s-1", a)
+	} else {
+		click(t, tt, "Session: pi @ amate — UI polish")
+		waitUI(t, tt, func() bool { return a.activeID.Peek() == "s-1" })
+	}
+	click(t, tt, "Terminal")
+	waitUI(t, tt, func() bool { return textsHave(tt, "Pi") })
+}
+
+func assertTerminalTargetBounds(t *testing.T, tt *ui.Tester, label string, width, height float32, rightAligned bool) {
+	t.Helper()
+	el, ok := tt.Find(label)
+	if !ok {
+		t.Fatalf("terminal control %q missing, texts %q", label, tt.Texts())
+	}
+	if el.H < 32 || el.X < 0 || el.X+el.W > width || el.Y < 0 || el.Y+el.H > height {
+		t.Fatalf("terminal control %q bounds = (%.1f, %.1f, %.1f, %.1f) outside %.0fx%.0f or below 32 DIP",
+			label, el.X, el.Y, el.W, el.H, width, height)
+	}
+	if rightAligned && el.X+el.W < width-100 {
+		t.Fatalf("terminal control %q right edge %.1f is not aligned to %.0f DIP window", label, el.X+el.W, width)
+	}
+}
+
+func assertTerminalMenuTargets(t *testing.T, tt *ui.Tester, width, height float32) {
+	t.Helper()
+	for _, label := range []string{"Copy", "Paste", "Find", "Hand off to chat", "Split", "Clear", "Restart"} {
+		assertTerminalTargetBounds(t, tt, label, width, height, false)
+	}
+}
+
+func assertTerminalMenuStateActions(t *testing.T, tt *ui.Tester, ws *TerminalWorkspace) {
+	t.Helper()
+	active := ws.active()
+	click(t, tt, "Find")
+	if !active.FindOpen.Peek() || ws.MenuOpen.Peek() {
+		t.Fatalf("Find action state: open=%v menu=%v", active.FindOpen.Peek(), ws.MenuOpen.Peek())
+	}
+	click(t, tt, "Terminal actions")
+	click(t, tt, "Split")
+	if !ws.Split.Peek() || ws.MenuOpen.Peek() {
+		t.Fatalf("Split action state: split=%v menu=%v", ws.Split.Peek(), ws.MenuOpen.Peek())
+	}
+}
+
+func TestPhoneTerminalStickyCtrlAndComposerTargets(t *testing.T) {
+	a, _, tt := fullShotSeed(t, 390, 600, true, nil)
+	nodeShotOpenPhoneSession(t, tt, "Session: pi @ amate — UI polish", "s-1", a)
+	click(t, tt, "Terminal")
+	waitUI(t, tt, func() bool { return textsHave(tt, "Pi") })
+	ctrl, ok := tt.Find("Ctrl")
+	if !ok || ctrl.H < 32 || ctrl.X < 0 || ctrl.X+ctrl.W > 390 || ctrl.Y+ctrl.H > 600 {
+		t.Fatalf("Ctrl target missing or out of bounds: %+v", ctrl)
+	}
+	click(t, tt, "Ctrl")
+	ts := a.terminalWorkspace("s-1").active()
+	if !ts.CtrlSticky.Peek() {
+		t.Fatal("Ctrl sticky state did not activate")
+	}
+	tt.Frame()
+	if _, ok := tt.Find("Terminal input"); !ok {
+		t.Fatalf("terminal composer obscured, texts %q", tt.Texts())
+	}
+	click(t, tt, "Ctrl")
+	if ts.CtrlSticky.Peek() {
+		t.Fatal("Ctrl sticky state did not toggle off")
+	}
+}
+
+func TestPhoneTerminalSoftKeyRowScrollsToTrailingKeys(t *testing.T) {
+	a, _, tt := fullShotSeed(t, 390, 600, true, nil)
+	nodeShotOpenPhoneSession(t, tt, "Session: pi @ amate — UI polish", "s-1", a)
+	click(t, tt, "Terminal")
+	waitUI(t, tt, func() bool { return textsHave(tt, "Pi") })
+	ctrl, ok := tt.Find("Ctrl")
+	if !ok {
+		t.Fatal("Ctrl soft key missing")
+	}
+	tt.Scroll(ui.Point{X: 380, Y: ctrl.Y + ctrl.H/2}, 900, 0)
+	tt.Frame()
+	assertTerminalTargetBounds(t, tt, "Backspace", 390, 600, false)
 }

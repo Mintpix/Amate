@@ -313,11 +313,17 @@ func (a *App) handoffBar() {
 		case "negotiating", "failed":
 			a.handoffStatusContent(st)
 		default:
-			ui.Row().Style(s.MaxWidth(752), s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
-				ghostPillButton("Hand off to terminal").Style(s.Of(ghostPillStyle,
-					s.MinHeight(32), s.Padding(4, 10), s.TextColor(s.Palette.TextMuted))).OnClick(func() {
+			ui.Row().Style(s.MaxWidth(752), s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Justify(s.End)).Children(func() {
+				ui.ButtonBase().Label(T("Hand off to terminal")).Style(s.Of(ghostPillStyle,
+					s.MinHeight(32), s.Padding(4, 10), s.Radius(8), s.Gap(5),
+					s.TextColor(s.Palette.TextMuted),
+					s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)),
+				)).OnClick(func() {
 					id := a.activeID.Peek()
 					a.HandOffToTerminal(id)
+				}).Children(func() {
+					ui.Icon(iconTerminal).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.TextMuted))
+					ui.Text(T("Hand off to terminal")).Style(s.SingleLine(true))
 				})
 			})
 		}
@@ -339,15 +345,19 @@ func (a *App) handoffStatusContent(st handoffStatus) {
 	switch st.Phase {
 	case "negotiating":
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Wrap(true),
-			s.Padding(4, 8), s.Background(raisedColor)).Children(func() {
-			ui.Text(T("Handing off between chat and terminal…")).Style(smallMuted, s.Grow(1), s.MinWidth(0))
-			ghostPillButton("Cancel handoff").Style(s.MinHeight(32)).OnClick(a.CancelHandoff)
+			s.Padding(4, 8), s.Background(accentSoftColor),
+			s.BorderWidth(s.Pad(0, 0, 1, 0)), s.BorderColor(borderColor)).Children(func() {
+			ui.Icon(iconTerminal).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.Accent))
+			ui.Text(T("Handing off between chat and terminal…")).Style(smallMuted, s.Grow(1), s.MinWidth(0), s.Wrap(true))
+			ghostPillButton("Cancel handoff").Style(borderedPillStyle()).OnClick(a.CancelHandoff)
 		})
 	case "failed":
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Wrap(true),
-			s.Padding(4, 8), s.Background(raisedColor)).Children(func() {
-			ui.Text(T("Handoff failed")+": "+st.Err).Style(s.FontSize(11), s.TextColor(s.Palette.Danger), s.Grow(1), s.MinWidth(0))
-			ghostPillButton("Dismiss").Style(s.MinHeight(32)).OnClick(a.DismissHandoffError)
+			s.Padding(4, 8), s.Background(dangerSoftColor),
+			s.BorderWidth(s.Pad(0, 0, 1, 0)), s.BorderColor(borderColor)).Children(func() {
+			ui.Icon(iconAlert).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.Danger))
+			ui.Text(T("Handoff failed")+": "+st.Err).Style(s.FontSize(11), s.TextColor(s.Palette.Danger), s.Grow(1), s.MinWidth(0), s.Wrap(true))
+			ghostPillButton("Dismiss").Style(borderedPillStyle()).OnClick(a.DismissHandoffError)
 		})
 	}
 }

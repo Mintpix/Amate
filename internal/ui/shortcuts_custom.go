@@ -109,19 +109,36 @@ func (a *App) bindingFor(id string, fallbackMods ui.Modifiers, fallbackKey ui.Ke
 	return fallbackMods, fallbackKey, true
 }
 
+func (a *App) shortcutHint(id string) string {
+	if a.shortcutRev != nil {
+		a.shortcutRev.Get()
+	}
+	for _, action := range shortcutActions {
+		if action.id != id {
+			continue
+		}
+		mods, key, ok := a.bindingFor(id, action.mods, action.key)
+		if !ok {
+			return ""
+		}
+		return (ui.KeyShortcut{Mods: mods, Key: key}).String()
+	}
+	return ""
+}
+
 func (a *App) shortcutBindingRow(action shortcutAction) {
 	sig := a.shortcutSigs[action.id]
 	ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center), s.Wrap(true),
-		s.Padding(7, 10), s.Radius(10), s.Background(raisedColor),
-		s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
-		ui.Column().Style(s.Grow(1), s.MinWidth(140), s.Gap(2)).Children(func() {
+		s.Padding(7, 2)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(120), s.Gap(2)).Children(func() {
 			ui.Text(T(action.label)).Style(s.FontSize(12), s.FontWeight(s.Medium), s.Wrap(true))
 		})
 		rec := ui.ShortcutRecorder(sig)
 		rec.Label(T(action.label))
 		rec.Placeholder(T("Press keys…"))
-		rec.Style(s.Width(170), s.MinWidth(140))
-		ghostPillButton("Reset").Label(T("Reset shortcut")).Tooltip(T("Reset shortcut")).OnClick(func() {
+		rec.Style(s.Width(170), s.MinWidth(140), s.Height(36), s.MinHeight(36), s.FontSize(16))
+		secondaryPillButton("Reset").Style(s.MinHeight(32)).Label(T("Reset shortcut")).
+			Tooltip(T("Reset shortcut")).OnClick(func() {
 			sig.Set(ui.KeyShortcut{Mods: action.mods, Key: action.key})
 		})
 	})

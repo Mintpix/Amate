@@ -150,8 +150,7 @@ func TestRenderFeatureGapShots(t *testing.T) {
 		focus(t, tt, "Worktree branch")
 		tt.Type("feat/cleanup")
 		waitUI(t, tt, func() bool {
-			return textsHave(tt, ".amate-worktrees/") ||
-				textsHave(tt, "isolated checkout")
+			return textsHave(tt, "feat/cleanup") && textsHave(tt, "Worktree base ref")
 		})
 		saveShot(t, tt, dir, "54-desktop-new-session-worktree.png", 1280, 800)
 	}
@@ -372,9 +371,10 @@ func renderServerAdminShot(t *testing.T, dir string) {
 	a, _, tt := fullShotSeed(t, 1280, 800, false, nil)
 	click(t, tt, "Settings")
 	waitUI(t, tt, func() bool { return a.settingsOpen.Peek() })
+	scrollSettingsToLabel(t, tt, "Advanced")
 	click(t, tt, "Advanced")
 	waitUI(t, tt, func() bool { return textsHave(tt, "Server administration") })
-	scrollSettingsToLabel(t, tt, "Server administration")
+	scrollSettingsToLabel(t, tt, "Copy amated command")
 	saveShot(t, tt, dir, "76-desktop-server-administration.png", 1280, 800)
 }
 

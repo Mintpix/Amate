@@ -10,7 +10,7 @@ import (
 )
 
 func (a *App) settingsChatComposer() {
-	ui.Column().Style(s.Gap(12), s.MaxWidth(620), s.Width(s.Fill)).Children(func() {
+	ui.Column().Style(s.Gap(12), s.MaxWidth(640), s.Width(s.Fill)).Children(func() {
 		ui.Text(T("Chat & Composer")).Style(s.FontSize(14), s.FontWeight(s.Semibold))
 		a.anchorBlock("send-shortcut", func() {
 			ui.Text(T("Send message with")).Style(s.FontWeight(s.Medium))
@@ -162,7 +162,7 @@ func shortcutRow(entry shortcutEntry) {
 }
 
 func (a *App) settingsShortcuts() {
-	ui.Column().Style(s.Gap(8), s.MaxWidth(620), s.Width(s.Fill)).Children(func() {
+	ui.Column().Style(s.Gap(8), s.MaxWidth(640), s.Width(s.Fill)).Children(func() {
 		ui.Text(T("Keyboard shortcuts")).Style(s.FontSize(14), s.FontWeight(s.Semibold))
 		a.anchorBlock("shortcuts", func() {
 			ui.Column().Style(surfaceCard(10, 12), s.Width(s.Fill), s.Gap(0)).Children(func() {
@@ -173,8 +173,11 @@ func (a *App) settingsShortcuts() {
 		})
 		a.anchorBlock("rebind-shortcuts", func() {
 			ui.Text(T("Rebind shortcuts")).Style(s.FontSize(13), s.FontWeight(s.Semibold))
-			ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-				for _, action := range shortcutActions {
+			ui.Column().Style(surfaceCard(4, 12), s.Width(s.Fill), s.Gap(0)).Children(func() {
+				for i, action := range shortcutActions {
+					if i > 0 {
+						ui.Box().Style(s.Height(1), s.Background(borderColor))
+					}
 					a.shortcutBindingRow(action)
 				}
 			})
@@ -195,18 +198,18 @@ func (a *App) settingsResetCard() {
 	})
 	ui.Show(func() bool { return !a.resetArmed.Get() }, func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Start)).Children(func() {
-			ghostButton("Restore defaults").OnClick(func() {
+			settingsSecondaryButton("Restore defaults").OnClick(func() {
 				a.settingsNotice.Set("")
 				a.resetArmed.Set(true)
 			})
 		})
 	}, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.Padding(12), s.Radius(12),
-			s.Background(warningSoftColor), s.BorderWidth(1), s.BorderColor(warningColor)).Children(func() {
+			s.Background(warningSoftColor)).Children(func() {
 			ui.Text(T("Reset all preferences to defaults? This cannot be undone.")).Style(s.FontSize(12), s.Wrap(true))
 			ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
-				primaryButton("Confirm reset").OnClick(a.restoreDefaults)
-				ghostButton("Cancel").OnClick(func() { a.resetArmed.Set(false) })
+				dangerButton("Confirm reset").OnClick(a.restoreDefaults)
+				secondaryPillButton("Cancel").OnClick(func() { a.resetArmed.Set(false) })
 			})
 		})
 	})

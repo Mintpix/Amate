@@ -316,7 +316,7 @@ func (a *App) closeImagePreview() {
 func (a *App) imagePreviewDialog() {
 	ui.Dialog(a.imagePreviewOpen, func(panel ui.Element) {
 		panel.Label(T("Image preview")).Style(s.Dynamic(func() s.Attr {
-			return s.Of(s.Background(popoverColor), dialogWidthAttrs(640), s.Shadow(shadowFloating))
+			return popoverDialogStyle(640)
 		}))
 		dialogHeader(T("Image preview"), T("Close image preview"), a.closeImagePreview)
 		ui.DynamicOn(a.imagePreview.Get, func(st imagePreviewState) {
@@ -327,7 +327,7 @@ func (a *App) imagePreviewDialog() {
 			ui.Image(st.Bitmap).Style(s.MaxWidth(s.Fill), s.MaxHeight(520), s.Radius(10))
 		})
 		ui.Row().Style(s.Width(s.Fill), s.Justify(s.End)).Children(func() {
-			primaryButton(T("Close")).Style(s.MinHeight(32)).OnClick(a.closeImagePreview)
+			ghostPillButton(T("Close")).Style(borderedPillStyle()).OnClick(a.closeImagePreview)
 		})
 	})
 }

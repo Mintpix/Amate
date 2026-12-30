@@ -290,8 +290,7 @@ func (a *App) updatesCard() {
 		ui.Switch(a.autoUpdateCheck, T("Check for updates automatically on launch"))
 		ui.Show(func() bool { return a.updateRolledBack.Get() != "" }, func() {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Padding(6, 8),
-				s.Radius(8), s.Background(warningSoftColor),
-				s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
+				s.Radius(8), s.Background(warningSoftColor)).Children(func() {
 				ui.Icon(iconAlert).Style(s.Width(11), s.Height(11), s.TextColor(warningColor))
 				ui.Text(Tf("The previous update (v%s) was rolled back after a failed start.", a.updateRolledBack.Get())).
 					Style(s.FontSize(12), s.TextColor(s.Palette.Warning), s.Grow(1), s.MinWidth(0), s.Wrap(true))
@@ -301,22 +300,26 @@ func (a *App) updatesCard() {
 		ui.Show(func() bool {
 			return a.updateErr.Get() != ""
 		}, func() {
-			ui.Text(a.updateErr).Style(s.FontSize(12), s.Wrap(true),
-				s.TextColor(s.Palette.Danger))
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Padding(6, 8),
+				s.Radius(8), s.Background(dangerSoftColor)).Children(func() {
+				ui.Icon(iconAlert).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.Danger))
+				ui.Text(a.updateErr).Style(s.FontSize(12), s.Wrap(true), s.Grow(1), s.MinWidth(0),
+					s.TextColor(s.Palette.Danger))
+			})
 		})
 		ui.Show(func() bool {
 			return a.updateText() != "" && a.updateState.Get() != "error"
 		}, func() {
 			ui.Text(func() string { return a.updateText() }).Style(s.FontSize(12), s.Wrap(true),
 				s.Dynamic(func() s.Attr {
-					a.updateState.Get()
-					a.updateErr.Get()
-					a.updateProgress.Get()
-					a.updateInfo.Get()
-					if a.updateState.Get() == "error" || (a.updateErr.Get() != "" && a.updateState.Get() != "available") {
-						return s.TextColor(s.Palette.Danger)
+					switch a.updateState.Get() {
+					case "available":
+						return s.TextColor(s.Palette.Accent)
+					case "ready", "uptodate":
+						return s.TextColor(successColor)
+					default:
+						return s.TextColor(s.Palette.TextMuted)
 					}
-					return s.TextColor(s.Palette.TextMuted)
 				}))
 		})
 		ui.Show(func() bool {
@@ -350,15 +353,19 @@ func updateNotesPreview(notes string) string {
 
 // updateActionButtons renders the context-appropriate update action.
 func (a *App) updateActionButtons() {
-	ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
-		primaryButton("Check for updates").
-			Disabled(func() bool {
-				return a.updateBusy.Get() || a.updateState.Get() == "ready"
-			}).
-			OnClick(func() { a.checkForUpdates(true) })
-		ui.Dynamic(func() {
-			info := a.updateInfo.Get()
-			st := a.updateState.Get()
+	ui.Dynamic(func() {
+		info := a.updateInfo.Get()
+		st := a.updateState.Get()
+		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+			if info != nil && st != "checking" && st != "uptodate" {
+				secondaryPillButton("Check for updates").Disabled(func() bool {
+					return a.updateBusy.Get() || a.updateState.Get() == "ready"
+				}).OnClick(func() { a.checkForUpdates(true) })
+			} else {
+				primaryButton("Check for updates").Disabled(func() bool {
+					return a.updateBusy.Get() || a.updateState.Get() == "ready"
+				}).OnClick(func() { a.checkForUpdates(true) })
+			}
 			if info == nil || st == "checking" || st == "uptodate" {
 				return
 			}

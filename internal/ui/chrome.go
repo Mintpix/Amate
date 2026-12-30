@@ -16,11 +16,9 @@ var (
 	fillStyle  = s.Of(s.Width(s.Fill), s.Height(s.Fill))
 	muted      = s.TextColor(s.Palette.TextMuted)
 	smallMuted = s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-	cardStyle  = s.Of(s.Padding(10), s.Radius(10), s.Background(raisedColor),
-		s.BorderWidth(1), s.BorderColor(borderColor), s.Gap(6))
-	// toolOutStyle: dark mono output inside a tool card.
-	toolOutStyle = s.Of(s.Font("monospace"), s.FontSize(11), s.Padding(8), s.Radius(8),
-		s.Background(deepTerminalBg), s.TextColor(terminalFg))
+	// toolOutStyle keeps output compact while the expanded card owns its surface.
+	toolOutStyle = s.Of(s.Font("monospace"), s.FontSize(11), s.LineHeight(1.4),
+		s.TextColor(s.Palette.Text))
 
 	// Shell geometry: the 36 DIP title bar, 48 DIP phone bar, 40 DIP
 	// icon rail, and the 28 DIP pane headers (viewer_header).
@@ -52,10 +50,8 @@ var (
 // refreshChromeStyles rebuilds static chrome styles from the current
 // theme's surface/state colors after a live scheme switch.
 func refreshChromeStyles() {
-	cardStyle = s.Of(s.Padding(10), s.Radius(10), s.Background(raisedColor),
-		s.BorderWidth(1), s.BorderColor(borderColor), s.Gap(6))
-	toolOutStyle = s.Of(s.Font("monospace"), s.FontSize(11), s.Padding(8), s.Radius(8),
-		s.Background(deepTerminalBg), s.TextColor(terminalFg))
+	toolOutStyle = s.Of(s.Font("monospace"), s.FontSize(11), s.LineHeight(1.4),
+		s.TextColor(s.Palette.Text))
 	titleBarStyle = s.Of(s.Width(s.Fill), s.Height(36), s.Align(s.Center),
 		s.Gap(6), s.Padding(0, 8),
 		s.Background(chromeColor),
@@ -114,10 +110,11 @@ func (a *App) titleBar() {
 		})
 		ui.Row().Style(s.Gap(4), s.Align(s.Center), s.Grow(1), s.MinWidth(0), s.Height(s.Fill),
 			s.Padding(0, 6)).Children(func() {
-			ui.Row().Style(s.Gap(8), s.Align(s.Center), s.MinWidth(0)).Children(func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Grow(1), s.MinWidth(0)).Children(func() {
 				ui.Text(func() string { return a.activeTitle() }).
 					Tooltip(func() string { return a.activeTitle() }).
-					Style(s.FontWeight(s.Medium), s.SingleLine(true), s.Ellipsis("…"))
+					Style(s.FontWeight(s.Medium), s.Grow(1), s.MinWidth(0),
+						s.SingleLine(true), s.Ellipsis("…"))
 				ui.Show(func() bool {
 					a.threadsVer.Get()
 					th := a.activeThread()
@@ -130,7 +127,7 @@ func (a *App) titleBar() {
 							return ""
 						}
 						return th.Info.Branch
-					}).Style(s.FontSize(12), s.FontWeight(s.Medium),
+					}).Style(s.FontSize(12), s.FontWeight(s.Medium), s.MinWidth(0),
 						s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Ellipsis("…"))
 				})
 			})
@@ -173,32 +170,37 @@ func (a *App) titleBar() {
 	})
 }
 
-// modeSegment is the refined Chat | Terminal toggle bound to the
-// session's terminal workspace — two ghost segments on a bordered
-// track, the active one filled.
+// modeSegment uses shared segmented-control styling while keeping the
+// terminal-mode side effects in SetTerminalMode.
 func (a *App) modeSegment(ws *TerminalWorkspace) {
-	seg := func(label string, mode int) {
-		label = T(label)
-		ui.ButtonBase().Label(label).Style(s.Dynamic(func() s.Attr {
-			base := s.Of(s.Padding(4, 10), s.Radius(7), s.FontSize(12),
-				s.Align(s.Center), s.Justify(s.Center),
-				s.TextColor(s.Palette.TextMuted),
-				s.Hover(s.Background(hoverColor), s.TextColor(s.Palette.Text)),
-				s.Pressed(s.Background(selectedColor)), microMotion())
-			if ws.Mode.Get() == mode {
-				return s.Of(base, s.Background(popoverColor), s.TextColor(s.Palette.Text),
-					s.FontWeight(s.Medium))
-			}
-			return base
-		})).OnClick(func() { a.SetTerminalMode(a.activeID.Peek(), mode) }).Children(func() {
-			ui.Text(label).Style(s.SingleLine(true))
-		})
+	narrow := a.narrowViewport()
+	track := segmentTrackStyle(false, false)
+	if narrow {
+		track = s.Of(track, s.Padding(0, 2), s.Gap(1), s.Radius(8))
 	}
-	ui.Row().Style(s.Gap(2), s.Padding(2), s.Radius(9), s.Align(s.Center),
-		s.Background(chromeColor),
-		s.BorderWidth(1), s.BorderColor(borderColor)).Children(func() {
-		seg("Chat", 0)
-		seg("Terminal", 1)
+	ui.Row().Style(track).Children(func() {
+		for _, option := range []struct {
+			label string
+			mode  int
+		}{{T("Chat"), 0}, {T("Terminal"), 1}} {
+			label, mode := option.label, option.mode
+			ui.ButtonBase().Label(label).Style(s.Dynamic(func() s.Attr {
+				base := segmentOptionStyle(false)
+				if narrow {
+					base = s.Of(base, s.Padding(0, 3), s.FontSize(11), s.MinHeight(32))
+				}
+				if ws.Mode.Get() == mode {
+					return s.Of(base, s.Background(popoverColor),
+						s.BorderColor(s.Palette.Accent), s.TextColor(s.Palette.Text),
+						s.FontWeight(s.Medium))
+				}
+				return base
+			})).OnClick(func() {
+				a.SetTerminalMode(a.activeID.Peek(), mode)
+			}).Children(func() {
+				ui.Text(label).Style(s.SingleLine(true))
+			})
+		}
 	})
 }
 
@@ -441,7 +443,7 @@ func (a *App) narrowTopBar() {
 			s.FontWeight(s.Medium), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…")).
 			Label(func() string { return a.activeTitle() }).Tooltip(func() string { return a.activeTitle() })
 		ui.Show(func() bool { return a.showNeedsYou.Get() && len(a.needsYou.Get()) > 0 }, func() {
-			ui.ButtonBase().Label(T("Needs you")).Style(iconBtnNarrow).
+			ui.ButtonBase().Label(T("Needs you")).Style(s.Of(iconBtnNarrow, s.Padding(0, 4))).
 				Tooltip(T("Open Needs you")).OnClick(func() { a.drawerOpen.Set(true) }).Children(func() {
 				ui.Row().Style(s.Gap(2), s.Align(s.Center)).Children(func() {
 					ui.Icon(iconBell).Style(s.Width(12), s.Height(12), s.TextColor(warningColor))
@@ -608,11 +610,11 @@ func (a *App) iconRail() {
 		// A 2 DIP accent bar marks the active pane; an invisible
 		// left border on inactive buttons keeps the icon centered.
 		ui.ButtonBase().Label(label).Style(s.Dynamic(func() s.Attr {
+			base := s.Of(ghostIconStyle, s.Width(32), s.Height(32))
 			if a.inspector.Get() == p {
-				return s.Of(ghostIconStyle, s.Background(selectedColor),
-					s.TextColor(s.Palette.Text))
+				return s.Of(base, s.Background(selectedColor), s.TextColor(s.Palette.Text))
 			}
-			return ghostIconStyle
+			return base
 		})).Disabled(func() bool { return a.activeID.Get() == "" }).
 			Tooltip(label).OnClick(func() { a.openPane(p) }).Children(func() {
 			ui.Icon(ic).Style(s.Width(16), s.Height(16))
@@ -630,11 +632,11 @@ func (a *App) iconRail() {
 				return
 			}
 			ui.ButtonBase().Label(T("PTY")).Style(s.Dynamic(func() s.Attr {
+				base := s.Of(ghostIconStyle, s.Width(32), s.Height(32))
 				if a.inspector.Get() == panePTY {
-					return s.Of(ghostIconStyle, s.Background(selectedColor),
-						s.TextColor(s.Palette.Text))
+					return s.Of(base, s.Background(selectedColor), s.TextColor(s.Palette.Text))
 				}
-				return ghostIconStyle
+				return base
 			})).Tooltip(T("PTY")).OnClick(func() { a.openPane(panePTY) }).Children(func() {
 				ui.Icon(iconPty).Style(s.Width(16), s.Height(16))
 			})

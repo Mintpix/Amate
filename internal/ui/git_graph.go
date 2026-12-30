@@ -140,6 +140,17 @@ func gitLaneIndex(lanes []string, hash string) int {
 	return -1
 }
 
+func gitGraphGutterWidth(rows []gitGraphRow) float32 {
+	lanes := 1
+	for _, row := range rows {
+		lanes = max(lanes, row.LaneCount, row.Lane+1)
+		for _, parent := range row.ParentLanes {
+			lanes = max(lanes, parent+1)
+		}
+	}
+	return min(float32(lanes*10+6), 40)
+}
+
 func gitGraphGlyphs(row gitGraphRow) string {
 	count := max(row.LaneCount, row.Lane+1)
 	for _, lane := range row.ParentLanes {
