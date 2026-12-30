@@ -68,26 +68,22 @@ func refreshChromeStyles() {
 
 // --- window chrome ------------------------------------------------------
 
-// titleBar is the 36 DIP control bar: a left column aligned to the
-// sidebar, then the workspace and inspector controls. Connection status
+// titleBar is the 36 DIP control bar for the workspace column. Connection status
 // lives only in the sidebar host row.
 func (a *App) titleBar() {
 	bar := ui.Current().TitleBar()
 	ui.Row().DragWindow().Style(s.Of(titleBarStyle, s.Dynamic(func() s.Attr {
 		b := bar.Get()
-		return s.Of(s.Height(max(b.Height, 36)), s.Padding(0, b.Right, 0, b.Left))
+		left := float32(0)
+		if !a.leftOpen.Get() {
+			left = b.Left
+		}
+		return s.Of(s.Height(max(b.Height, 36)), s.Padding(0, b.Right, 0, left))
 	}))).Label(T("Title bar")).Children(func() {
-		// Keep the title-bar column aligned with the sidebar boundary.
-		ui.Row().Style(s.Dynamic(func() s.Attr {
-			if !a.leftOpen.Get() {
-				return s.Of(s.Width(48), s.Height(s.Fill), s.Align(s.Center),
-					s.Justify(s.Center), s.Padding(0, 8), s.NoShrink(true))
-			}
-			return s.Of(s.Width(a.sidebarWidth.Get()), s.Height(s.Fill), s.Align(s.Center),
-				s.Justify(s.Center), s.Padding(0, 8), s.NoShrink(true),
-				s.BorderWidth(s.Pad(0, 1, 0, 0)), s.BorderColor(borderColor))
-		})).Children(func() {
-			ui.Show(func() bool { return !a.leftOpen.Get() }, func() {
+		// Reserve a leading slot only while the sidebar is collapsed.
+		ui.Show(func() bool { return !a.leftOpen.Get() }, func() {
+			ui.Row().Style(s.Width(48), s.Height(s.Fill), s.Align(s.Center),
+				s.Justify(s.Center), s.Padding(0, 8), s.NoShrink(true)).Children(func() {
 				iconButton(iconPanelLeftOpen, "Toggle sidebar").Tooltip(T("Toggle sidebar")).
 					OnClick(func() { a.leftOpen.Set(true) })
 			})
@@ -339,45 +335,38 @@ func (a *App) View() {
 }
 
 func (a *App) wideView() {
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-		a.titleBar()
-		// Center row: draggable/collapsible sidebar and inspector, then
-		// the fixed 40 DIP icon rail.
-		ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Align(s.Stretch)).Children(func() {
-			ui.DynamicOn(a.paneLayout.Get, func(layout config.PaneLayout) {
-				inspectorCollapsed := func() bool {
-					pane := a.inspector.Get()
-					return pane == paneNone || a.layoutHasPane(layout, pane)
-				}
-				if layout.InspectorSide == "left" {
-					ui.Split(a.inspWidth, a.inspectorPane, a.sidebarWorkspaceColumns).
-						Collapsed(inspectorCollapsed).
-						Reset(320).Label(T("Inspector width")).
-						Limits(ui.SplitLimits{FirstMin: 200, FirstMax: 480, SecondMin: 391}).
-						Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinWidth(0), s.MinHeight(0))
-				} else {
-					inner := ui.Split(a.inspWidth, a.sidebarWorkspaceColumns, a.inspectorPane)
-					inner.Second().Collapsed(inspectorCollapsed).
-						Reset(320).Label(T("Inspector width")).
-						Limits(ui.SplitLimits{
-							// First keeps 391 = sidebar 150 + divider 1 + workspace
-							// 240, so at 720 DIPs of window the panes keep usable room.
-							FirstMin: 391, SecondMin: 200, SecondMax: 480}).
-						Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinWidth(0), s.MinHeight(0))
-				}
+	ui.Split(a.sidebarWidth, a.sidebarPane, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			a.titleBar()
+			// Keep the workspace and inspector next to the fixed icon rail.
+			ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Align(s.Stretch)).Children(func() {
+				ui.DynamicOn(a.paneLayout.Get, func(layout config.PaneLayout) {
+					inspectorCollapsed := func() bool {
+						pane := a.inspector.Get()
+						return pane == paneNone || a.layoutHasPane(layout, pane)
+					}
+					if layout.InspectorSide == "left" {
+						ui.Split(a.inspWidth, a.inspectorPane, a.workspacePane).
+							Collapsed(inspectorCollapsed).
+							Reset(320).Label(T("Inspector width")).
+							Limits(ui.SplitLimits{FirstMin: 200, FirstMax: 480, SecondMin: 240}).
+							Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinWidth(0), s.MinHeight(0))
+					} else {
+						inner := ui.Split(a.inspWidth, a.workspacePane, a.inspectorPane)
+						inner.Second().Collapsed(inspectorCollapsed).
+							Reset(320).Label(T("Inspector width")).
+							Limits(ui.SplitLimits{FirstMin: 240, SecondMin: 200, SecondMax: 480}).
+							Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinWidth(0), s.MinHeight(0))
+					}
+				})
+				a.iconRail()
 			})
-			a.iconRail()
 		})
-	})
-}
-
-func (a *App) sidebarWorkspaceColumns() {
-	ui.Split(a.sidebarWidth, a.sidebarPane, a.workspacePane).
-		Collapsed(func() bool { return !a.leftOpen.Get() }).
+	}).Collapsed(func() bool { return !a.leftOpen.Get() }).
 		Reset(240).Label(T("Sidebar width")).
 		Limits(ui.SplitLimits{FirstMin: 150, FirstMax: 360,
-			// 240 DIPs is the chosen composer floor (input + Stop + Send).
-			SecondMin: 240}).Style(s.Width(s.Fill), s.Height(s.Fill))
+			// Workspace (240) and the icon rail (40) remain usable at 720 DIP.
+			SecondMin: 280}).Style(s.Width(s.Fill), s.Height(s.Fill))
 }
 
 func (a *App) narrowView() {

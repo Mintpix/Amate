@@ -21,9 +21,8 @@ func insideWindow(r ui.Rect, w, h float32) bool {
 	return r.X >= 0 && r.Y >= 0 && r.X+r.W <= w+0.5 && r.Y+r.H <= h+0.5
 }
 
-// The wide layout must fill the whole viewport height: the title bar
-// pins to the top, the sidebar to the bottom — in every seed state,
-// including the empty session that used to centre the split at ~300 DIP.
+// The wide layout must fill the whole viewport height: the title bar and
+// sidebar start at the top, and the sidebar continues to the bottom.
 func TestWideLayoutFillsViewport(t *testing.T) {
 	for _, h := range []float32{720, 900} {
 		_, _, tt := seedShotApp(t, 1280, h, false)
@@ -32,9 +31,8 @@ func TestWideLayoutFillsViewport(t *testing.T) {
 			t.Fatalf("h=%v title bar at %v, want y=0 h=36", h, bar)
 		}
 		div := findRect(t, tt, "Sidebar width")
-		want := h - 36
-		if div.Y != 36 || div.H < want-1 {
-			t.Fatalf("h=%v sidebar divider %v, want y=36 h≈%v", h, div, want)
+		if div.Y != 0 || div.H != h {
+			t.Fatalf("h=%v sidebar divider %v, want y=0 h=%v", h, div, h)
 		}
 	}
 }

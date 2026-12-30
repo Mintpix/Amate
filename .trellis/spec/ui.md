@@ -75,8 +75,9 @@ Local 显式传入带平台引号的 agy hook 命令。
   卡、成功反馈和选中态，避免整块高饱和色块。共享圆角基数为 6 DIP，
   composer 为 raised 单层输入面、16 DIP 圆角与 1 DIP 细边；浮层
   卡片为 12 DIP。外壳几何：标题栏 36 DIP、手机顶栏 48 DIP、
-  图标轨 40 DIP、桌面检查器 header 38 DIP、phone drawer header
-  44 DIP；pane 内部共享标题条可为 28 DIP。Files/Git/Brief/RunConfigs/
+  图标轨 40 DIP、桌面侧栏 header 与右侧 titlebar 同高（至少 36 DIP）、
+  桌面检查器 header 38 DIP、phone drawer header 44 DIP；pane 内部共享标题条
+  可为 28 DIP。Files/Git/Brief/RunConfigs/
   Transfers 共用 `inspectorCard`（10×12 DIP 内边距）和 12 DIP 半粗
   分区标题，分隔线统一为 1 DIP。
 - 密度 `comfortable|compact` 除主题 `Spacing`（4/3）外，还真实改变
@@ -192,8 +193,10 @@ Local 显式传入带平台引号的 agy hook 命令。
   （`Open command palette`、`Past conversations`），字级 13 DIP、
   默认弱化且悬停提升对比；会话行左右内边距各 10 DIP，组内行额外左缩进
   10 DIP；底栏为连接状态词（online 绿 / offline 琥珀 / 其余弱化）+ 主题切换 +
-  设置入口。桌面侧栏独立 38 DIP header 使用 12 DIP 水平内边距，包含
-  Amate 标记和面板内 `Toggle sidebar`；主体使用 10×12 DIP 内边距、
+  设置入口。桌面侧栏从窗口顶部开始并铺满窗口高度；header 与右侧 titlebar
+  同高（至少 36 DIP），使用 12 DIP 右内边距与 `max(12 DIP, native titlebar left inset)`
+  左内边距，包含 Amate 标记和面板内 `Toggle sidebar`，同时支持拖动窗口；主体使用
+  10×12 DIP 内边距、
   8 DIP 组间距，40 DIP footer 使用 12 DIP 水平内边距。会话行左右各
   10 DIP、组内会话另有 10 DIP 左缩进，标题与副标题间距 2 DIP；选中行
   使用柔和 Accent 表面、8 DIP 圆角和中等字重，不绘制重边框。
@@ -229,14 +232,16 @@ Local 显式传入带平台引号的 agy hook 命令。
 
 ## 外壳布局（断点 `Wide(w)=w≥720`）
 
-**宽屏**：36 DIP chrome 标题栏保留会话标题/分支、`Chat|Terminal` ghost
-分段、`+` 新建会话、查找、停止会话，以及仅在对应面板收起后出现的展开入口。
-展开的左侧栏在自己的 38 DIP header 中显示 Amate 标记与 `Toggle sidebar`；
-展开的右侧检查器在自己的 38 DIP header 中显示 pane 信息、刷新与
-`Toggle inspector`。左栏 scroll body 为 10×12 DIP 内边距、主要区块间距
-8 DIP，底部 40 DIP footer 为状态词、主题切换与设置入口。三列 `ui.Split`
-中左侧栏可拖拽/折叠（150–360，默认 240），中央为工作区，右侧检查器
-可拖拽/折叠（200–480，默认 320），最右固定 40 DIP 图标轨道
+**宽屏**：左侧栏由外层 `ui.Split` 放在第一列，从窗口 `y=0` 铺满高度；
+左侧 header 与右侧 36 DIP chrome titlebar 并排且底边齐平，显示 Amate 标记与
+面板内 `Toggle sidebar`。标题栏仅位于右侧工作区列；左侧栏展开时不保留空白
+占位，收起后才在 titlebar 左端显示展开入口。titlebar 保留会话标题/分支、
+`Chat|Terminal` ghost 分段、`+` 新建会话、查找、停止会话，以及仅在对应面板
+收起后出现的展开入口。展开的右侧检查器在自己的 38 DIP header 中显示 pane
+信息、刷新与 `Toggle inspector`。左栏 scroll body 为 10×12 DIP 内边距、主要
+区块间距 8 DIP，底部 40 DIP footer 为状态词、主题切换与设置入口。左侧栏
+可拖拽/折叠（150–360，默认 240），中央为工作区，右侧检查器可拖拽/折叠
+（200–480，默认 320），最右固定 40 DIP 图标轨道
 （Files/Git/Diff/Brief + agy PTY；每个图标目标 32 DIP 并在轨道居中；
 点击已开项折叠，轨道保留；激活项柔和底）。**Host 区归属左侧栏**
 （状态点+主机名+Connect+Refresh 图标，桌面端 Local 已连接时合并为单行、
@@ -246,11 +251,10 @@ Local 显式传入带平台引号的 agy hook 命令。
 （点击选中会话）与 Workspaces 快捷入口（点击以该工作区目录打开 New session）；
 Offline/Setup 卡替换整个工作区容器。连接与新建会话表单为 `ui.Dialog` 弹窗。
 
-**720 宽度不变量**：外层 `Split.Second()`
-`FirstMin:391`（侧栏150+线1+工作区240 取定保底）、
-`SecondMin:200/SecondMax:480`；内层
-`FirstMin:150/FirstMax:360/SecondMin:240`；两栏同开实测
-150+1+240+1+288+40=720，fit 的最小值优先保证永不溢出。
+**720 宽度不变量**：侧栏外层 `Split` 使用
+`FirstMin:150/FirstMax:360/SecondMin:280`（工作区 240 + 图标轨 40）；
+工作区与检查器内层 split 分别以 240 和 200 DIP 为最小宽度。小于
+960 DIP 时打开检查器会折叠侧栏，为工作区、检查器与 40 DIP 图标轨留出空间。
 **窄宽屏折让**：宽屏但 `<960` 时打开检查器自动折叠左侧栏
 （`openPane` 读 `winSize`），保证阅读区与检查器空间；用户可
 手动重开。
@@ -487,8 +491,9 @@ slot 重新加载可见 pane。
   均有右上角 `×` + `Cancel`（保留 Esc/遮罩关闭）；Settings 视图
   除 `← Back` 外有右上角 `×`；侧栏每个会话行末尾有 `GroupHover`
   （无悬停/触屏常显）的 `×` 停止会话按钮（`Stop session: …`）；
-  每个工作区组头有 `+`/`×`；桌面左侧栏和右侧检查器各自的 38 DIP
-  header 内含收起按钮，面板收起后对应展开按钮才出现在主顶栏。手机
+  每个工作区组头有 `+`/`×`；桌面左侧栏顶对齐 header 与右侧检查器各自的
+  header 内含收起按钮；侧栏 header 与 titlebar 并排并从窗口顶边起始，检查器
+  header 为 38 DIP。面板收起后对应展开按钮才出现在主顶栏。手机
   Drawer 有自己的 44 DIP header 与 `Close`，不复用桌面收起按钮。
   手机抽屉或检查器 Sheet 打开时触发 New workspace / Rename workspace /
   Open in / Connect / Stop agent 确认等模态入口，必须先关闭两者再打开模态框，

@@ -11,11 +11,13 @@ func TestDesktopPanelCollapseControlsBelongToPanelHeaders(t *testing.T) {
 	tt.Frame()
 	selectSession(t, tt, a, "s-1")
 
-	sidebarWidth := findRect(t, tt, "Sidebar width").X
+	sidebarSplit := findRect(t, tt, "Sidebar width")
+	sidebarWidth := sidebarSplit.X
+	requireSidebarFullHeight(t, sidebarSplit.Y, sidebarSplit.H)
 	sidebarCollapse := findRect(t, tt, "Toggle sidebar")
-	if sidebarCollapse.Y < 36 || sidebarCollapse.Y+sidebarCollapse.H > 74 ||
+	if sidebarCollapse.Y < 0 || sidebarCollapse.Y+sidebarCollapse.H > 36 ||
 		sidebarCollapse.X < 160 || sidebarCollapse.X+sidebarCollapse.W > sidebarWidth {
-		t.Fatalf("sidebar collapse control is outside its header: %+v, divider %.1f", sidebarCollapse, sidebarWidth)
+		t.Fatalf("sidebar collapse control is outside its flush top header: %+v, divider %.1f", sidebarCollapse, sidebarWidth)
 	}
 	inspectorExpand := findRect(t, tt, "Toggle inspector")
 	if inspectorExpand.Y+inspectorExpand.H > 36 {
@@ -42,6 +44,13 @@ func TestDesktopPanelCollapseControlsBelongToPanelHeaders(t *testing.T) {
 	sidebarExpand := findRect(t, tt, "Toggle sidebar")
 	if sidebarExpand.Y+sidebarExpand.H > 36 || sidebarExpand.X+sidebarExpand.W > 48 {
 		t.Fatalf("collapsed sidebar control did not return to the title bar: %+v", sidebarExpand)
+	}
+}
+
+func requireSidebarFullHeight(t *testing.T, y, height float32) {
+	t.Helper()
+	if y != 0 || height != 800 {
+		t.Fatalf("expanded sidebar does not span the top of the window: y=%.1f h=%.1f", y, height)
 	}
 }
 
@@ -73,8 +82,8 @@ func TestPhoneDrawerHasItsOwnCloseHeader(t *testing.T) {
 	tt.Frame()
 
 	close := findRect(t, tt, "Close")
-	if close.H < 32 || close.X < 0 || close.Y < 0 || close.X+close.W > 390 || close.Y+close.H > 100 {
-		t.Fatalf("drawer close control is outside its own header or too small: %+v", close)
+	if close.H < 32 || close.X < 0 || close.Y < 0 || close.X+close.W > 390 || close.Y+close.H > 44 {
+		t.Fatalf("drawer close control is outside its 44-DIP header or too small: %+v", close)
 	}
 	click(t, tt, "Close")
 	waitUI(t, tt, func() bool { return !a.drawerOpen.Peek() })

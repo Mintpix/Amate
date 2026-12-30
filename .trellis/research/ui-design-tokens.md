@@ -128,7 +128,7 @@ light/github-light 映射到 paper。
 | 标题栏 | 36 DIP |
 | 左侧栏宽 | 初始 240，范围 150–360，可折叠隐藏 |
 | 右侧检查器宽 | 初始 320，范围 200–480 |
-| 左侧栏 header / footer | 38 / 40 DIP，水平内边距各 12 DIP |
+| 左侧栏 header / footer | 与原生 titlebar 同高（至少 36）/ 40 DIP；右内边距 12 DIP，左内边距至少 12 DIP |
 | 手机 Drawer header | 44 DIP，滚动内容内边距 10×12 DIP |
 | 右侧检查器 header | 38 DIP，水平内边距 12 DIP |
 | 右侧图标轨道 | 40 DIP |
@@ -142,21 +142,24 @@ light/github-light 映射到 paper。
 | 行内图标 | 14–16 DIP；手机检查器头图标 15 DIP；Files 手机动作图标 15 DIP、目标 32 DIP；Workspace 折叠 chevron 12×12 DIP |
 | 手机顶栏 | 48 DIP；抽屉 / Inspector Sheet 响应式呈现 |
 
-720 DIP 布局：右侧轨道固定 40 DIP；外层 `Split.Second()` 使用
-`FirstMin:391`（侧栏 150 + 分隔线 1 + 工作区 240 保底）。左栏
-150–360、右栏 200–480；两栏同时展开时实测
-150 + 1 + 240 + 1 + 288 + 40 = 720。
+720 DIP 布局：侧栏是从窗口 `y=0` 开始的外层 split 第一列，范围
+150–360 DIP；右侧最小 280 DIP（工作区 240 + 图标轨 40）。工作区与
+检查器的内层 split 分别以 240 / 200 DIP 为最小宽度。窗口小于 960 DIP
+时打开检查器会自动折叠侧栏，为工作区、检查器与图标轨留出空间。
 
 ## 4. 组件实现映射
 
-- **顶栏**：桌面 36 DIP、手机 48 DIP，均使用 chrome 底和 1 DIP 底边；桌面左段与侧栏
-  对齐但不重复品牌标记，只有侧栏收起时才显示 `Toggle sidebar` 展开按钮；右侧检查器
-  收起时才显示 `Toggle inspector` 展开按钮。会话标题/分支与更新胶囊、`Chat|Terminal`、
+- **顶栏**：桌面 36 DIP、手机 48 DIP，均使用 chrome 底和 1 DIP 底边；桌面 titlebar
+  只位于右侧工作区列，左侧栏展开时不保留空白占位，收起时才显示 48 DIP leading slot
+  与 `Toggle sidebar` 展开按钮；右侧检查器收起时才显示 `Toggle inspector` 展开按钮。
+  会话标题/分支与更新胶囊、`Chat|Terminal`、
   新建、查找和停止操作按现有顺序排列。手机保留 32 DIP 操作目标，分段控件缩小横向留白，
   390 DIP 下活动标题至少保留 76 DIP；手机连接状态为可点击状态点。顶栏通过 `c.TitleBar()`
   避让系统窗口控件，并用 `DragWindow()` 支持拖动。
-- **左侧栏（chrome 底）**：38 DIP 自有 header 使用 12 DIP 水平内边距，显示 Amate
-  标记与面板内 `Toggle sidebar`；主体使用 10×12 DIP 内边距，主要区块间隔 8 DIP；
+- **左侧栏（chrome 底）**：从窗口 `y=0` 铺满高度，header 与右侧 titlebar 底边齐平，
+  高度为 `max(native TitleBar.Height, 36 DIP)`。header 用 12 DIP 右内边距与
+  `max(12 DIP, native TitleBar.Left)` 左内边距，显示 Amate 标记与面板内 `Toggle sidebar`，
+  并保留 `DragWindow()`；主体使用 10×12 DIP 内边距，主要区块间隔 8 DIP；
   40 DIP footer 以 12 DIP 水平内边距承载状态、主题切换与 Settings。分区标题 12 DIP
   semibold、使用 muted 色并带 trailing 动作；`Needs you` 仅在非空且启用时渲染，数量只显示
   在标题，条目用 warning tint 图标块、活动会话选中态和代理短标签。Workspace 分组头部为
@@ -272,8 +275,8 @@ light/github-light 映射到 paper。
   红/绿/强调色等宽文本；正常 Patch 使用主题化 DiffView 与窄屏换行，已接入
   Git Changes、提交详情和 Diff 检查器。
 - Shell 标签命名 `Shell` / `Shell #N`（首个不带编号）。
-- 工作区 240 DIP 下限为取定值，与 `FirstMin:421` 配套，720 DIP
-  双栏下实测可用。
+- 工作区 240 DIP 下限为取定值；侧栏外层 split 的右侧保底为 280 DIP，含工作区
+  240 DIP 与固定 40 DIP 图标轨。
 - `ui.Watch` 首次计算即触发 apply；暗色主题首帧即生效，无需手动
   预置 `SetTheme`。
 

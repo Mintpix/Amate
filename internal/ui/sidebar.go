@@ -15,10 +15,14 @@ import (
 
 // sidebarPane is the left column's surface.
 func (a *App) sidebarPane() {
+	bar := ui.Current().TitleBar()
 	ui.Column().Style(chromeFill).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Height(38), s.Align(s.Center), s.Gap(8),
-			s.Padding(0, 12), s.BorderWidth(s.Pad(0, 0, 1, 0)),
-			s.BorderColor(borderColor)).Children(func() {
+		ui.Row().DragWindow().Style(s.Width(s.Fill), s.Dynamic(func() s.Attr {
+			b := bar.Get()
+			return s.Of(s.Height(max(b.Height, 36)), s.Align(s.Center), s.Gap(8),
+				s.Padding(0, 12, 0, max(12, b.Left)),
+				s.BorderWidth(s.Pad(0, 0, 1, 0)), s.BorderColor(borderColor))
+		})).Children(func() {
 			ui.Icon(iconPty).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.Accent))
 			ui.Text("Amate").Style(s.FontSize(14), s.FontWeight(s.Medium),
 				s.Grow(1), s.MinWidth(0), s.SingleLine(true))
