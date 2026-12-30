@@ -136,7 +136,8 @@ func (a *App) shortcutBindingRow(action shortcutAction) {
 		rec := ui.ShortcutRecorder(sig)
 		rec.Label(T(action.label))
 		rec.Placeholder(T("Press keys…"))
-		rec.Style(s.Width(170), s.MinWidth(140), s.Height(36), s.MinHeight(36), s.FontSize(16))
+		rec.Style(s.Width(170), s.MinWidth(140), s.Height(36), s.MinHeight(36),
+			s.FontSize(16), s.Align(s.Stretch))
 		secondaryPillButton("Reset").Style(s.MinHeight(32)).Label(T("Reset shortcut")).
 			Tooltip(T("Reset shortcut")).OnClick(func() {
 			sig.Set(ui.KeyShortcut{Mods: action.mods, Key: action.key})
