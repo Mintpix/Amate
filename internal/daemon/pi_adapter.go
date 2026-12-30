@@ -1506,25 +1506,30 @@ func (a *piAdapter) Close(ctx context.Context) error {
 }
 
 // piNativeSessionPath finds the native Pi JSONL candidate for a
-// conversation ID in the exact project directory derived from cwd.
-// It never searches other projects: a same-ID file elsewhere must not
-// make resume report context for the wrong workspace.
+// conversation ID in the exact project directory derived from cwd. It also
+// checks cwd's resolved symlink alias because Pi records process.cwd(). It
+// never searches unrelated project directories for the same session ID.
 func piNativeSessionPath(cwd, id string) string {
 	base := piSessionBaseDir()
 	if base == "" || id == "" {
 		return ""
 	}
-	dir := piProjectSessionDir(base, cwd)
-	if dir == "" {
-		return ""
+	dirs := []string{piProjectSessionDir(base, cwd)}
+	if resolved, err := filepath.EvalSymlinks(cwd); err == nil && filepath.Clean(resolved) != filepath.Clean(cwd) {
+		dirs = append(dirs, piProjectSessionDir(base, resolved))
 	}
-	ents, err := os.ReadDir(dir)
-	if err != nil {
-		return ""
-	}
-	for _, e := range ents {
-		if !e.IsDir() && strings.HasSuffix(e.Name(), "_"+id+".jsonl") {
-			return filepath.Join(dir, e.Name())
+	for _, dir := range dirs {
+		if dir == "" {
+			continue
+		}
+		ents, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range ents {
+			if !e.IsDir() && strings.HasSuffix(e.Name(), "_"+id+".jsonl") {
+				return filepath.Join(dir, e.Name())
+			}
 		}
 	}
 	return ""
@@ -1596,7 +1601,7 @@ func piNativeSessionHasMessages(path, cwd, id string) bool {
 			if row.Type != "session" || row.Version <= 0 || row.ID != id {
 				return false
 			}
-			if row.Cwd == "" || filepath.Clean(row.Cwd) != filepath.Clean(cwd) {
+			if row.Cwd == "" || !piNativeCwdMatches(row.Cwd, cwd) {
 				return false
 			}
 			first = false
@@ -1621,6 +1626,15 @@ func piNativeSessionHasMessages(path, cwd, id string) bool {
 		return false
 	}
 	return true
+}
+
+func piNativeCwdMatches(recorded, requested string) bool {
+	if filepath.Clean(recorded) == filepath.Clean(requested) {
+		return true
+	}
+	recordedResolved, recordedErr := filepath.EvalSymlinks(recorded)
+	requestedResolved, requestedErr := filepath.EvalSymlinks(requested)
+	return recordedErr == nil && requestedErr == nil && filepath.Clean(recordedResolved) == filepath.Clean(requestedResolved)
 }
 
 // piNativeContextPresent reports whether a resumed Pi conversation can

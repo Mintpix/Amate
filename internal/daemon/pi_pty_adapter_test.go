@@ -40,7 +40,7 @@ func TestHelperPiInteractivePTY(t *testing.T) {
 		}
 	}
 	if pidFile := os.Getenv("GO_AMATE_FAKE_PI_PIDFILE"); pidFile != "" {
-		_ = os.WriteFile(pidFile, []byte(fmt.Sprint(os.Getpid())), 0o600)
+		_ = os.WriteFile(pidFile, fmt.Append(nil, os.Getpid()), 0o600)
 	}
 	fmt.Fprint(os.Stdout, "pi-ready\r\n")
 	inputFile := os.Getenv("GO_AMATE_FAKE_PI_INPUTFILE")
@@ -269,6 +269,86 @@ func TestManagerPiPTYResumeSeedsTranscriptTail(t *testing.T) {
 	if got := countPiUserEvents(t, store, info.ID); got != 2 {
 		t.Fatalf("new resumed transcript row count = %d, want exactly 2 total", got)
 	}
+}
+
+func TestManagerPiPTYResolvesSymlinkedCwdAndResumes(t *testing.T) {
+	base := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", base)
+	workspaceRoot := t.TempDir()
+	realCwd := filepath.Join(workspaceRoot, "real")
+	if err := os.Mkdir(realCwd, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	linkCwd := filepath.Join(workspaceRoot, "link")
+	if err := os.Symlink(realCwd, linkCwd); err != nil {
+		t.Skipf("create cwd symlink: %v", err)
+	}
+	resolvedCwd, err := filepath.EvalSymlinks(linkCwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Clean(resolvedCwd) == filepath.Clean(linkCwd) {
+		t.Fatal("symlinked cwd did not resolve to a distinct path")
+	}
+
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager(store, ManagerOptions{
+		NewPiRuntime: func(id string, cfg PiConfig, sink EventSink) SessionRuntime {
+			cfg.Binary = os.Args[0]
+			cfg.Resolved = &resolvedExec{Found: true, Path: os.Args[0], CommandPath: os.Args[0]}
+			cfg.Args = []string{"-test.run=^TestHelperPiInteractivePTY$"}
+			cfg.Env = append(cfg.Env, "GO_AMATE_FAKE_PI_TUI=1")
+			return NewPiPTYAdapter(id, cfg, sink)
+		},
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	defer m.Close(context.Background())
+
+	info, err := m.CreateSession(ctx, protocol.CreateSessionRequest{Agent: protocol.AgentPi, Cwd: linkCwd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, err := m.SessionPTYStream(info.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitPiStreamText(t, stream, "pi-ready")
+
+	const firstPrompt = "symlinked workspace history"
+	if err := m.SendPrompt(ctx, info.ID, firstPrompt, false); err != nil {
+		t.Fatal(err)
+	}
+	waitPiUserThenRunning(t, store, info.ID, firstPrompt, 1)
+	path := piNativeSessionPath(linkCwd, info.ID)
+	if path == "" || !piNativeSessionHasMessages(path, linkCwd, info.ID) {
+		t.Fatalf("Pi native context not found through cwd symlink: path=%q", path)
+	}
+
+	if err := m.DeleteSession(ctx, info.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.ResumeSession(ctx, info.ID); err != nil {
+		t.Fatalf("resume Pi session through cwd symlink: %v", err)
+	}
+	stream, err = m.SessionPTYStream(info.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitPiStreamText(t, stream, "pi-ready")
+	time.Sleep(300 * time.Millisecond)
+	if got := countPiUserEvents(t, store, info.ID); got != 1 {
+		t.Fatalf("resume replayed symlinked transcript history: user events = %d, want 1", got)
+	}
+
+	const secondPrompt = "after symlinked resume"
+	if err := m.SendPrompt(ctx, info.ID, secondPrompt, false); err != nil {
+		t.Fatal(err)
+	}
+	waitPiUserThenRunning(t, store, info.ID, secondPrompt, 2)
 }
 
 func TestPiTranscriptTailerCompleteLinesAndDeduplicates(t *testing.T) {
