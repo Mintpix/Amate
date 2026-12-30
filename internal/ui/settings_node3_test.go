@@ -388,6 +388,7 @@ func TestSettingsAppearanceChatPrefsPersistAndDriveBehavior(t *testing.T) {
 	waitUI(t, tt, func() bool { return textsHave(tt, "Increase code font") })
 	scrollSettingsToLabel(t, tt, "Increase code font")
 	click(t, tt, "Increase code font")
+	scrollSettingsToLabel(t, tt, "Increase code font")
 	click(t, tt, "Increase code font")
 	waitUI(t, tt, func() bool {
 		return a.codeFontSel.Peek() == 15 && store.CodeFontSize() == 15
