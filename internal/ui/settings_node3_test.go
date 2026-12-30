@@ -386,6 +386,7 @@ func TestSettingsAppearanceChatPrefsPersistAndDriveBehavior(t *testing.T) {
 	click(t, tt, "Settings")
 	click(t, tt, "Appearance")
 	waitUI(t, tt, func() bool { return textsHave(tt, "Increase code font") })
+	scrollSettingsToLabel(t, tt, "Increase code font")
 	click(t, tt, "Increase code font")
 	click(t, tt, "Increase code font")
 	waitUI(t, tt, func() bool {
@@ -400,6 +401,7 @@ func TestSettingsAppearanceChatPrefsPersistAndDriveBehavior(t *testing.T) {
 	}
 	// UI and code font sizes are independent: zooming the UI to 17 keeps
 	// the displayed code size at the configured 15.
+	scrollSettingsToLabel(t, tt, "17")
 	click(t, tt, "17")
 	waitUI(t, tt, func() bool { return a.fontSizeSel.Peek() == 17 && store.FontSize() == 17 })
 	if want := float32(15.0 / 17.0); math.Abs(float64(a.md.Theme.CodeSize-want)) > 1e-4 {
@@ -412,13 +414,16 @@ func TestSettingsAppearanceChatPrefsPersistAndDriveBehavior(t *testing.T) {
 	if got := a.codeFontDIP(); math.Abs(float64(got-wantEditor)) > 1e-3 {
 		t.Fatalf("terminal code DIP at UI17 = %v, want %v", got, wantEditor)
 	}
+	scrollSettingsToLabel(t, tt, "14")
 	click(t, tt, "14")
 	waitUI(t, tt, func() bool { return a.fontSizeSel.Peek() == 14 && store.FontSize() == 14 })
+	scrollSettingsToLabel(t, tt, "Spacious")
 	click(t, tt, "Spacious")
 	waitUI(t, tt, func() bool { return a.density == "spacious" && store.Density() == "spacious" })
 	if a.densitySize(40, 34) <= 40 {
 		t.Fatalf("spacious density did not grow metrics: %v", a.densitySize(40, 34))
 	}
+	scrollSettingsToLabel(t, tt, "Reduce motion")
 	click(t, tt, "Reduce motion")
 	waitUI(t, tt, func() bool { return a.reduceMotion.Peek() && store.ReduceMotion() })
 	if !a.ctx.Preferences().ReduceMotion {
@@ -426,12 +431,18 @@ func TestSettingsAppearanceChatPrefsPersistAndDriveBehavior(t *testing.T) {
 	}
 	click(t, tt, "Chat & Composer")
 	waitUI(t, tt, func() bool { return textsHave(tt, "Send with Ctrl+Enter") })
+	scrollSettingsToLabel(t, tt, "Send with Ctrl+Enter")
 	click(t, tt, "Send with Ctrl+Enter")
 	waitUI(t, tt, func() bool { return a.sendShortcutSel.Peek() == 1 && store.SendShortcut() == "ctrl-enter" })
-	click(t, tt, "Auto-scroll to newest message")
-	click(t, tt, "Expand thinking cards by default")
-	click(t, tt, "Expand tool cards by default")
-	click(t, tt, "Show live progress strip while running")
+	for _, label := range []string{
+		"Auto-scroll to newest message",
+		"Expand thinking cards by default",
+		"Expand tool cards by default",
+		"Show live progress strip while running",
+	} {
+		scrollSettingsToLabel(t, tt, label)
+		click(t, tt, label)
+	}
 	waitUI(t, tt, func() bool {
 		return !a.autoScroll.Peek() && a.expandThinking.Peek() && a.expandTools.Peek() &&
 			!a.showProgress.Peek() && !store.AutoScroll() && store.ExpandThinking() &&
